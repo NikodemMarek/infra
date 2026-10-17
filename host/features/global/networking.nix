@@ -21,7 +21,10 @@
       enableIPv6 = true;
 
       firewall.enable = true;
-      nftables.enable = true;
+      nftables = {
+        enable = true;
+        flushRuleset = false;
+      };
     };
 
     boot.kernel.sysctl = {
