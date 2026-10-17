@@ -26,8 +26,6 @@ in {
     };
   };
 
-  networking.nftables.flushRuleset = false;
-
   services.k3s = {
     enable = true;
     tokenFile = config.secrets.k3s_token.path;

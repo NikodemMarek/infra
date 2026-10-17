@@ -137,6 +137,7 @@
       }
       // lib.optionalAttrs (system == "x86_64-linux") {
         agent-sandbox = import ./pkgs/agent-base/test.nix {inherit pkgs;};
+        nftables-reload = import ./tests/nftables.nix {inherit pkgs;};
       });
 
     nixosConfigurations = let

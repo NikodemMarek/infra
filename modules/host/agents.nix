@@ -27,15 +27,16 @@ in {
   config = lib.mkIf cfg.enable {
     environment.systemPackages = units.packages;
 
-    networking.nftables.ruleset = ''
-      table inet agents-loopback {
+    networking.nftables.tables.agents-loopback = {
+      family = "inet";
+      content = ''
         chain output {
           type filter hook output priority 0; policy accept;
           oifname "lo" meta skgid ${toString config.ids.gids.nixbld} ip daddr 127.0.0.53 meta l4proto { udp, tcp } th dport 53 accept
           oifname "lo" meta skgid ${toString config.ids.gids.nixbld} drop comment "Fixed-output builds must not reach loopback services"
         }
-      }
-    '';
+      '';
+    };
 
     virtualisation.oci-containers = {
       backend = "podman";

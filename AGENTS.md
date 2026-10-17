@@ -84,7 +84,7 @@ NixOS:
 - The `services.nats` module sets `settings.jetstream` itself: disable it with `lib.mkForce false`.
 - nats-server 2.14.7 refuses `lame_duck_duration` under 30s. A leafnode remote has no allow list, only deny lists.
 - Strings joined raw into a unit's `ExecStart` (e.g. `services.k3s.extraFlags`) go through systemd specifier expansion: write a literal `%` as `%%`.
-- `networking.nftables.ruleset` makes `flushRuleset` default to true, so every reload drops the tables other services created (docker, libvirt, kube-proxy, tailscale). Only `k3s.nix` sets `flushRuleset = false`; `tailscale.nix` and `libvirt.nix` declare their tables through `ruleset`, so hosts without k3s (`yenn`) still flush on a switch.
+- `networking.nftables.flushRuleset` is off globally (`networking.nix`), so a reload keeps the tables docker, libvirt, kube-proxy and tailscale create. Declare own rules through `networking.nftables.tables` (deleted and recreated on reload), never `ruleset`: it is loaded on top without deleting its tables, so its rules pile up on every reload.
 - Fixed-output builds use the host's `/etc/resolv.conf`, which points at the systemd-resolved stub `127.0.0.53`: the `agents-loopback` table must keep accepting nixbld traffic to `127.0.0.53:53` before its loopback drop, or every download fails with "Could not resolve host".
 
 `geralt`:
