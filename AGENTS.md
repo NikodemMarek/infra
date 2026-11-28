@@ -68,6 +68,7 @@ Agents prepare changes and stacked PRs. Deploying and merging is the user's call
   - Jellyfin `encoding.xml`: QSV, tone mapping on (VPP off), low-power H264/HEVC on, AV1 encode off.
   - Radarr/Sonarr: 2160p quality definitions max 120 MB/min, preferred 95. Profile "Playable" (id 7): custom formats HDR (-10000), Compact (+100; <= 20 GB movie, <= 7.5 GB episode), AI upscale (-10000); `cutoffFormatScore` 100. The cutoff group "2160p" must hold WEBDL/WEBRip/Bluray-2160p, else Bluray never upgrades.
   - qBittorrent: `max_active_torrents` 2, `dont_count_slow_torrents` on. Dead torrents and Lidarr import failures are cleared by hand (blocklist and re-search); there is no Cleanuparr or CronJob.
+  - Lidarr metadata profiles: "Standard" (most artists) allows primary types Album, EP, Single, secondary Studio and Soundtrack (soundtrack singles such as game tie-ins), status Official; without Single/EP new singles never appear and are never searched. Most artists have `monitorNewItems: none`, so new singles are added unmonitored. The YouTube indexer has no RSS: a monitored single downloads only on a search.
   - Lidarr: the webhook "Beets" fires only on `onReleaseImport` and `onUpgrade` (else beets answers 400); run one `RescanFolder` at a time (`UNIQUE TrackFiles.Path`).
 
 ## Gotchas
