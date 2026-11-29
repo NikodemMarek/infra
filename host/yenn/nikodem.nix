@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   pkgs,
   ...
@@ -34,6 +35,7 @@ in {
       (pkgs.claude.extend {
         projectsDir = projects;
         knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
+        mateTokenFile = config.secrets.claude_code_oauth_token.path;
         settings.env.TM_FILE = "/home/nikodem/omniverse/tasks/ai-tasks.md";
       })
       pkgs.agent-task
@@ -160,10 +162,16 @@ in {
     "application/x-extension-xht"
   ] (_: "zen.desktop");
 
-  secrets.users_nikodem_ssh_id_ed25519 = {
-    owner = "nikodem";
-    group = "users";
-    path = "/home/nikodem/.ssh/id_ed25519";
+  secrets = {
+    users_nikodem_ssh_id_ed25519 = {
+      owner = "nikodem";
+      group = "users";
+      path = "/home/nikodem/.ssh/id_ed25519";
+    };
+    claude_code_oauth_token = {
+      owner = "nikodem";
+      group = "users";
+    };
   };
   systemd.tmpfiles.rules = [
     "d ${projects} 0755 nikodem users -"
