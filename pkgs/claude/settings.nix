@@ -14,6 +14,8 @@
   # both keys, so a wrong key name cannot leave it on.
   autoMemoryEnabled = false;
   disableClaudeAiConnectors = true;
+  syncClaudeAiSkills = false;
+  enableArtifact = false;
   switchModelsOnFlag = true;
   env = {
     CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
