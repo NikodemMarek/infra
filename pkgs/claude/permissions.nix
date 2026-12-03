@@ -78,6 +78,9 @@
 
     "Bash(sudo:*)"
 
+    # Pages are local HTML files; enableArtifact = false does not cover this tool.
+    "DesignSync"
+
     # MR/PR comments, replies and resolves go only through `forge pr review` drafts.
     "Bash(glab mr note create:*)"
     "Bash(glab mr note update:*)"
