@@ -37,7 +37,7 @@ spec:
                 path: cookies.txt
       containers:
         - name: lidarr
-          image: linuxserver/lidarr:nightly-4.0.0.5247-ls230
+          image: linuxserver/lidarr:nightly-4.0.0.5260-ls232
           env:
             - name: PUID
               value: "1000"
