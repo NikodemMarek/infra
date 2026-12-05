@@ -39,7 +39,7 @@ spec:
             defaultMode: 0440
       containers:
         - name: matrix-gateway
-          image: ghcr.io/nikodemmarek/matrix-gateway:main@sha256:e258ae147a0def1604609f32cf8418cc330ee9fa2e9776c998ab770bf9af8ecd
+          image: ghcr.io/nikodemmarek/matrix-gateway:main@sha256:ce584889551e9c796c072c89777260e5775c18a49278ccc39e71380f6d1be9a3
           env:
             - name: MATRIX_HOMESERVER
               value: http://synapse.matrix.svc.cluster.local:8008
