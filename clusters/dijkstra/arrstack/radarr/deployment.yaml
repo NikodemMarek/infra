@@ -21,7 +21,7 @@ spec:
         kubernetes.io/hostname: regis
       containers:
         - name: radarr
-          image: linuxserver/radarr:7.0.3.10918-ls328
+          image: linuxserver/radarr:7.0.3.10918-ls329
           env:
             - name: PUID
               value: "1000"
