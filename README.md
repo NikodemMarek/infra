@@ -193,7 +193,7 @@ Secret scripts need `BWS_ACCESS_TOKEN` (machine account `ci-hosts`, or a local t
 4. Boot the ISO (`host/alp/key` is a git-ignored Tailscale auth key).
 5. ZFS host: create `host/<name>/disk.key` (git-ignored; `regis`: `dd if=/dev/urandom of=host/regis/disk.key bs=32 count=1`).
 6. `install-remote <name> root@<ip>`.
-7. Servers join as `tag:server` with `tailscale/TAILSCALE_AUTH_KEY`. K3s node: install without `k3s.nix`, add `tailscale ip -4` to `ips` in `host/features/optional/k3s.nix`, `host-deploy`.
+7. Servers join as `tag:server` with `tailscale/TAILSCALE_AUTH_KEY`. K3s node: install without `k3s.nix`, add `tailscale ip -4` to `tailnet.ips` in `host/features/global/networking.nix`, `host-deploy`.
 
 ## Updating hosts
 
@@ -392,7 +392,7 @@ kubectl -n <ns> annotate externalsecret secrets force-sync=$(date +%s) --overwri
 
 ### Nix cache
 
-- Bucket `nix-cache` on `regis`: `http://nix-cache:3902` (workflows map it to `100.100.215.91`), key `nix-cache-1`; trust in `host/features/global/nix.nix` (not `triss`), `hosts.yml`, `deploy.yml`.
+- Bucket `nix-cache` on `regis`: `http://nix-cache:3902` (Garage picks the bucket by `Host`, so hosts map `nix-cache` to `tailnet.ips.regis`, workflows to `tailscale ip -4 regis`), key `nix-cache-1`; trust in `host/features/global/nix.nix` (not `triss`), `hosts.yml`, `deploy.yml`.
 - `hosts.yml` uploads on push to `main` (S3 port 3900); environment `nix-cache` holds `NIX_CACHE_SIGNING_KEY`, `NIX_CACHE_ACCESS_KEY_ID`, `NIX_CACHE_SECRET_ACCESS_KEY`; repo secrets `TS_CACHE_OAUTH_CLIENT_ID`, `TS_CACHE_OAUTH_SECRET` (`tag:ci-cache`).
 - Signing key leak: `nix-cache-2` in all three places plus the secret and Bitwarden, empty the bucket, redeploy all (`host-switch` on `yenn`, `host-deploy roach`).
 - Quota 200 GiB. Wipe (`garage` on `regis`, `aws` on the tailnet with the printed id and secret):
@@ -400,7 +400,7 @@ kubectl -n <ns> annotate externalsecret secrets force-sync=$(date +%s) --overwri
   garage key create wipe
   garage bucket allow --read --write nix-cache --key wipe
   export AWS_ACCESS_KEY_ID=<GK...> AWS_SECRET_ACCESS_KEY=<secret>
-  nix run nixpkgs#awscli2 -- s3 rm --recursive s3://nix-cache --endpoint-url http://100.100.215.91:3900 --region garage
+  nix run nixpkgs#awscli2 -- s3 rm --recursive s3://nix-cache --endpoint-url http://regis:3900 --region garage
   garage key delete --yes wipe
   ```
 
