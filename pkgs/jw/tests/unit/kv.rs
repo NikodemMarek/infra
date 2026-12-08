@@ -61,10 +61,9 @@ fn connect_without_jetstream_fails() {
     let start = Instant::now();
     let err = Kv::connect(&url).err().expect("connect must fail");
     assert!(
-        err.starts_with(&format!("NATS at {url} has no usable ")),
+        err.starts_with(&format!("NATS at {url} has no JetStream")),
         "{err}"
     );
-    assert!(err.contains(" bucket: "), "{err}");
     assert!(
         start.elapsed() < Duration::from_secs(8),
         "{:?}",

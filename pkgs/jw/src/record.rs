@@ -53,7 +53,7 @@ fn is_zero(n: &u64) -> bool {
 
 /// The record of an agent session, ADR-056/063. Records written by older versions are read field by field: a field of
 /// the wrong type is ignored, not the record.
-#[derive(Default, Serialize, Clone)]
+#[derive(Default, Serialize, Clone, PartialEq)]
 pub struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -200,6 +200,32 @@ impl Record {
         self.url = other.url.or(self.url.take());
     }
 
+    /// Fills the gaps from old, an older copy of the record: what self has set wins.
+    pub fn fill_from(&mut self, old: Record) {
+        self.kind = self.kind.take().or(old.kind);
+        self.workspace = self.workspace.take().or(old.workspace);
+        self.title = self.title.take().or(old.title);
+        self.description = self.description.take().or(old.description);
+        self.reports_to = self.reports_to.take().or(old.reports_to);
+        self.url = self.url.take().or(old.url);
+        self.status = self.status.take().or(old.status);
+        self.status_at = self.status_at.or(old.status_at);
+        self.waiting_for = self.waiting_for.take().or(old.waiting_for);
+        self.cache_expires_at = self.cache_expires_at.or(old.cache_expires_at);
+        self.notified = self.notified.or(old.notified);
+        self.reaped = self.reaped.or(old.reaped);
+        self.turn_base = self.turn_base.or(old.turn_base);
+        append_missing(&mut self.mrs, old.mrs);
+        append_missing(&mut self.merged_mrs, old.merged_mrs);
+        append_missing(&mut self.worktrees, old.worktrees);
+        for (url, mark) in old.mr_marks {
+            self.mr_marks.entry(url).or_insert(mark);
+        }
+        self.headless |= old.headless;
+        self.ask_permissions |= old.ask_permissions;
+        self.result_seq = self.result_seq.max(old.result_seq);
+    }
+
     /// Drops what says whether the session is finished and reaped; a new session start does.
     pub fn clear_marks(&mut self) {
         self.status = None;
@@ -209,6 +235,14 @@ impl Record {
         self.notified = None;
         self.reaped = None;
         self.turn_base = None;
+    }
+}
+
+fn append_missing(into: &mut Vec<String>, from: Vec<String>) {
+    for item in from {
+        if !into.contains(&item) {
+            into.push(item);
+        }
     }
 }
 
@@ -247,7 +281,7 @@ pub fn now() -> f64 {
 }
 
 /// The record in a stored value, None if it is too large or not a JSON object.
-fn parse_record(data: &[u8]) -> Option<Record> {
+pub fn parse_record(data: &[u8]) -> Option<Record> {
     if data.len() > RECORD_MAX {
         return None;
     }
@@ -636,6 +670,36 @@ impl Records {
         }
         Ok(())
     }
+
+    /// Writes result as the entry of its number of session name unless there is one; false if the entry already holds
+    /// this kind and text, an error if it holds another result.
+    pub fn import_result(&self, name: &str, result: &TurnResult) -> Result<bool, String> {
+        check_name(name)?;
+        let cannot = |e: &dyn std::fmt::Display| {
+            format!("cannot write result {} of {name}: {e}", result.seq)
+        };
+        let key = result_key(name, result.seq);
+        let json = serde_json::to_vec(result).map_err(|e| cannot(&e))?;
+        if json.len() > RESULT_MAX {
+            return Err(cannot(&format!("it is larger than {RESULT_MAX} bytes")));
+        }
+        match self.kv.create(Bucket::Results, &key, &json) {
+            Ok(_) => Ok(true),
+            Err(KvError::Conflict) => {
+                let same = self
+                    .kv
+                    .get(Bucket::Results, &key)?
+                    .and_then(|e| serde_json::from_slice::<TurnResult>(&e.value).ok())
+                    .is_some_and(|old| old.kind == result.kind && old.text == result.text);
+                if same {
+                    Ok(false)
+                } else {
+                    Err(cannot(&"another result holds that number"))
+                }
+            }
+            Err(e) => Err(cannot(&e)),
+        }
+    }
 }
 
 /// A message queued for a headless worker; revision is that of its queue entry.
@@ -649,11 +713,16 @@ fn queue_key(name: &str, id: &str) -> String {
     format!("{name}.{id}")
 }
 
+/// The id of the message queued at nanos since the epoch by process pid; ids sort by time.
+pub fn queue_id_of(nanos: u128, pid: u32) -> String {
+    format!("{nanos:020}-{pid}")
+}
+
 fn queue_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    format!("{nanos:020}-{}", process::id())
+    queue_id_of(nanos, process::id())
 }
 
 /// The queue of a worker: an entry is created holding the message, a turn claims it by rewriting it at the revision it
@@ -681,6 +750,28 @@ impl Records {
                 Err(KvError::Conflict) => {}
                 Err(e) => return Err(fail(&e.to_string())),
             }
+        }
+    }
+
+    /// Queues text for worker name under id unless there is an entry; false if there is.
+    pub fn import_queued(&self, name: &str, id: &str, text: &str) -> Result<bool, String> {
+        check_name(name)?;
+        let fail = |e: &str| format!("cannot queue the message {id} for {name}: {e}");
+        if text.is_empty() {
+            return Err(fail("empty message"));
+        }
+        if text.len() > QUEUE_MESSAGE_MAX {
+            return Err(fail(&format!(
+                "it is larger than {QUEUE_MESSAGE_MAX} bytes"
+            )));
+        }
+        match self
+            .kv
+            .create(Bucket::Queue, &queue_key(name, id), text.as_bytes())
+        {
+            Ok(_) => Ok(true),
+            Err(KvError::Conflict) => Ok(false),
+            Err(e) => Err(fail(&e.to_string())),
         }
     }
 

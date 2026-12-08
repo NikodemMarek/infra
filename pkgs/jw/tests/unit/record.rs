@@ -820,6 +820,56 @@ fn update_does_not_prune() {
     assert!(r.read("old").unwrap().is_some());
 }
 
+fn mark(sha: &str, seen: &[&str]) -> MrMark {
+    MrMark {
+        failed_sha: Some(sha.to_string()),
+        seen: strings(seen),
+    }
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn fill_from_merges_the_old_record_under_the_new_one() {
+    let mut kv = Record {
+        title: Some("kv".into()),
+        mrs: strings(&["b", "a"]),
+        merged_mrs: strings(&["m2"]),
+        worktrees: strings(&["w2"]),
+        mr_marks: [("u1".to_string(), mark("kv", &[]))].into(),
+        result_seq: 5,
+        ..Record::default()
+    };
+    let old = Record {
+        title: Some("old".into()),
+        url: Some("U".into()),
+        mrs: strings(&["a", "c"]),
+        merged_mrs: strings(&["m1", "m2"]),
+        worktrees: strings(&["w1", "w2"]),
+        mr_marks: [
+            ("u1".to_string(), mark("old", &["x"])),
+            ("u2".to_string(), mark("old2", &[])),
+        ]
+        .into(),
+        ask_permissions: true,
+        result_seq: 3,
+        ..Record::default()
+    };
+    kv.fill_from(old);
+    assert_eq!(kv.title.as_deref(), Some("kv"));
+    assert_eq!(kv.url.as_deref(), Some("U"));
+    assert_eq!(kv.mrs, strings(&["b", "a", "c"]));
+    assert_eq!(kv.merged_mrs, strings(&["m2", "m1"]));
+    assert_eq!(kv.worktrees, strings(&["w2", "w1"]));
+    assert_eq!(kv.mr_marks["u1"], mark("kv", &[]));
+    assert_eq!(kv.mr_marks["u2"], mark("old2", &[]));
+    assert!(kv.ask_permissions);
+    assert!(!kv.headless);
+    assert_eq!(kv.result_seq, 5);
+}
+
 #[test]
 fn unit_name() {
     assert_eq!(crate::worker::unit("w"), "jw-worker-w");

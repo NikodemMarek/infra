@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -292,6 +292,13 @@ impl Env {
             .map(|e| String::from_utf8_lossy(&e.value).into_owned())
             .filter(|t| !t.is_empty())
             .collect()
+    }
+
+    pub fn queue_text(&self, name: &str, id: &str) -> Option<String> {
+        self.kv
+            .get(Bucket::Queue, &format!("{name}.{id}"))
+            .unwrap()
+            .map(|e| String::from_utf8_lossy(&e.value).into_owned())
     }
 
     pub fn put_queue(&self, name: &str, id: &str, text: &str) {

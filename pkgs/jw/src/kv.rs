@@ -4,8 +4,10 @@ use std::pin::pin;
 use std::time::Duration;
 
 use async_nats::jetstream;
+use async_nats::jetstream::context::AccountErrorKind;
 use async_nats::jetstream::kv::{self, CreateErrorKind, Operation, Store, UpdateErrorKind};
 use async_nats::jetstream::stream::StorageType;
+use async_nats::jetstream::ErrorCode;
 use futures_util::StreamExt;
 use tokio::runtime::{Builder, Runtime};
 use tokio::time::timeout;
@@ -103,6 +105,21 @@ impl Kv {
             let _rt = rt.enter();
             jetstream::new(client)
         };
+        rt.block_on(async { timeout(OP_TIMEOUT, js.query_account()).await })
+            .map_err(|_| cannot_reach("timed out".to_string()))?
+            .map_err(|e| match e.kind() {
+                AccountErrorKind::JetStreamUnavailable => no_jetstream(url),
+                AccountErrorKind::JetStream(err)
+                    if matches!(
+                        err.error_code(),
+                        ErrorCode::JETSTREAM_NOT_ENABLED
+                            | ErrorCode::JETSTREAM_NOT_ENABLED_FOR_ACCOUNT
+                    ) =>
+                {
+                    no_jetstream(url)
+                }
+                _ => cannot_reach(e.to_string()),
+            })?;
         let mut stores = Vec::new();
         for b in BUCKETS {
             let unusable =
@@ -214,6 +231,10 @@ impl Kv {
         keys.sort();
         Ok(keys)
     }
+}
+
+fn no_jetstream(url: &str) -> String {
+    format!("NATS at {url} has no JetStream: start nats-server with -js (and a -sd store dir)")
 }
 
 fn valid_purge_pattern(pattern: &str) -> bool {

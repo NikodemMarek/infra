@@ -16,6 +16,7 @@ mod worker;
 mod workspace;
 mod worktree;
 
+use std::path::PathBuf;
 use std::process;
 
 use clap::{Args, Parser, Subcommand};
@@ -219,6 +220,14 @@ enum SessionAction {
     Results(SessionResultsArgs),
     /// delete the results of session NAME up to SEQ
     Ack(SessionAckArgs),
+    /// move the records, results and queued messages of the file storage older versions kept into NATS KV, then rename the directory to DIR.migrated; safe to repeat after a failure
+    Import(SessionImportArgs),
+}
+
+#[derive(Args)]
+struct SessionImportArgs {
+    /// the directory of the old files (default: $XDG_STATE_HOME/agent-sessions)
+    dir: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -308,6 +317,7 @@ fn main() {
             SessionAction::List(a) => session::cmd_session_list(a),
             SessionAction::Results(a) => session::cmd_session_results(a),
             SessionAction::Ack(a) => session::cmd_session_ack(a),
+            SessionAction::Import(a) => session::cmd_session_import(a),
         },
         Command::Done => session::cmd_done(),
         Command::Hook { action } => hook::cmd_hook(action),
