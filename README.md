@@ -93,7 +93,7 @@ host/<name>/           per-host config, hardware, ssh_host_ed25519_key.pub
 host/features/         default.nix, global/ (always on), optional/ (k3s, tailscale, docker, wolf, ...), disko/
 modules/host/          own NixOS modules: persist, secrets, eso-bws-token, agents, battery-notifier
 pkgs/                  wrapped packages and own tools
-clusters/dijkstra/     Kubernetes manifests, reconciled by Flux
+clusters/dijkstra/     Kubernetes manifests, reconciled by Flux: controllers/, configs/, apps/ (see Cluster)
 tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud
 .github/               CI (hosts, deploy, tofu, cluster, images, lint); renovate.json: weekly update PRs
 ```
@@ -343,15 +343,18 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 ## Cluster
 
 - k3s over tailscale: `triss` server, `roach`/`regis` agents; `host/features/optional/k3s.nix`, token `dijkstra/K3S_TOKEN` (project `hosts`).
-- Flux applies `main` to `./clusters/dijkstra`; variable `DOMAIN`; resources with shell `$` need `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+- Flux applies `main` to `./clusters/dijkstra`, which holds three Kustomizations applied in order (each `dependsOn` the previous):
+  - `controllers` (`controllers/`): charts that bring CRDs, and their namespaces.
+  - `configs` (`configs/`): CRs of those controllers (secret store, issuers, gateway, certificates, storage classes, Velero schedules) and `bitwarden-sdk-server`; health-checked on `bitwarden-sdk-server` and the ClusterSecretStore `bitwarden`, so while the store is unhealthy `apps` does not sync.
+  - `apps` (`apps/`): everything else. A new app is a new directory under `apps/`, there is no list to edit; CI rejects anything else at the top level.
+- Variable `DOMAIN` comes from ConfigMap `cluster-vars` (`cluster-vars.yaml`); resources with shell `$` need `kustomize.toolkit.fluxcd.io/substitute: disabled`.
 
 ### Cluster apps
 
 | App | What it is | Notes |
 |-----|------------|-------|
 | `arrstack` | sonarr, radarr, lidarr, prowlarr, bazarr, qbittorrent (gluetun/Mullvad), beets, flaresolverr | KEDA-scaled |
-| `cloudflare` | cloudflared tunnel | public hostnames in `cloudflared.yaml` |
-| `cnpg` | CloudNativePG operator | see Break-glass |
+| `cloudflare` | cloudflared tunnel | public hostnames in `config.yaml` |
 | `dns` | split DNS for `nkmrk.com` at `10.43.0.53` | |
 | `immich`, `navidrome` | photos; Navidrome + `audiomuse-ai` | DBs `immich-postgres`, `audiomuse-postgres` |
 | `mail-hook` | mail to `t.nkmrk.com` as posts in `#mail` | `tofu/mail-worker.js` |
@@ -361,7 +364,7 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 | `omniverse` | git-sync, WebDAV, radicale | |
 | `wireguard` | VPN on `triss`, Mullvad egress | |
 
-Others: `cert-manager`, `cron`, `external-secrets`, `intel-gpu-plugin`, `jellyfin` (with seerr), `keda`, `ollama`, `openebs`, `proxy` (traefik, gateway), `velero`, `webdav`.
+Others in `apps/`: `cron`, `intel-gpu-plugin`, `jellyfin` (with seerr), `ollama`, `webdav`. Controllers (with their CRs in `configs/`): `cert-manager`, `cnpg` (CloudNativePG operator, see Break-glass), `external-secrets`, `keda`, `openebs`, `proxy` (traefik, gateway), `velero`.
 
 Internal service (`<name>.nkmrk.com`, listener `internal`): HTTPRoute with `sectionName: internal` plus an entry in the `dns` Corefile; via KEDA (`bazarr`, `prowlarr`) also its `HTTPScaledObject` host.
 
@@ -371,11 +374,11 @@ Internal service (`<name>.nkmrk.com`, listener `internal`): HTTPRoute with `sect
 - matrix: new user: `kubectl -n matrix exec -it deploy/synapse -- register_new_matrix_user -c /config/homeserver.yaml http://localhost:8008` (`matrix/registration_shared_secret`); bot `@agents`, rooms `#agents`, `#mail`, `#alerts`; never type secrets in `#agents`.
 - mail-hook: `mail-hook/mail_hook_token` (`cluster`) must equal `TF_VAR_mail_hook_token` (`tofu`).
 - omniverse: `omniverse/calendar_subscriptions`; refresh: `kubectl -n omniverse create job --from=cronjob/calendar-subscriptions refresh-now`.
-- monitoring: write `http://100.97.10.25:8428/api/v1/write`, Loki push `http://100.97.10.25:3100/loki/api/v1/push`; scrape pods with `prometheus.io/scrape: "true"` (`prometheus.io/port`, `prometheus.io/path`); targets: `kubectl -n monitoring port-forward svc/victoria-metrics-single-server 8428`, `/targets`; Alloy on every host (`host/features/global/monitoring.nix`); Grafana `grafana.${DOMAIN}`, user `admin`, `monitoring/grafana_admin_password`, dashboards in `monitoring/grafana/dashboards`; PVCs `victoria-metrics`, Loki `backup: skip`.
+- monitoring: write `http://100.97.10.25:8428/api/v1/write`, Loki push `http://100.97.10.25:3100/loki/api/v1/push`; scrape pods with `prometheus.io/scrape: "true"` (`prometheus.io/port`, `prometheus.io/path`); targets: `kubectl -n monitoring port-forward svc/victoria-metrics-single-server 8428`, `/targets`; Alloy on every host (`host/features/global/monitoring.nix`); Grafana `grafana.${DOMAIN}`, user `admin`, `monitoring/grafana_admin_password`, dashboards in `clusters/dijkstra/apps/monitoring/grafana/dashboards`; PVCs `victoria-metrics`, Loki `backup: skip`.
 
 ### Kubernetes secrets
 
-ExternalSecret `clusters/dijkstra/<ns>/external-secret.yaml` builds Secret `secrets` from project `cluster` (ClusterSecretStore `bitwarden`, account `eso`); items `<ns>/<key>`, lowercase. Token: `dijkstra/ESO_BWS_TOKEN` (project `hosts`), applied by `triss` (`services.eso-bws-token`).
+ExternalSecret `clusters/dijkstra/apps/<ns>/external-secret.yaml` (`configs/<ns>/` for the controller namespaces `cert-manager`, `velero`) builds Secret `secrets` from project `cluster` (ClusterSecretStore `bitwarden`, account `eso`); items `<ns>/<key>`, lowercase. Token: `dijkstra/ESO_BWS_TOKEN` (project `hosts`), applied by `triss` (`services.eso-bws-token`).
 
 1. Create item `<ns>/<key>` in project `cluster`.
 2. Add `- secretKey: <key>` with `remoteRef: {key: <ns>/<key>}` to the ExternalSecret `data`.
@@ -387,8 +390,8 @@ Sync now (then delete the pod if it reads the secret at startup):
 kubectl -n <ns> annotate externalsecret secrets force-sync=$(date +%s) --overwrite
 ```
 
-- Rotated ESO token: deploy `triss`, restart `eso-bws-token.service`.
-- Fresh cluster: k3s and `triss`, `flux bootstrap`, `kubectl apply -f` `clusters/dijkstra/cert-manager/` and `clusters/dijkstra/external-secrets/{namespace,helm,sdk-server}.yaml`, wait for Ready, reconcile.
+- Rotated ESO token: deploy `triss`, restart `eso-bws-token.service`. Until the store is healthy again `apps` does not sync.
+- Fresh cluster: k3s and `triss`, `flux bootstrap`, `kubectl apply -f` `clusters/dijkstra/controllers/cert-manager/`, `clusters/dijkstra/controllers/external-secrets/{namespace,helm}.yaml` and `clusters/dijkstra/configs/external-secrets/sdk-server.yaml`, wait for Ready, reconcile.
 
 ### Nix cache
 
@@ -431,7 +434,7 @@ flowchart LR
 ```
 
 - Velero schedule `daily-openebs`: 18:00 Europe/Warsaw, 30 days, bucket `velero` at `http://100.100.215.91:3900` (`tailscale0`, `cni0` only); key = line `velero` of `regis/GARAGE_KEYS`, copied to `velero/access_key_id`, `velero/secret_access_key` (project `cluster`).
-- Not backed up: `kube-system`, `velero`, `flux-system`, Secrets, `local-storage`, emptyDir, PVCs `backup: skip` (`velero/volume-policy.yaml`).
+- Not backed up: `kube-system`, `velero`, `flux-system`, Secrets, `local-storage`, emptyDir, PVCs `backup: skip` (`configs/velero/volume-policy.yaml`).
 - Beets `library.db` is on PVC `beets-data`: delete a stale `library.db-journal` before restoring it.
 - Alerts to `#alerts`: BackupStale, BackupFailed.
 - Off-pool SSD (partition `offsite`, LUKS2, btrfs) on `yenn`: `restic-backups-offsite` (`host/yenn/offsite-backup.nix`), hourly, at most every 20 h, not 17:00-20:00; keeps 7 daily, 4 weekly, 6 monthly; checks 5%.
@@ -442,15 +445,16 @@ flowchart LR
 #### Restore
 
 ```sh
-flux suspend kustomization flux-system -n flux-system
+flux suspend kustomization apps -n flux-system
 kubectl -n <namespace> delete deploy --all
 kubectl -n <namespace> get pvc -L backup
 kubectl -n <namespace> delete pvc <the openebs-* PVCs without backup=skip>
 velero restore create --from-backup <backup> --include-namespaces <namespace> --wait
 velero restore describe <restore> --details
-flux resume kustomization flux-system -n flux-system
+flux resume kustomization apps -n flux-system
 ```
 
+- After a fresh bootstrap, `flux suspend kustomization apps -n flux-system` before restoring (else the apps create empty PVCs and databases first), then the per-namespace steps above, then resume.
 - Delete only backed-up `openebs-*` PVCs; keep `backup: skip` and `local-storage` ones.
 - Shared PVCs (`arrstack-config-pvc`, `omniverse-pvc`): restore with kopia.
 - Never delete the namespace: media PVs go Released.
@@ -459,9 +463,9 @@ flux resume kustomization flux-system -n flux-system
 
 ##### Restore a volume with kopia
 
-1. Suspend Flux, scale the app to 0 (delete its HTTPScaledObject if KEDA scales it):
+1. Suspend `apps`, scale the app to 0 (delete its HTTPScaledObject if KEDA scales it):
    ```sh
-   flux suspend kustomization flux-system -n flux-system
+   flux suspend kustomization apps -n flux-system
    kubectl -n <namespace> scale deploy/<app> --replicas=0
    ```
 2. On the volume's node, connect read-only (password from `velero/velero-repo-credentials`):
@@ -485,7 +489,7 @@ flux resume kustomization flux-system -n flux-system
    sudo nix run nixpkgs#kopia -- snapshot restore <snapshotID> <path>
    sudo nix run nixpkgs#kopia -- repository disconnect
    ```
-6. `flux resume kustomization flux-system -n flux-system`, check the app, delete `<aside>`.
+6. `flux resume kustomization apps -n flux-system`, check the app, delete `<aside>`.
 
 #### Restore from the off-pool drive
 
@@ -501,9 +505,9 @@ sudo nix run nixpkgs#restic -- -r /mnt/offsite/restic snapshots
 
 Bucket `velero`:
 
-1. Suspend Flux and set the backup location ReadOnly before restoring:
+1. Suspend the `velero` HelmRelease (it owns the backup location) and set the backup location ReadOnly before restoring:
    ```sh
-   flux suspend kustomization flux-system -n flux-system
+   flux suspend hr velero -n velero
    kubectl -n velero patch backupstoragelocation default --type merge -p '{"spec":{"accessMode":"ReadOnly"}}'
    ```
 2. Garage on `regis` must be up (`garage-provision` recreates bucket and keys).
@@ -517,20 +521,20 @@ Bucket `velero`:
      ':s3,provider=Other,endpoint="http://localhost:3900",region=garage,env_auth=true:velero'
    ```
 4. `velero backup get`, then "Restore" above.
-5. Set `accessMode` back to `ReadWrite` (same patch), `flux resume kustomization flux-system -n flux-system`.
+5. Set `accessMode` back to `ReadWrite` (same patch), `flux resume hr velero -n velero`.
 
 Photos (`/mnt/photos`):
 
-1. Suspend Flux, stop Immich:
+1. Suspend `apps`, stop Immich:
    ```sh
-   flux suspend kustomization flux-system -n flux-system
+   flux suspend kustomization apps -n flux-system
    kubectl -n immich scale deploy/immich --replicas=0
    ```
 2. Restore:
    ```sh
    sudo nix run nixpkgs#restic -- -r /mnt/offsite/restic restore <id>:/mnt/regis/photos --target /mnt/photos
    ```
-3. `kubectl -n immich scale deploy/immich --replicas=1`, `flux resume kustomization flux-system -n flux-system`; the database comes back with Velero ("Postgres databases").
+3. `kubectl -n immich scale deploy/immich --replicas=1`, `flux resume kustomization apps -n flux-system`; the database comes back with Velero ("Postgres databases").
 
 Afterwards: `sudo umount /mnt/offsite && sudo cryptsetup close offsite`. Single files with the drive on `yenn`: `sudo restic-offsite restore <id> --include <path> --target <dir>`.
 
@@ -549,9 +553,9 @@ A pre-hook writes `pg_dump -Fc` to each PVC root. Restore only from the dump, ne
 Shown for Immich. `<pod>` is the primary: `kubectl -n immich get cluster immich-postgres -o jsonpath='{.status.currentPrimary}'`.
 
 1. Check the Cluster is healthy (`kubectl -n immich get cluster immich-postgres`); a hand-made bootstrap needs `database: immich`, `owner: immich`.
-2. Suspend Flux, stop Immich:
+2. Suspend `apps`, stop Immich:
    ```sh
-   flux suspend kustomization flux-system -n flux-system
+   flux suspend kustomization apps -n flux-system
    kubectl -n immich scale deploy/immich --replicas=0
    ```
 3. Connect to repository `immich` and find the `pgdata` snapshot of `<pod>` (steps 2-3 of "Restore a volume with kopia", no `sudo`).
@@ -569,9 +573,9 @@ Shown for Immich. `<pod>` is the primary: `kubectl -n immich get cluster immich-
    psql -d immich -c ANALYZE
    rm /var/lib/postgresql/data/restore.dump
    ```
-6. `flux resume kustomization flux-system -n flux-system`, check Immich, delete `./immich-pgdata`.
+6. `flux resume kustomization apps -n flux-system`, check Immich, delete `./immich-pgdata`.
 
 ##### Break-glass
 
-- CNPG operator down blocks every apply (webhooks `failurePolicy: Fail`): `flux suspend kustomization flux-system -n flux-system`, `helm -n cnpg-system rollback cloudnative-pg`, resume.
+- CNPG operator down blocks every apply of `apps` (webhooks `failurePolicy: Fail`): `flux suspend hr cloudnative-pg -n cnpg-system`, `helm -n cnpg-system rollback cloudnative-pg`, then `flux resume hr cloudnative-pg -n cnpg-system` once `controllers/cnpg/helm.yaml` has the working version.
 - PVC full: raise `spec.storage.size` in the cluster's `postgres.yaml`.

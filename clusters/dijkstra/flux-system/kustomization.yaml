@@ -10,11 +10,6 @@ patches:
       kind: Kustomization
       name: flux-system
     patch: |
-      - op: add
-        path: /spec/postBuild
-        value:
-          substitute:
-            DOMAIN: nkmrk.com
       - op: replace
         path: /spec/prune
         value: false

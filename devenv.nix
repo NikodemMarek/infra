@@ -82,7 +82,7 @@ in {
         "*.cred"
         "*.png"
         "clusters/*/flux-system/gotk-*.yaml"
-        "clusters/*/monitoring/grafana/dashboards/*.json"
+        "clusters/*/apps/monitoring/grafana/dashboards/*.json"
       ];
     };
   };

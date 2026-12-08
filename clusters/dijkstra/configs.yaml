@@ -1,0 +1,28 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: configs
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: controllers
+  interval: 10m
+  retryInterval: 1m
+  path: ./clusters/dijkstra/configs
+  prune: true
+  deletionPolicy: Orphan
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  healthChecks:
+    - apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      name: bitwarden-sdk-server
+      namespace: external-secrets
+    - apiVersion: external-secrets.io/v1
+      kind: ClusterSecretStore
+      name: bitwarden
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: cluster-vars
