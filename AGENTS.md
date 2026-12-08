@@ -9,7 +9,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 - No test suites for small glue scripts (wrappers, handlers, loops). Libraries and CLIs (Rust, Python) get tests.
 - One-time data migrations are done by hand (`kubectl exec`/`cp`), not with initContainers, hooks or jobs in the repo.
 - Config files mounted into pods go through `configMapGenerator` in the directory's `kustomization.yaml` (as in `mail-hook`), so a change rolls the pod.
-- The cluster is `clusters/dijkstra` and Flux applies `main`, split into the Flux Kustomizations `controllers` → `configs` → `apps`. `controllers` holds the charts that bring CRDs (and their namespaces), `configs` their CRs plus `bitwarden-sdk-server`, `apps` everything else; while the secret store is unhealthy `apps` does not sync. A new app is a new directory under `apps/`; CI rejects anything else at the top level. Never edit `gotk-*.yaml`.
+- The cluster is `clusters/dijkstra` and Flux applies `main`, split into the Flux Kustomizations `controllers` → `configs` → `apps`. `controllers` holds the charts that bring CRDs (and their namespaces), `configs` their CRs plus `bitwarden-sdk-server`, `apps` everything else; while the secret store is unhealthy `apps` does not sync. A new app is a new directory under `apps/`; CI rejects anything else at the top level.
 - The default checkout can lag `trunk()`: read code from a `trunk()` workspace or `jj file show -r 'trunk()' <path>`.
 - Keep the README per-host hardware sections (`geralt`, `yenn`, `regis`: parts, slots, BIOS, MACs) complete when trimming the README.
 - Never run or plan `--privileged` containers or pods, not even to verify something (one damaged a host). Use a device plugin (Intel GPU) or explicit devices plus cgroup rules.
@@ -29,7 +29,7 @@ Pick the narrowest check that proves the change:
 - One package: `nix build .#<pkg>` (runs its tests during the build).
 - A host: `nix build --dry-run .#nixosConfigurations.<host>.config.system.build.toplevel --override-input secrets path:<dir>`, where `<dir>` holds an (empty) `<host>.yaml`. `secrets-stub` has no files, so evaluation fails without the override. A full (non-dry) build or deploy needs `key: x` in `<host>.yaml` for every sops secret the host uses, else the manifest build fails; the empty file is enough for the dry run. CI (`hosts.yml`) builds every host on PRs.
 - The `matrix-gateway` image: `nix build .#packages.aarch64-linux.matrix-gateway-image` (aarch64 builds on `yenn` through binfmt). CI (`images.yml`) builds it on PRs.
-- The cluster, per layer: `flux build kustomization <layer> --path ./clusters/dijkstra/<layer> --kustomization-file ./clusters/dijkstra/<layer>.yaml --dry-run` (`controllers`, `configs`, `apps`). The root (`clusters/dijkstra/kustomization.yaml`) builds the flux-system objects and the layer Kustomizations: `flux build kustomization flux-system --path ./clusters/dijkstra --kustomization-file ./clusters/dijkstra/flux-system/gotk-sync.yaml --dry-run`. Against the live API: `kubectl apply --dry-run=server -f <file>`.
+- The cluster, per layer: `flux build kustomization <layer> --path ./clusters/dijkstra/<layer> --kustomization-file ./clusters/dijkstra/<layer>.yaml --dry-run` (`controllers`, `configs`, `apps`). The root (`clusters/dijkstra/kustomization.yaml`, the layer Kustomizations and `cluster-vars`): `kustomize build clusters/dijkstra`. Against the live API: `kubectl apply --dry-run=server -f <file>`.
 - OpenTofu: `tofu fmt`, `tofu validate` and `tofu init -backend=false` run without a token.
 
 Rules:

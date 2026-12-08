@@ -81,7 +81,6 @@ in {
         "*.pub"
         "*.cred"
         "*.png"
-        "clusters/*/flux-system/gotk-*.yaml"
         "clusters/*/apps/monitoring/grafana/dashboards/*.json"
       ];
     };
