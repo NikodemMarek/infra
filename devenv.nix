@@ -121,6 +121,13 @@ in {
       '';
       description = "[tofu args...] OpenTofu for the external infrastructure, secrets from Bitwarden Secrets Manager (needs BWS_ACCESS_TOKEN)";
     };
+    tofu-bootstrap = {
+      exec = ''
+        cd "$DEVENV_ROOT/tofu"
+        exec nix run "$DEVENV_ROOT#tofu-bootstrap"
+      '';
+      description = "create the state bucket, `tofu init` and import it, once on a fresh tenancy (needs BWS_ACCESS_TOKEN)";
+    };
     host-switch = {
       exec = ''
         source ${common}

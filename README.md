@@ -179,6 +179,24 @@ Secret scripts need `BWS_ACCESS_TOKEN` (machine account `ci-hosts`, or a local t
 | `secrets-build <outdir> <host...>` | build sops files from the project `hosts` |
 | `mkiso` / `writeiso /dev/XXX` | build the `alp` ISO / write it |
 | `tofu <args>` | OpenTofu in `tofu/`; `fmt`, `version`, `validate`, `init -backend=false` need no token |
+| `tofu-bootstrap` | create the state bucket, `tofu init`, import the bucket; idempotent |
+
+## Bootstrap from scratch
+
+Every item is listed in `secretspec.toml`; do the steps in order.
+
+1. Accounts (manual):
+   - Oracle Cloud tenancy; IAM user `tofu` with an API signing key (`OCI_PRIVATE_KEY`), a customer secret key (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`: the S3 backend) and the group policy from the `tofu` profile description in `secretspec.toml`.
+   - Cloudflare API token (scopes in `secretspec.toml`).
+   - Tailscale OAuth clients `tofu`, `ci`, `server` ([External infrastructure](#external-infrastructure)).
+2. Secrets: Bitwarden Secrets Manager projects `hosts`, `tofu`, `cluster`, machine accounts (`ci-hosts`, see [Dev shell](#dev-shell)) and their items ([Secrets](#secrets), [Kubernetes secrets](#kubernetes-secrets)). Set `BWS_ACCESS_TOKEN`.
+3. Tofu: `tofu-bootstrap`, then `tofu plan` and `tofu apply`. The `triss` instance and network are imported; `lifecycle` ignores `source_details` and `metadata`.
+4. Hosts: the steps of [Installing a new host](#installing-a-new-host) per host, `triss` (k3s server) before the `regis` and `roach` agents. `triss`: create the instance from any aarch64 Linux image with the SSH key (`tofu/oci.tf` metadata), then `install-remote triss <user>@<public ip>`: nixos-anywhere kexecs into the NixOS installer and partitions with the disko layout of `host/triss/hardware-configuration.nix`.
+5. Cluster: [Kubernetes secrets](#kubernetes-secrets), "Fresh cluster".
+6. GitHub:
+   - Environments `deploy` (secret `BWS_ACCESS_TOKEN`), `tofu` (secret `BWS_ACCESS_TOKEN`) and `nix-cache` (secrets `NIX_CACHE_SIGNING_KEY`, `NIX_CACHE_ACCESS_KEY_ID`, `NIX_CACHE_SECRET_ACCESS_KEY`), each restricted to branch `main`.
+   - Repo secrets `TS_CACHE_OAUTH_CLIENT_ID`, `TS_CACHE_OAUTH_SECRET`.
+   - Cache key and signing key: [Nix cache](#nix-cache).
 
 ## Installing a new host
 
@@ -193,7 +211,7 @@ Secret scripts need `BWS_ACCESS_TOKEN` (machine account `ci-hosts`, or a local t
 4. Boot the ISO (`host/alp/key` is a git-ignored Tailscale auth key).
 5. ZFS host: create `host/<name>/disk.key` (git-ignored; `regis`: `dd if=/dev/urandom of=host/regis/disk.key bs=32 count=1`).
 6. `install-remote <name> root@<ip>`.
-7. Servers join as `tag:server` with `tailscale/TAILSCALE_AUTH_KEY`. K3s node: install without `k3s.nix`, add `tailscale ip -4` to `ips` in `host/features/optional/k3s.nix`, `host-deploy`.
+7. Servers join as `tag:server` with `tailscale/TAILSCALE_AUTH_KEY`. K3s node: install without `k3s.nix`, add `tailscale ip -4` to `tailnet.ips` in `host/features/global/networking.nix`, `host-deploy`.
 
 ## Updating hosts
 
@@ -392,9 +410,10 @@ kubectl -n <ns> annotate externalsecret secrets force-sync=$(date +%s) --overwri
 
 ### Nix cache
 
-- Bucket `nix-cache` on `regis`: `http://nix-cache:3902` (workflows map it to `100.100.215.91`), key `nix-cache-1`; trust in `host/features/global/nix.nix` (not `triss`), `hosts.yml`, `deploy.yml`.
+- Bucket `nix-cache` on `regis`: `http://nix-cache:3902` (workflows map it to `100.100.215.91`), key `nix-cache-1`; trust (`extra-trusted-public-keys`) in `host/features/global/nix.nix` (not `triss`) and the workflows `deploy.yml`, `hosts.yml`, `images.yml`, `lint.yml`.
+- Signing key: `nix key generate-secret --key-name nix-cache-1 > key`, `nix key convert-secret-to-public < key`; the public key goes in the trust places above, the secret in environment `nix-cache` and Bitwarden; delete `key`. Garage access key: [Garage](#garage).
 - `hosts.yml` uploads on push to `main` (S3 port 3900); environment `nix-cache` holds `NIX_CACHE_SIGNING_KEY`, `NIX_CACHE_ACCESS_KEY_ID`, `NIX_CACHE_SECRET_ACCESS_KEY`; repo secrets `TS_CACHE_OAUTH_CLIENT_ID`, `TS_CACHE_OAUTH_SECRET` (`tag:ci-cache`).
-- Signing key leak: `nix-cache-2` in all three places plus the secret and Bitwarden, empty the bucket, redeploy all (`host-switch` on `yenn`, `host-deploy roach`).
+- Signing key leak: `nix-cache-2` in all trust places plus the secret and Bitwarden, empty the bucket, redeploy all (`host-switch` on `yenn`, `host-deploy roach`).
 - Quota 200 GiB. Wipe (`garage` on `regis`, `aws` on the tailnet with the printed id and secret):
   ```sh
   garage key create wipe
