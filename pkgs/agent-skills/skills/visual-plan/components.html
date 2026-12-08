@@ -1,0 +1,142 @@
+<!-- Component snippets for template.html, whose <style> styles all of them. Copy the ones the plan needs into the page; repeat, reorder and nest them freely. Give each copy its own ids. -->
+
+<!-- section: wrap a group of components under a heading -->
+<section id="SEC-ID">
+<h2>HEADING</h2>
+</section>
+
+<!-- callout: the one thing to notice; .info .warn .danger .ok -->
+<div class="callout warn" id="c-ID"><p><b>Heads-up.</b> One or two sentences.</p></div>
+
+<!-- fact tiles: 2-4 key numbers; .ok .warn .bad colour the number -->
+<div class="facts">
+<div class="fact" id="f-ID"><b>4</b><span>LABEL</span></div>
+<div class="fact bad" id="f-ID2"><b>2</b><span>LABEL</span></div>
+</div>
+
+<!-- pill: status or severity, always with a word; .ok .warn .bad .info, none = neutral -->
+<span class="pill ok">done</span>
+
+<!-- notes table: revisions only; replace it on each revision, never stack history -->
+<table id="notes-table"><caption>Your notes and the plan's answer</caption>
+<tr><th>Your note</th><th>What changed</th></tr>
+<tr><td>NOTE</td><td>ANSWER</td></tr>
+</table>
+
+<!-- graph diagram: topology or data flow; nodes .new .chg .ext .gone, hosts g.group, edges path.edge[.warn] + text.elabel -->
+<figure class="diagram" id="diagram-ID">
+<svg viewBox="0 0 760 150" role="img" aria-label="DESCRIPTION">
+<g class="group" id="g-host"><title>HOST</title><rect x="10" y="10" width="470" height="130" rx="12"/><text x="24" y="32">HOST</text></g>
+<g class="node" id="g-a"><title>COMPONENT A</title><rect x="30" y="50" width="180" height="60" rx="9"/><text class="t" x="44" y="75">COMPONENT A</text><text class="s" x="44" y="95">what it does</text></g>
+<g class="node new" id="g-b"><title>COMPONENT B</title><rect x="280" y="50" width="180" height="60" rx="9"/><text class="t" x="294" y="75">COMPONENT B</text><text class="s" x="294" y="95">new</text></g>
+<g class="node ext" id="g-c"><title>EXTERNAL C</title><rect x="560" y="50" width="180" height="60" rx="9"/><text class="t" x="574" y="75">EXTERNAL C</text><text class="s" x="574" y="95">not ours</text></g>
+<path class="edge" d="M210 80 H278"/><text class="elabel" x="216" y="72">flows</text>
+<path class="edge warn" d="M460 80 H558"/><text class="elabel" x="472" y="72">risky call</text>
+</svg>
+<figcaption>One label per edge; prose goes here, not in the SVG.</figcaption>
+</figure>
+
+<!-- sequence diagram: who calls whom in which order; participants are nodes, rect.act marks active spans, .edge.ret is a reply -->
+<figure class="diagram" id="seq-ID">
+<svg viewBox="0 0 760 230" role="img" aria-label="DESCRIPTION">
+<g class="node chg" id="s-a"><title>CALLER</title><rect x="20" y="10" width="150" height="40" rx="8"/><text class="t" x="34" y="35">CALLER</text></g>
+<g class="node new" id="s-b"><title>SERVICE</title><rect x="305" y="10" width="150" height="40" rx="8"/><text class="t" x="319" y="35">SERVICE</text></g>
+<g class="node ext" id="s-c"><title>BACKEND</title><rect x="590" y="10" width="150" height="40" rx="8"/><text class="t" x="604" y="35">BACKEND</text></g>
+<path class="life" d="M95 50 V220 M380 50 V220 M665 50 V220"/>
+<rect class="act" x="374" y="78" width="12" height="104"/>
+<path class="edge" d="M95 80 H372"/><text class="elabel" x="110" y="74">1 request</text>
+<path class="edge" d="M386 110 H663"/><text class="elabel" x="400" y="104">2 lookup</text>
+<path class="edge ret" d="M665 140 H388"/><text class="elabel" x="560" y="134">3 result</text>
+<path class="edge ret" d="M374 180 H97"/><text class="elabel" x="110" y="174">4 response</text>
+</svg>
+</figure>
+
+<!-- flow row: a linear chain of 3-6 steps; li.edge holds the edge label, .warn for a risky hop -->
+<ol class="flow" id="flow-ID" aria-label="DESCRIPTION">
+<li class="node" id="fl-1"><b>STEP 1</b><span>detail</span></li>
+<li class="edge">label</li>
+<li class="node new" id="fl-2"><b>STEP 2</b><span>detail</span></li>
+<li class="edge warn">label</li>
+<li class="node ext" id="fl-3"><b>STEP 3</b><span>detail</span></li>
+</ol>
+
+<!-- layered stack: layers of a system, image or MR stack, top = highest; .new .chg .ext .gone -->
+<div class="stack" id="stack-ID">
+<div class="layer new" id="ly-1"><b>TOP LAYER</b><span>what it adds</span><span class="pill ok">new</span></div>
+<div class="layer chg" id="ly-2"><b>MIDDLE</b><span>changed</span></div>
+<div class="layer" id="ly-3"><b>BASE</b><span>kept</span></div>
+<div class="layer gone" id="ly-4"><b>REMOVED</b><span>→ replacement</span></div>
+</div>
+
+<!-- before / after: li = kept, li.new, li.gone (struck through) with span.to naming the replacement -->
+<div class="ba" id="ba-ID">
+<div class="before" id="ba-ID-before"><h3>Before</h3><ul>
+<li>KEPT</li>
+<li class="gone"><b>REMOVED</b><span class="to">→ REPLACEMENT</span></li>
+</ul></div>
+<div class="after" id="ba-ID-after"><h3>After</h3><ul>
+<li>KEPT</li>
+<li class="new"><b>NEW</b> short note</li>
+</ul></div>
+</div>
+
+<!-- phases: timeline, slices, MR stack; .done .now .wait .blocked, none = later; numbered automatically -->
+<ol class="phases" id="phases-ID">
+<li class="phase done" id="p-1"><b>PHASE 1</b><span>3-6 word label</span></li>
+<li class="phase now" id="p-2"><b>PHASE 2</b><span>3-6 word label</span></li>
+<li class="phase blocked" id="p-3"><b>PHASE 3</b><span>blocked on X</span></li>
+<li class="phase" id="p-4"><b>PHASE 4</b><span>3-6 word label</span></li>
+</ol>
+
+<!-- status table: per-item state and blocker -->
+<table id="status-ID"><caption>What blocks each part</caption>
+<tr><th>Item</th><th>Status</th><th>Blocker</th></tr>
+<tr><td>ITEM</td><td><span class="pill ok">done</span></td><td>—</td></tr>
+<tr><td>ITEM</td><td><span class="pill bad">blocked</span></td><td>WHO / WHAT</td></tr>
+</table>
+
+<!-- bar chart: a few labelled values; --v is the bar length in percent of the widest, the <i> shows the real value; .ok .warn .bad -->
+<div class="bars" id="bars-ID" aria-label="DESCRIPTION">
+<div class="bar" id="bar-1"><b>LABEL A</b><span style="--v:100"><i>120 MB</i></span></div>
+<div class="bar warn" id="bar-2"><b>LABEL B</b><span style="--v:45"><i>54 MB</i></span></div>
+<div class="bar ok" id="bar-3"><b>LABEL C</b><span style="--v:12"><i>14 MB</i></span></div>
+</div>
+
+<!-- option cards: 2-3 directions with trade-offs; mark one .chosen, others may be .rejected -->
+<div class="options">
+<article class="option" id="opt-a"><header><h3>Option A</h3></header><p>One line.</p>
+<ul class="pros"><li>PRO</li></ul><ul class="cons"><li>CON</li></ul></article>
+<article class="option chosen" id="opt-b"><header><h3>Option B</h3><span class="pill info">chosen</span></header><p>One line.</p>
+<ul class="pros"><li>PRO</li></ul><ul class="cons"><li>CON</li></ul></article>
+</div>
+
+<!-- comparison table: options against criteria; pick-N (2-5) highlights column N as chosen -->
+<table class="compare pick-3" id="compare-ID"><caption>CAPTION</caption>
+<tr><th>Criterion</th><th>Option A</th><th>Option B (chosen)</th></tr>
+<tr><td>CRITERION</td><td><span class="no">✕</span> short</td><td><span class="yes">✓</span> short</td></tr>
+<tr><td>CRITERION</td><td><span class="meh">~</span> short</td><td><span class="yes">✓</span> short</td></tr>
+</table>
+
+<!-- risk matrix: keep the 3x3 skeleton (rows likelihood, columns impact), put chips into cells -->
+<div class="matrix" id="risk-matrix" aria-label="likelihood by impact">
+<div class="ax">likely</div><div class="cell mid"></div><div class="cell hi"><span class="chip" id="m-r1">R1</span></div><div class="cell hi"></div>
+<div class="ax">possible</div><div class="cell lo"></div><div class="cell mid"><span class="chip" id="m-r2">R2</span></div><div class="cell hi"></div>
+<div class="ax">rare</div><div class="cell lo"></div><div class="cell lo"></div><div class="cell mid"></div>
+<div class="ax"></div><div class="ax">low impact</div><div class="ax">medium</div><div class="ax">high impact</div>
+</div>
+
+<!-- risk list: at most five, one line each -->
+<ul class="risks" id="risks">
+<li id="r-1"><span class="pill bad">high</span><span><b>R1</b> One line.</span></li>
+<li id="r-2"><span class="pill warn">medium</span><span><b>R2</b> One line.</span></li>
+</ul>
+
+<!-- details: contract, assumptions, sources, collapsed -->
+<details class="more" id="contract"><summary>Contract and assumptions</summary><p>Only if the plan has them, with <code>path:line</code>.</p></details>
+
+<!-- extra question: radio, checkbox, select, text input or textarea with its own data-question key -->
+<div class="card" id="q-ID"><b>N. OPEN POINT?</b>
+<div class="q">
+<label><input type="radio" name="qN" value="a" data-question="KEY"><span>Option a <em class="rec">recommended</em></span></label>
+<label><input type="radio" name="qN" value="b" data-question="KEY"><span>Option b</span></label>
+</div></div>
