@@ -52,6 +52,7 @@
   bws-project = pkgs.callPackage ./bws-project {};
   secrets-build = pkgs.callPackage ./secrets-build {};
   infra-tofu = pkgs.callPackage ./infra-tofu {};
+  tofu-bootstrap = pkgs.callPackage ./tofu-bootstrap {};
   wallpaper = pkgs.callPackage ./wallpaper {};
   dictate = pkgs.callPackage ./dictate {};
   dictate-type = pkgs.callPackage ./dictate-type {};
