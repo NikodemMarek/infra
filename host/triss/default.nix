@@ -56,6 +56,7 @@
 
   services = {
     eso-bws-token.enable = true;
+    flux.enable = true;
 
     k3s = {
       role = "server";

@@ -391,7 +391,10 @@ kubectl -n <ns> annotate externalsecret secrets force-sync=$(date +%s) --overwri
 ```
 
 - Rotated ESO token: deploy `triss`, restart `eso-bws-token.service`. Until the store is healthy again `apps` does not sync.
-- Fresh cluster: k3s and `triss`, `flux bootstrap`, `kubectl apply -f` `clusters/dijkstra/controllers/cert-manager/`, `clusters/dijkstra/controllers/external-secrets/{namespace,helm}.yaml` and `clusters/dijkstra/configs/external-secrets/sdk-server.yaml`, wait for Ready, reconcile.
+- Fresh cluster: install `triss` (Installing a new host). k3s deploys the Flux Operator chart and the FluxInstance (`modules/host/flux.nix`), `triss` applies the ESO token (`eso-bws-token`), and Flux syncs `controllers` → `configs` → `apps` on its own; `configs` waits for the secret store, so `apps` start once the token works.
+- Flux upgrade: bump the `flux-operator` chart `version` and `hash` and `distribution.version` in `modules/host/flux.nix` (Renovate can't).
+- Never `flux suspend kustomization flux-system`: the operator reverts it. To pause syncing the root: `kubectl -n flux-system annotate fluxinstance flux fluxcd.controlplane.io/reconcile=disabled` (resume with `fluxcd.controlplane.io/reconcile-`).
+- Removing `services.flux` uninstalls nothing: k3s never deletes resources of a removed manifest.
 
 ### Nix cache
 
@@ -454,7 +457,7 @@ velero restore describe <restore> --details
 flux resume kustomization apps -n flux-system
 ```
 
-- After a fresh bootstrap, `flux suspend kustomization apps -n flux-system` before restoring (else the apps create empty PVCs and databases first), then the per-namespace steps above, then resume.
+- On a fresh cluster `apps` syncs on its own and creates empty PVCs and databases, which a restore skips: once Velero is up, `flux suspend kustomization apps -n flux-system`, run the per-namespace steps above (they delete the fresh, empty `openebs-*` PVCs; never the namespace), restore the databases ("Restore a database"), then resume.
 - Delete only backed-up `openebs-*` PVCs; keep `backup: skip` and `local-storage` ones.
 - Shared PVCs (`arrstack-config-pvc`, `omniverse-pvc`): restore with kopia.
 - Never delete the namespace: media PVs go Released.
