@@ -14,6 +14,8 @@ metadata:
   namespace: velero
 spec:
   interval: 1h
+  install:
+    disableWait: true
   chart:
     spec:
       chart: velero
