@@ -59,6 +59,12 @@
       # after tailscale's 5210-5270
       routingPolicyRules = [
         {
+          FirewallMark = 20992;
+          Table = "main";
+          Priority = 5200;
+          Family = "both";
+        }
+        {
           Table = "main";
           SuppressPrefixLength = 0;
           Priority = 5280;
