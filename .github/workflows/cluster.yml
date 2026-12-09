@@ -24,9 +24,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
-      - name: Build
-        run: >
-          nix shell --inputs-from . nixpkgs#fluxcd -c flux build kustomization flux-system --path ./clusters/dijkstra --kustomization-file ./clusters/dijkstra/flux-system/gotk-sync.yaml --dry-run > /dev/null
+      - name: Build root
+        run: nix shell --inputs-from . nixpkgs#kustomize -c kustomize build ./clusters/dijkstra > /dev/null
       - name: Build layers
         run: |
           for layer in controllers configs apps; do
@@ -36,7 +35,7 @@ jobs:
         run: |
           for path in clusters/dijkstra/*; do
             case "${path#clusters/dijkstra/}" in
-              controllers | configs | apps | flux-system | kustomization.yaml | cluster-vars.yaml | controllers.yaml | configs.yaml | apps.yaml) ;;
+              controllers | configs | apps | kustomization.yaml | cluster-vars.yaml | controllers.yaml | configs.yaml | apps.yaml) ;;
               *)
                 echo "::error::$path is not part of a layer: new apps go in a directory under clusters/dijkstra/apps/"
                 exit 1

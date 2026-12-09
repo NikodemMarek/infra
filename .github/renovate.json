@@ -26,11 +26,6 @@
   ],
   "lockFileMaintenance": { "enabled": true, "schedule": ["* * * * 6"] },
   "packageRules": [
-    {
-      "matchManagers": ["kubernetes"],
-      "matchFileNames": ["clusters/dijkstra/flux-system/**"],
-      "enabled": false
-    },
     { "matchUpdateTypes": ["major"], "minimumReleaseAge": "14 days" },
     { "matchManagers": ["github-actions"], "groupName": "GitHub Actions" },
     {
