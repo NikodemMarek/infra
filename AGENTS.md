@@ -9,7 +9,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 - No test suites for small glue scripts (wrappers, handlers, loops). Libraries and CLIs (Rust, Python) get tests.
 - One-time data migrations are done by hand (`kubectl exec`/`cp`), not with initContainers, hooks or jobs in the repo.
 - Config files mounted into pods go through `configMapGenerator` in the directory's `kustomization.yaml` (as in `mail-hook`), so a change rolls the pod.
-- The cluster is `clusters/dijkstra` and Flux applies `main`. Never edit `gotk-*.yaml`.
+- The cluster is `clusters/dijkstra` and Flux applies `main`, split into the Flux Kustomizations `controllers` → `configs` → `apps`. `controllers` holds the charts that bring CRDs (and their namespaces), `configs` their CRs plus `bitwarden-sdk-server`, `apps` everything else; while the secret store is unhealthy `apps` does not sync. A new app is a new directory under `apps/`; CI rejects anything else at the top level. Never edit `gotk-*.yaml`.
 - The default checkout can lag `trunk()`: read code from a `trunk()` workspace or `jj file show -r 'trunk()' <path>`.
 - Keep the README per-host hardware sections (`geralt`, `yenn`, `regis`: parts, slots, BIOS, MACs) complete when trimming the README.
 - Never run or plan `--privileged` containers or pods, not even to verify something (one damaged a host). Use a device plugin (Intel GPU) or explicit devices plus cgroup rules.
@@ -29,7 +29,7 @@ Pick the narrowest check that proves the change:
 - One package: `nix build .#<pkg>` (runs its tests during the build).
 - A host: `nix build --dry-run .#nixosConfigurations.<host>.config.system.build.toplevel --override-input secrets path:<dir>`, where `<dir>` holds an (empty) `<host>.yaml`. `secrets-stub` has no files, so evaluation fails without the override. A full (non-dry) build or deploy needs `key: x` in `<host>.yaml` for every sops secret the host uses, else the manifest build fails; the empty file is enough for the dry run. CI (`hosts.yml`) builds every host on PRs.
 - The `matrix-gateway` image: `nix build .#packages.aarch64-linux.matrix-gateway-image` (aarch64 builds on `yenn` through binfmt). CI (`images.yml`) builds it on PRs.
-- The cluster: `flux build kustomization flux-system --path ./clusters/dijkstra --kustomization-file ./clusters/dijkstra/flux-system/gotk-sync.yaml --dry-run`. `kustomize build clusters/dijkstra` fails: there is no `kustomization.yaml` there, Flux generates one. Against the live API: `kubectl apply --dry-run=server -f <file>`.
+- The cluster, per layer: `flux build kustomization <layer> --path ./clusters/dijkstra/<layer> --kustomization-file ./clusters/dijkstra/<layer>.yaml --dry-run` (`controllers`, `configs`, `apps`). The root (`clusters/dijkstra/kustomization.yaml`) builds the flux-system objects and the layer Kustomizations: `flux build kustomization flux-system --path ./clusters/dijkstra --kustomization-file ./clusters/dijkstra/flux-system/gotk-sync.yaml --dry-run`. Against the live API: `kubectl apply --dry-run=server -f <file>`.
 - OpenTofu: `tofu fmt`, `tofu validate` and `tofu init -backend=false` run without a token.
 
 Rules:
@@ -57,7 +57,7 @@ Agents prepare changes and stacked PRs. Deploying and merging is the user's call
 - Merging to `main` deploys `geralt`, `regis` and `triss` (CI); changes under `tofu/` are applied by CI, the cluster by Flux.
 - Hosts: `host-switch` (the current host, `yenn`) or `host-deploy <node>...` (deploy-rs as `maintenance`). A switch does not start or restart user units: `systemctl --user restart <unit>` (e.g. `matrix-inbox`).
 - Nothing is deployed by hand, neither by sessions nor by the user: every host, cluster and tofu change goes through the pipeline. When asked to deploy, merge the PR after the checks and watch the run.
-- Cluster: Flux applies merged changes (`flux reconcile kustomization flux-system -n flux-system --with-source` to hurry). The Kustomization has no health checks, so check the pods yourself.
+- Cluster: Flux applies merged changes (`flux reconcile source git flux-system -n flux-system` to hurry, the layers follow). `configs` is health-checked on `bitwarden-sdk-server` and the ClusterSecretStore (an unhealthy store holds back `apps`); the other layers have no health checks, so check the pods yourself.
 - `matrix-gateway`: `images.yml` pushes `ghcr.io/nikodemmarek/matrix-gateway:main` on merge; the deployment pins its digest, which Renovate bumps (or bump it by hand after the run).
 - Avoid `rollout restart` on Flux deployments: a second rollout follows about 30 s later.
 - Restart by hand after changing:
@@ -102,6 +102,8 @@ Cluster:
 
 - OpenEBS zfs-localpv refuses a second pod mount unless the ZFSVolume has `spec.shared: "yes"`. Set it through the StorageClass parameter `shared: "yes"`; StorageClass parameters are immutable, so recreate the StorageClass and patch the existing ZFSVolumes. `thinprovision: "no"` reserves the full PVC size.
 - k3s `--vpn-auth=name=tailscale` runs `tailscale up --reset` on every start: use `joinKey=none` once logged in. To join: stop k3s, `tailscale up --auth-key=<single-use tagged key>`, start k3s.
+- Moving a Namespace, PVC, PV, CRD or a chart that owns CRDs between layers: merge `kustomize.toolkit.fluxcd.io/prune: disabled` on it first, else the old layer prunes it before the new one adopts it.
+- A controller chart whose pod needs an ESO Secret gets `install.disableWait: true` (as `velero`): `controllers` comes before the store that fills the Secret.
 - Velero schedules accept `CRON_TZ=`. fs-backup copies only the volumes of running pods.
 - CNPG: the pre-backup `pg_dump -Fc` hook omits per-database `ALTER DATABASE ... SET` settings (Immich `vchordrq.probes`, `search_path`). Record them from `pg_db_role_setting` and re-apply them after a restore.
 - Gateway API CRDs come from the upstream bundle in `gateway-api/`, not the Traefik chart: bump them before a Traefik release that needs newer ones. With a missing route CRD Traefik's Gateway provider hangs in cache sync while the pod stays Ready and the HelmRelease healthy, so curl a route after every Traefik bump.
