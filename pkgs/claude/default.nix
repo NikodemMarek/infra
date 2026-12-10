@@ -7,7 +7,6 @@
   writeText,
   writeShellScript,
   coreutils,
-  findutils,
   jq,
   claude-hooks,
   claude-statusline,
@@ -33,7 +32,7 @@
   dataDir ? "$HOME/.local/share/claude",
   # trusted without the trust prompt, with every repo below it; shell-expanded at runtime
   projectsDir ? "$HOME/projects",
-  # the architect's memory repo, holding the ADRs; shell-expanded at runtime, must start with $HOME/ (rendered as ~/, so permission rules match)
+  # the memory repo (knowledge file, tools, playbooks); shell-expanded at runtime, must start with $HOME/ (rendered as ~/, so permission rules match)
   memoryDir ? "$HOME/.local/share/claude/memory",
   # cross-repo knowledge file imported by CLAUDE.md; must start with $HOME/ (rendered as ~/, so permission rules match). null -> $dataDir/knowledge.md
   knowledgeFile ? null,
@@ -283,7 +282,7 @@
 
           __claude_setup() {
             export CLAUDE_CONFIG_DIR="${configDir}"
-            # unconditional: the agents' prose and the permission rules have this path baked in at build time
+            # unconditional: the knowledge @import and the permission rules have this path baked in at build time
             export CLAUDE_MEMORY_DIR="${memoryDir}"
             export CLAUDE_PROJECTS_DIR="${projectsDir}"
             ${coreutils}/bin/mkdir -p "$CLAUDE_CONFIG_DIR/agents" "$CLAUDE_CONFIG_DIR/skills"
@@ -316,11 +315,6 @@
           ${coreutils}/bin/mkdir -p "$CLAUDE_MEMORY_DIR"
           if [ ! -e "$CLAUDE_MEMORY_DIR/.git" ] && command -v git >/dev/null 2>&1; then
             git -C "$CLAUDE_MEMORY_DIR" init -q >/dev/null 2>&1
-          fi
-          local nested
-          nested="$(${findutils}/bin/find "$CLAUDE_MEMORY_DIR" -mindepth 2 -maxdepth 3 -name .git -print -quit 2>/dev/null)"
-          if [ -n "$nested" ]; then
-            echo "claude: $CLAUDE_MEMORY_DIR contains a nested git repository ($nested); memory commits miss files below it" >&2
           fi
         '';
       };

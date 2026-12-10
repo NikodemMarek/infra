@@ -81,7 +81,7 @@ xdg.configFile."opencode/skills".source = "${pkgs.agent-skills}";
 Claude-only frontmatter (`allowed-tools`, and `disable-model-invocation` in `commit` and `drill-me`) is ignored by other tools.
 ## Data dir
 
-On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`, `$HOME/.local/share/claude`) and sets `CLAUDE_MEMORY_DIR` to the package's `memoryDir` (default `$HOME/.local/share/claude/memory`; always, a value from the environment is overwritten, since the agents' prose, `@import` and permission rules have that path baked in) and `CLAUDE_PROJECTS_DIR` (the package's `projectsDir`, where `claude-guard-writes` lets agents write to other repos). The memory dir is `git init`ed if it is not a repo yet.
+On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`, `$HOME/.local/share/claude`) and sets `CLAUDE_MEMORY_DIR` to the package's `memoryDir` (default `$HOME/.local/share/claude/memory`; always, a value from the environment is overwritten, since the knowledge `@import` and the permission rules have that path baked in) and `CLAUDE_PROJECTS_DIR` (the package's `projectsDir`, where `claude-guard-writes` lets agents write to other repos). The memory dir is `git init`ed if it is not a repo yet.
 
 ```
 ~/.local/share/claude/
@@ -90,8 +90,8 @@ On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`
   skills/<name>      -> /nix/store/...-claude-config/skills/<name>
   settings.json      -> /nix/store/...-claude-config/settings.json (read-only)
   backups/           unmanaged settings.json files moved aside on launch
-  memory/            `memoryDir` (default location): the architect's project memory (a git repo, not managed by Nix): README.md, INDEX.md,
-                     templates/ and projects/<slug>/{overview,decisions,log}.md + notes/; private/ is the user's
+  memory/            `memoryDir` (default location): the memory repo (a git repo, not managed by Nix, committed by hand): the knowledge
+                     file, tools.md and the org/ playbooks; private/ is the user's
   ...                sessions, credentials, etc. (claude's own state)
 ```
 
