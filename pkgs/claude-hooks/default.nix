@@ -6,9 +6,6 @@
   jw,
   event-bus,
   coreutils,
-  git,
-  util-linux,
-  findutils,
   gnugrep,
   gnused,
 }: let
@@ -56,19 +53,6 @@
     ];
   };
 
-  # Deliberately without errexit: a failing git call must never fail the hook.
-  architectAutocommit = shellHook {
-    name = "claude-architect-autocommit";
-    src = ./architect-autocommit.sh;
-    runtimeInputs = [
-      jq
-      coreutils
-      git
-      util-linux
-      findutils
-    ];
-  };
-
   # Sets the status of the session record (busy, idle, waiting); never fails.
   statusHook = shellHook {
     name = "claude-status-hook";
@@ -107,14 +91,13 @@ in
     paths = [
       guardWrites
       verifierGuard
-      architectAutocommit
       statusHook
       stopHook
       mcpDefaults
     ];
 
     meta = {
-      description = "Claude Code hook commands: write/bash guards, architect memory autocommit, the Stop hook (status idle and claude.waiting event), the status hook (session record status), project MCP servers seeded as disabled";
+      description = "Claude Code hook commands: write/bash guards, the Stop hook (status idle and claude.waiting event), the status hook (session record status), project MCP servers seeded as disabled";
       platforms = lib.platforms.unix;
     };
   }
