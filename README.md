@@ -264,7 +264,18 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | `event-handlers` | user service running `pkgs/event-handlers/handlers` |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture, Claude hooks, status line, skills |
 | `plan-review` | HTML plan reviews in the browser |
+| `browser-bridge` | zen extension for desktop actions; its button opens an MR/PR with `jw review` |
 | `matrix-gateway`, `matrix-inbox` | Matrix bridge of the hub; signed `!host` commands on `yenn` |
+
+#### Browser bridge
+
+`browser-bridge` is a zen extension plus a native messaging host (`browser-bridge-host`) that runs desktop actions for it; a message names its action, and the host keeps one function per action. Its one action so far, `review`, is a button in the zen address bar on GitLab MR and GitHub PR pages. A click runs `jw review <url>` and then `nvim` in the printed workspace (with an empty `DIRENV_CONFIG`, so the direnv allow-list does not run the MR's `.envrc`) in a new alacritty window through the host (which takes `uwsm-app` from the browser's PATH and starts the window through it, so the window gets the session environment, not the browser's). The extension is unsigned, so zen needs `xpinstall.signatures.required=false` (zen honours it). The workspace stays after nvim exits and the next click reuses it; `jw rm r-<number>` removes it. On `yenn` `host/yenn/nikodem.nix` passes the host, the force-install policy and the pref to `pkgs.zen-browser`.
+
+A zen outside Nix:
+
+1. Set `xpinstall.signatures.required` to `false` in `about:config`.
+2. Build the package (`nix build .#browser-bridge`), install `result/share/browser-bridge/browser-bridge.xpi` through `about:addons` (Install Add-on From File).
+3. Copy `result/lib/mozilla/native-messaging-hosts/browser_bridge.json` to `~/.mozilla/native-messaging-hosts/` and set its `path` to a `browser-bridge-host` that exists on that machine.
 
 ### Agents and events
 
