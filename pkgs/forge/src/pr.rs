@@ -26,6 +26,14 @@ pub struct Pr {
 }
 
 #[derive(Serialize)]
+pub struct PrView {
+    #[serde(flatten)]
+    pr: Pr,
+    host: String,
+    project: String,
+}
+
+#[derive(Serialize)]
 pub struct Checks {
     sha: Option<String>,
     state: String,
@@ -175,7 +183,7 @@ pub fn edit(
     body: Option<&str>,
 ) -> Result<Pr> {
     if title.is_none() && base.is_none() && body.is_none() {
-        return view(target, number);
+        return fetch(target, number);
     }
     let api = Api::connect(target)?;
     let project = &target.project;
@@ -242,7 +250,15 @@ fn given(fields: &[(&str, Option<&str>)]) -> Value {
         .into()
 }
 
-pub fn view(target: &Target, number: u64) -> Result<Pr> {
+pub fn view(target: &Target, number: u64) -> Result<PrView> {
+    Ok(PrView {
+        pr: fetch(target, number)?,
+        host: target.host.clone(),
+        project: target.project.clone(),
+    })
+}
+
+fn fetch(target: &Target, number: u64) -> Result<Pr> {
     let api = Api::connect(target)?;
     let project = &target.project;
     Ok(match target.kind {
