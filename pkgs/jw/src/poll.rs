@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::cmd::{event_pub, output_timeout};
+use crate::cmd::event_pub;
+use crate::forge::Forge;
 use crate::jj::Jj;
 use crate::procs::live_claudes;
 use crate::record::{now, valid_name, write_error, MrMark, Record, Records, ResultKind};
@@ -453,10 +453,11 @@ pub fn cmd_forge_notice() -> Result<(), String> {
 
 /// What `forge args` prints; None if it fails or takes too long.
 fn forge_stdout(args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("forge");
-    cmd.args(args);
-    let out = output_timeout(&mut cmd, None, FORGE_TIMEOUT).ok()??;
-    out.status.success().then_some(out.stdout)
+    Forge::here()
+        .timeout(FORGE_TIMEOUT)
+        .output(args)
+        .map_err(|e| eprintln!("{e}"))
+        .ok()
 }
 
 /// The JSON `forge args` prints; None if it fails or takes too long.

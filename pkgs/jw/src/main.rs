@@ -1,5 +1,6 @@
 mod agent;
 mod cmd;
+mod forge;
 mod hook;
 mod jj;
 mod kv;
@@ -9,6 +10,7 @@ mod procs;
 mod reap;
 mod record;
 mod report;
+mod review;
 mod session;
 mod shpool;
 mod systemd;
@@ -67,6 +69,8 @@ enum Command {
     /// resume a Claude session of a repo (any of its workspaces; default: this one) in a shpool session, in its workspace (recreated on trunk() if it is gone)
     #[command(visible_alias = "r")]
     Resume(ResumeArgs),
+    /// check out an MR/PR head in the workspace <repo>.agents/r-<number> (reused on a rerun) and print its directory
+    Review(ReviewArgs),
     /// start a new first mate, a session that supervises the others
     Mate,
     /// attach to a Claude shpool session (default: pick one, this repo's first); a unique prefix of the name is enough
@@ -188,6 +192,12 @@ struct ResumeArgs {
 }
 
 #[derive(Args)]
+struct ReviewArgs {
+    /// https url of the merge request or pull request
+    url: String,
+}
+
+#[derive(Args)]
 struct AttachArgs {
     name: Option<String>,
 }
@@ -298,6 +308,7 @@ fn main() {
         Command::Info => workspace::cmd_info(),
         Command::Agent(a) => agent::cmd_agent(a),
         Command::Resume(a) => agent::cmd_resume(a),
+        Command::Review(a) => review::cmd_review(a),
         Command::Mate => agent::cmd_mate(),
         Command::Attach(a) => agent::cmd_attach(a),
         Command::Msg(a) => msg::cmd_msg(a),
