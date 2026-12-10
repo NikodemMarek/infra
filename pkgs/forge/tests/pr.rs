@@ -20,7 +20,7 @@ fn gl_raw() -> Value {
 
 fn gl_exp() -> Value {
     json!({
-        "forge": "gitlab", "number": 7, "ref": "!7", "url": GL_URL,
+        "forge": "gitlab", "host": "gitlab.example.com", "project": "g/p", "number": 7, "ref": "!7", "url": GL_URL,
         "state": "open", "draft": false, "title": "feat: x", "body": "body",
         "base": "main", "head": "nm/x", "head_sha": "abc123", "landed": []
     })
@@ -37,10 +37,25 @@ fn gh_raw() -> Value {
 
 fn gh_exp() -> Value {
     json!({
-        "forge": "github", "number": 3, "ref": "#3", "url": GH_URL,
+        "forge": "github", "host": "github.com", "project": "o/r", "number": 3, "ref": "#3", "url": GH_URL,
         "state": "open", "draft": false, "title": "feat: x", "body": "body",
         "base": "main", "head": "nm/x", "head_sha": "abc123", "landed": []
     })
+}
+
+fn without_target(mut v: Value) -> Value {
+    let o = v.as_object_mut().unwrap();
+    o.remove("host");
+    o.remove("project");
+    v
+}
+
+fn gl_list_exp() -> Value {
+    without_target(gl_exp())
+}
+
+fn gh_list_exp() -> Value {
+    without_target(gh_exp())
 }
 
 fn gl_view(over: Value) -> Value {
@@ -53,6 +68,20 @@ fn gh_view(over: Value) -> Value {
     let mut e = Env::outside().cred(&["github.com"]);
     e.route(GH_VIEW, merge(gh_raw(), over));
     e.forge(&["pr", "view", GH_URL]).json()
+}
+
+#[test]
+fn gitlab_view_reports_host_and_project() {
+    let v = gl_view(json!({}));
+    assert_eq!(v["host"], "gitlab.example.com");
+    assert_eq!(v["project"], "g/p");
+}
+
+#[test]
+fn github_view_reports_host_and_project() {
+    let v = gh_view(json!({}));
+    assert_eq!(v["host"], "github.com");
+    assert_eq!(v["project"], "o/r");
 }
 
 // GitLab mapping
@@ -317,7 +346,7 @@ fn gitlab_list_default_orders_by_updated_with_limit_100() {
         "GET projects/g%2Fp/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=100";
     e.route(key, json!([gl_raw()]));
     let v = e.forge(&["pr", "list"]).json();
-    assert_eq!(v, json!([gl_exp()]));
+    assert_eq!(v, json!([gl_list_exp()]));
     let c = only_call(&e);
     assert_eq!(c["tool"], "glab");
     assert_eq!(c["host"], "gitlab.example.com");
@@ -335,7 +364,7 @@ fn gitlab_list_head_orders_by_created_and_encodes_branch() {
     let v = e
         .forge(&["pr", "list", "--head", "nm/x&y", "--limit", "1"])
         .json();
-    assert_eq!(v, json!([gl_exp()]));
+    assert_eq!(v, json!([gl_list_exp()]));
     assert_eq!(only_call(&e)["method"], "GET");
 }
 
@@ -355,7 +384,7 @@ fn gitlab_list_keeps_api_order_and_maps_each() {
     let v = e.forge(&["pr", "list", "--limit", "20"]).json();
     let a = v.as_array().unwrap();
     assert_eq!(a.len(), 2);
-    assert_eq!(a[0], gl_exp());
+    assert_eq!(a[0], gl_list_exp());
     assert_eq!(a[1]["number"], 5);
     assert_eq!(a[1]["ref"], "!5");
     assert_eq!(a[1]["state"], "merged");
@@ -382,7 +411,7 @@ fn github_list_default_orders_by_updated_with_limit_100() {
     let key = "GET repos/o/r/pulls?state=all&sort=updated&direction=desc&per_page=100";
     e.route(key, json!([gh_raw()]));
     let v = e.forge(&["pr", "list"]).json();
-    assert_eq!(v, json!([gh_exp()]));
+    assert_eq!(v, json!([gh_list_exp()]));
     let c = only_call(&e);
     assert_eq!(c["tool"], "gh");
     assert_eq!(c["host"], "github.com");
@@ -400,7 +429,7 @@ fn github_list_head_orders_by_created_and_encodes_branch() {
     let v = e
         .forge(&["pr", "list", "--head", "nm/x&y", "--limit", "1"])
         .json();
-    assert_eq!(v, json!([gh_exp()]));
+    assert_eq!(v, json!([gh_list_exp()]));
 }
 
 #[test]
@@ -411,7 +440,7 @@ fn gitlab_list_head_without_limit_uses_per_page_100() {
         json!([gl_raw()]),
     );
     let v = e.forge(&["pr", "list", "--head", "b"]).json();
-    assert_eq!(v, json!([gl_exp()]));
+    assert_eq!(v, json!([gl_list_exp()]));
 }
 
 #[test]
@@ -422,7 +451,7 @@ fn github_list_head_without_limit_uses_per_page_100() {
         json!([gh_raw()]),
     );
     let v = e.forge(&["pr", "list", "--head", "b"]).json();
-    assert_eq!(v, json!([gh_exp()]));
+    assert_eq!(v, json!([gh_list_exp()]));
 }
 
 #[test]
@@ -440,7 +469,7 @@ fn github_list_maps_each_and_landed_only_when_merged() {
     let v = e.forge(&["pr", "list"]).json();
     let a = v.as_array().unwrap();
     assert_eq!(a.len(), 2);
-    assert_eq!(a[0], gh_exp());
+    assert_eq!(a[0], gh_list_exp());
     assert_eq!(a[1]["state"], "merged");
     assert_eq!(a[1]["landed"], json!(["mc1"]));
     assert_eq!(a[1]["ref"], "#2");
