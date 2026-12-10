@@ -60,6 +60,7 @@
   claude-statusline = pkgs.callPackage ./claude-statusline {};
   matrix-inbox = pkgs.callPackage ./matrix-inbox {};
   agent-task = pkgs.callPackage ./agent-task {};
+  browser-bridge = pkgs.callPackage ./browser-bridge {};
   stay-awake = pkgs.callPackage ./stay-awake {};
   event-bus = pkgs.callPackage ./event-bus {};
   matrix-gateway = pkgs.callPackage ./matrix-gateway {};

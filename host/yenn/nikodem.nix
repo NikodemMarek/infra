@@ -51,7 +51,15 @@ in {
       pkgs.outlay
       pkgs.alacritty
       pkgs.remmina
-      (pkgs.zen-browser.override {dataDir = "${generated}/zen";})
+      (pkgs.zen-browser.override {
+        dataDir = "${generated}/zen";
+        nativeMessagingHosts = [pkgs.browser-bridge];
+        extraPolicies.ExtensionSettings."browser-bridge@nikodemmarek.github.io" = {
+          installation_mode = "force_installed";
+          install_url = "file://${pkgs.browser-bridge}/share/browser-bridge/browser-bridge.xpi";
+        };
+        extraPrefs = ''lockPref("xpinstall.signatures.required", false);'';
+      })
       (pkgs.obsidian.override {dataDir = "${generated}/obsidian";})
       pkgs.ripgrep
       pkgs.eza
