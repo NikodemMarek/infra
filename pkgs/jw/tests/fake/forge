@@ -1,6 +1,19 @@
 #!/bin/sh
 echo "$*" >> "$FAKE_LOG_DIR/forge.log"
+if [ "$1" = repo ]; then
+	f="$FAKE_LOG_DIR/forge-repo-$(basename "$PWD").json"
+	if [ ! -f "$f" ]; then
+		echo "forge: no forge repo for $PWD" >&2
+		exit 1
+	fi
+	cat "$f"
+	exit 0
+fi
 [ "$1" = pr ] || exit 2
+if [ -f "$FAKE_LOG_DIR/forge-$2.err" ]; then
+	cat "$FAKE_LOG_DIR/forge-$2.err" >&2
+	exit 1
+fi
 f="$FAKE_LOG_DIR/forge-$2.json"
 if [ ! -f "$f" ]; then
 	echo "forge: no fixture for pr $2" >&2

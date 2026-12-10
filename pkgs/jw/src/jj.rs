@@ -103,9 +103,12 @@ impl Jj {
             .map(|_| ())
     }
 
+    pub fn remotes(&self) -> Result<String, String> {
+        self.query(&["--ignore-working-copy", "git", "remote", "list"])
+    }
+
     pub fn has_remotes(&self) -> Result<bool, String> {
-        let out = self.query(&["--ignore-working-copy", "git", "remote", "list"])?;
-        Ok(!out.trim().is_empty())
+        Ok(!self.remotes()?.trim().is_empty())
     }
 
     pub fn git_init(&self) -> Result<(), String> {
@@ -152,6 +155,31 @@ impl Jj {
         Ok(out.split_whitespace().map(str::to_string).collect())
     }
 
+    pub fn is_commit(&self, revision: &str) -> bool {
+        self.query(&[
+            "--ignore-working-copy",
+            "log",
+            "--no-graph",
+            "-r",
+            revision,
+            "-T",
+            r#"commit_id ++ "\n""#,
+        ])
+        .is_ok_and(|out| out.lines().count() == 1)
+    }
+
+    pub fn untouched(&self) -> Result<bool, String> {
+        let out = self.query(&[
+            "log",
+            "--no-graph",
+            "-r",
+            r#"@ & empty() & description(exact:"") & ~merges()"#,
+            "-T",
+            "commit_id",
+        ])?;
+        Ok(!out.trim().is_empty())
+    }
+
     pub fn workspace_add(&self, name: &str, commit: &str, dir: &str) -> Result<(), String> {
         self.run(&["workspace", "add", "--name", name, "-r", commit, dir])
             .map(|_| ())
@@ -172,7 +200,7 @@ impl Jj {
     pub fn workspace_forget(&self, name: Option<&str>) -> Result<(), String> {
         let mut args = vec!["--ignore-working-copy", "workspace", "forget"];
         args.extend(name);
-        self.run(&args).map(|_| ())
+        self.query(&args).map(|_| ())
     }
 
     /// Snapshots the working copy.

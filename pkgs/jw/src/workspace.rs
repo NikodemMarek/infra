@@ -378,7 +378,7 @@ pub fn confirm(question: &str, yes: bool) -> Result<(), String> {
 }
 
 /// Removes <repo>.agents if it is empty now.
-fn rmdir_agents(home: &str) {
+pub fn rmdir_agents(home: &str) {
     let _ = fs::remove_dir(format!("{home}.agents"));
 }
 

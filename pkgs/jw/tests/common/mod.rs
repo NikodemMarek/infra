@@ -10,6 +10,7 @@ use serde_json::Value;
 
 #[allow(clippy::duplicate_mod)]
 mod nats;
+#[allow(unused_imports)]
 pub use nats::{closed_url, NatsServer};
 #[path = "../../src/kv.rs"]
 pub mod kv;
