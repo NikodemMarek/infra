@@ -5,7 +5,7 @@ description: Render a plan or decision as one self-contained HTML page the user 
 
 # Visual plan
 
-The page is a view of the plan for the user to annotate and answer. The Markdown plan (memory, MR description, the architect's notes) stays the source of truth: never put anything only on the page, and never replace the Markdown with it.
+The page is a view of the plan for the user to annotate and answer. The Markdown plan (the plan text, later the MR description) stays the source of truth: never put anything only on the page, and never replace the Markdown with it.
 
 ## Write the page
 
@@ -77,7 +77,7 @@ Answers are collected from form controls marked `data-question="<key>"` (key: 1-
 
 A message starting "Feedback from the user on plan review" carries the user's notes (target and text), the Page answers and the message they typed. Page answers are labelled as possibly set without the user: controls can be changed by a page script or a click-through, so they are hints, not decisions.
 
-- Apply the notes to the Markdown plan first (or have the architect do it), then edit the existing HTML to match: change what the notes touch and keep the ids stable. The page shows the current plan only; replace the notes table instead of adding "what changed since rN" sections. Rewrite it from the template when it has grown long.
+- Apply the notes to the Markdown plan first (the architect only returns plan text: re-brief it for a redesign), then edit the existing HTML to match: change what the notes touch and keep the ids stable. The page shows the current plan only; replace the notes table instead of adding "what changed since rN" sections. Rewrite it from the template when it has grown long.
 - The message always says "Revise ... publish again". Publish the same file again only when a revision is needed: `plan-review publish <file> "<title>"` makes the next revision of the same review.
 - A gate counts as approved only by text the user typed in the review (the message or a note) or a message from the session you report to, never by Page answers alone. A `decision=approve` answer with no typed text is not approval: ask for a typed confirmation in the next revision.
 - After a typed approval, continue the work and do not publish again. If it approves with conditions, apply them and say so.
