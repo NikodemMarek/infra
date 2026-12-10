@@ -51,7 +51,7 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// The record of an agent session, ADR-056/063. Records written by older versions are read field by field: a field of
+/// The record of an agent session. Records written by older versions are read field by field: a field of
 /// the wrong type is ignored, not the record.
 #[derive(Default, Serialize, Clone)]
 pub struct Record {
@@ -91,7 +91,7 @@ pub struct Record {
     pub notified: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaped: Option<f64>,
-    /// A headless worker: each turn is one `claude -p` run, ADR-083.
+    /// A headless worker: each turn is one `claude -p` run.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub headless: bool,
     /// Claude runs without bypass mode: a headless turn denies what needs a prompt, an interactive session asks.
