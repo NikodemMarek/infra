@@ -25,6 +25,19 @@ input=$(cat)
   ((.cost.total_lines_added // 0) as $a | (.cost.total_lines_removed // 0) as $r
     | if $a + $r > 0 then "+\($a)/-\($r)" else "" end)')
 
+# Subscription usage for the event bus, published (in the background) only when it changed
+usage=$(echo "$input" | jq -c '
+  (.rate_limits // {}) as $r
+  | [("five_hour", "seven_day") as $w | select($r[$w].used_percentage != null)
+     | {key: $w, value: {used_pct: ($r[$w].used_percentage | round), resets_at: ($r[$w].resets_at // null)}}] as $ws
+  | if ($ws | length) == 0 then empty
+    else ($ws | from_entries) + {source: "statusline", limited: any(("five_hour", "seven_day"); $r[.].used_percentage >= 100)} end' 2>/dev/null)
+usage_file="${XDG_RUNTIME_DIR:-/tmp}/claude-statusline-usage"
+if [ -n "$usage" ] && [ "$usage" != "$(cat "$usage_file" 2>/dev/null)" ]; then
+	printf '%s' "$usage" >"$usage_file"
+	printf '%s' "$usage" | event-pub usage.updated >/dev/null 2>&1 &
+fi
+
 # Directory
 [ -z "$dir" ] && dir=$(pwd)
 short_dir="${dir/#"$HOME"/\~}"

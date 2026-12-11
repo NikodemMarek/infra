@@ -4,6 +4,7 @@
   jw,
   git,
   coreutils,
+  event-bus,
 }:
 writeShellApplication {
   name = "claude-statusline";
@@ -13,6 +14,7 @@ writeShellApplication {
     jw
     git
     coreutils
+    event-bus
   ];
   # Best-effort output: no errexit/pipefail, so a failing segment is skipped instead of aborting the line.
   bashOptions = ["nounset"];

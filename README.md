@@ -317,6 +317,7 @@ flowchart LR
 | `events.forge.>` | `forge` | message to the MR's session |
 | `events.review.requested` | `review-intake` | notification that opens the review |
 | `events.review.submitted` | `review` | feedback message to the session |
+| `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |
 
 ### Plan reviews
 

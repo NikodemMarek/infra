@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent::{latest_transcript, session_repo};
@@ -251,6 +252,96 @@ fn context_tokens(event: &Value) -> u64 {
     .sum()
 }
 
+#[derive(Deserialize)]
+struct RateLimitLine {
+    #[serde(rename = "type")]
+    kind: String,
+    rate_limit_info: Option<RateLimitInfo>,
+}
+
+#[derive(Deserialize)]
+struct RateLimitInfo {
+    status: Option<String>,
+    #[serde(rename = "resetsAt")]
+    resets_at: Option<i64>,
+    #[serde(rename = "unifiedWindows", default)]
+    windows: UsageWindows,
+}
+
+#[derive(Deserialize, Default)]
+struct UsageWindows {
+    five_hour: Option<UsageWindow>,
+    seven_day: Option<UsageWindow>,
+}
+
+#[derive(Deserialize)]
+struct UsageWindow {
+    utilization: f64,
+    #[serde(rename = "resetsAt")]
+    resets_at: Option<i64>,
+    status: Option<String>,
+}
+
+impl UsageWindow {
+    fn payload(&self) -> WindowPayload {
+        WindowPayload {
+            used_pct: (self.utilization * 100.0).round() as i64,
+            resets_at: self.resets_at,
+        }
+    }
+
+    fn rejected(&self) -> bool {
+        self.status.as_deref() == Some("rejected")
+    }
+}
+
+#[derive(Serialize)]
+struct WindowPayload {
+    used_pct: i64,
+    resets_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct UsagePayload {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    source: &'static str,
+    limited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limited_until: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    five_hour: Option<WindowPayload>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seven_day: Option<WindowPayload>,
+}
+
+/// The `usage.updated` payload for a `rate_limit_event` line of claude's stream; None for any other line.
+pub(crate) fn usage_event(line: &str) -> Option<Value> {
+    let parsed: RateLimitLine = serde_json::from_str(line).ok()?;
+    if parsed.kind != "rate_limit_event" {
+        return None;
+    }
+    let info = parsed.rate_limit_info?;
+    let UsageWindows {
+        five_hour,
+        seven_day,
+    } = info.windows;
+    let limited = info.status.as_deref() == Some("rejected")
+        || [&five_hour, &seven_day]
+            .into_iter()
+            .flatten()
+            .any(UsageWindow::rejected);
+    serde_json::to_value(UsagePayload {
+        kind: "usage.updated",
+        source: "worker",
+        limited,
+        limited_until: info.resets_at.filter(|_| limited),
+        five_hour: five_hour.as_ref().map(UsageWindow::payload),
+        seven_day: seven_day.as_ref().map(UsageWindow::payload),
+    })
+    .ok()
+}
+
 /// Runs claude on input as a turn of worker name in workspace and returns its result event and the size of its last
 /// context in tokens; Err is the text of a result that says it ended without one.
 fn run_claude(
@@ -313,6 +404,7 @@ fn run_claude(
     });
     let mut result = None;
     let mut context = 0;
+    let mut usage = None;
     let stdout = child.stdout.take();
     let lines = stdout
         .into_iter()
@@ -356,7 +448,16 @@ fn run_claude(
                 let _ = writeln!(io::stdout(), "{}", summary(&event));
                 result = Some(event);
             }
+            Some("rate_limit_event") => {
+                let seen = std::str::from_utf8(&line).ok().and_then(usage_event);
+                usage = seen.or(usage);
+            }
             _ => {}
+        }
+    }
+    if let Some(usage) = usage {
+        if let Err(e) = event_pub("usage.updated", &usage.to_string()) {
+            let _ = writeln!(io::stderr(), "jw: {name}: {e}");
         }
     }
     let status = child.wait();

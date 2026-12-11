@@ -19,6 +19,7 @@ Reconcile first: `jw session list --reports-to "$AGENT_SESSION"` prints one JSON
 - Start sessions only with `jw agent`, never `claude` or `shpool` directly.
 - Status lookups in a workspace: `cd <ws> && jj log …` (jj -R and git -C are denied).
 - Keep few workers running at once; don't retry a rate-limited turn automatically, tell the user.
+- Before starting workers, read the latest subscription usage from `~/.local/state/claude-usage.json` (`five_hour` / `seven_day` with `used_pct` and `resets_at` in unix seconds, `limited` with `limited_until`, `updated_at`). A window whose `resets_at` has passed is reset (its `used_pct` is old), and `limited` only holds until `limited_until`; check `updated_at` for staleness. When the 5-hour window is high, hold off or tell the user.
 - The brief is self-contained (goal, relevant paths, constraints, expected result). Its first line is the title. It ends with: "You report to session <your $AGENT_SESSION>: end each turn with your questions or your result, they reach it; don't ask the user." For an `--interactive` child add "(only `waiting` while you wait on your own agents)" after "they reach it": a headless worker's turn end is its result, and its turn waits for its background agents anyway.
 - Repo learnings go into a child's brief, not into a repo's AGENTS.md.
 - Note the name from `jw: started NAME` and tell the user in one line.
