@@ -8,5 +8,6 @@ events.task.new event-handler-task
 events.claude.waiting event-handler-report
 events.session.result event-handler-report
 events.forge.> event-handler-forge
+events.forge.merged event-handler-tm
 events.review.requested event-handler-review-intake
 events.review.submitted event-handler-review

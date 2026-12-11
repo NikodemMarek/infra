@@ -64,11 +64,17 @@ pub fn runtime_dir() -> String {
         .unwrap_or_else(|| format!("/run/user/{}", unsafe { libc::getuid() }))
 }
 
-fn task_record(prompt: &str, workspace: &str, reports_to: Option<&str>) -> Record {
+fn task_record(
+    prompt: &str,
+    workspace: &str,
+    reports_to: Option<&str>,
+    task: Option<&str>,
+) -> Record {
     let mut record = Record {
         kind: Some("task".to_string()),
         workspace: Some(workspace.to_string()),
         reports_to: reports_to.map(str::to_string),
+        task: task.map(str::to_string),
         ..Record::default()
     };
     if let Some(first) = prompt.lines().map(str::trim).find(|l| !l.is_empty()) {
@@ -111,10 +117,12 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
                             | "-d"
                             | "--detach"
                             | "--reports-to"
+                            | "--task"
                             | "--interactive"
                             | "--ask-permissions"
                     ) || opt.starts_with("--revision=")
-                        || opt.starts_with("--reports-to=") =>
+                        || opt.starts_with("--reports-to=")
+                        || opt.starts_with("--task=") =>
                 {
                     return Err("options go before the repo".to_string());
                 }
@@ -140,13 +148,21 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
         }
     };
     match reports_to.as_deref().filter(|_| !interactive) {
-        Some(supervisor) => start_headless(&home, a.revision, prompt, supervisor, ask_permissions),
+        Some(supervisor) => start_headless(
+            &home,
+            a.revision,
+            prompt,
+            supervisor,
+            a.task.as_deref(),
+            ask_permissions,
+        ),
         None => start_agent(
             &home,
             a.detach,
             a.revision,
             prompt,
             reports_to.as_deref(),
+            a.task.as_deref(),
             false,
             ask_permissions,
         ),
@@ -160,6 +176,7 @@ fn start_headless(
     revision: Option<String>,
     prompt: &[String],
     reports_to: &str,
+    task: Option<&str>,
     ask_permissions: bool,
 ) -> Result<(), String> {
     let text = prompt.join(" ");
@@ -177,7 +194,7 @@ fn start_headless(
         let dir = add_workspace(home, revision, &name, resolve_in.as_deref())?;
         records
             .update(&name, |r| {
-                r.merge(task_record(&text, &dir, Some(reports_to)));
+                r.merge(task_record(&text, &dir, Some(reports_to), task));
                 r.clear_marks();
                 r.headless = true;
                 r.ask_permissions = ask_permissions;
@@ -204,12 +221,14 @@ fn start_headless(
 }
 
 /// Starts Claude on the prompt in a new workspace of the repo at home (a first mate if mate).
+#[allow(clippy::too_many_arguments)]
 fn start_agent(
     home: &str,
     detach: bool,
     revision: Option<String>,
     prompt: &[String],
     reports_to: Option<&str>,
+    task: Option<&str>,
     mate: bool,
     ask_permissions: bool,
 ) -> Result<(), String> {
@@ -230,6 +249,7 @@ fn start_agent(
         &args,
         &text,
         reports_to,
+        task,
         |name| {
             let revision = revision.as_deref().unwrap_or("trunk()");
             add_workspace(home, revision, name, resolve_in.as_deref())
@@ -308,8 +328,8 @@ fn claude_argv(mate: bool, ask_permissions: bool, args: &[&str]) -> Vec<String> 
 /// it unless detach. make_dir(name) returns the directory to run in; it is called under the lock, once the name is
 /// chosen. The name is the session's identity: AGENT_SESSION, the record name and the shpool session name are equal,
 /// and jw finds a live Claude's shpool session by its AGENT_SESSION. reports_to is the session the new record names as
-/// its supervisor. A first mate (mate) runs claude-mate, has the record kind MATE_KIND and no shpool ttl. Claude runs in
-/// bypass mode unless ask_permissions, which the record keeps.
+/// its supervisor and task the tm task it was started for. A first mate (mate) runs claude-mate, has the record kind
+/// MATE_KIND and no shpool ttl. Claude runs in bypass mode unless ask_permissions, which the record keeps.
 #[allow(clippy::too_many_arguments)]
 fn launch(
     home: &str,
@@ -317,6 +337,7 @@ fn launch(
     args: &[&str],
     text: &str,
     reports_to: Option<&str>,
+    task: Option<&str>,
     make_dir: impl FnOnce(&str) -> Result<String, String>,
     naming: Naming,
     mate: bool,
@@ -342,7 +363,7 @@ fn launch(
                 workspace: Some(dir.clone()),
                 ..Record::default()
             },
-            _ => task_record(text, &dir, reports_to),
+            _ => task_record(text, &dir, reports_to, task),
         };
         if mate {
             fields.kind = Some(MATE_KIND.to_string());
@@ -702,6 +723,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         &["--resume", id.as_str()],
         &title,
         None,
+        None,
         make_dir,
         Naming::Resume(&name),
         mate,
@@ -717,7 +739,7 @@ pub fn cmd_mate() -> Result<(), String> {
         jj.git_init()?;
     }
     jj.ensure_main()?;
-    start_agent(&home, false, None, &[], None, true, false)
+    start_agent(&home, false, None, &[], None, None, true, false)
 }
 
 /// The session called prefix, else the only one starting with it.
