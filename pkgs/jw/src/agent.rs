@@ -19,8 +19,8 @@ use crate::session::session_name;
 use crate::shpool::Shpool;
 use crate::worker;
 use crate::workspace::{
-    add_workspace, agent_workspace, basename, dirname, fetch, is_dir, layout, locate, pick,
-    realpath, repo_home, repos, resolve_dir, root,
+    add_workspace, agent_workspace, basename, dirname, fetch_or_continue, is_dir, layout, locate,
+    pick, realpath, repo_home, repos, resolve_dir, root,
 };
 use crate::{AgentArgs, AttachArgs, ResumeArgs};
 
@@ -168,7 +168,7 @@ fn start_headless(
     }
     let revision = revision.filter(|r| !r.is_empty());
     let resolve_in = revision.as_ref().and_then(|_| resolve_dir(home));
-    fetch(home);
+    fetch_or_continue(home);
     let records = Records::open()?;
     let name = {
         let _lock = naming_lock(&runtime_dir())?;
@@ -216,7 +216,7 @@ fn start_agent(
     let revision = revision.filter(|r| !r.is_empty());
     // the default trunk() is resolved in home without a snapshot
     let resolve_in = revision.as_ref().and_then(|_| resolve_dir(home));
-    fetch(home);
+    fetch_or_continue(home);
     let text = prompt.join(" ");
     // one argument after `--`: claude takes a single prompt, and neither a first word like `update` nor a leading `-` is parsed
     let args: Vec<&str> = if prompt.is_empty() {
@@ -686,7 +686,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         if is_dir(&root) {
             return Ok(root.clone());
         }
-        fetch(&home);
+        fetch_or_continue(&home);
         let dir = add_workspace(&home, "trunk()", name, None)?;
         eprintln!("jw: {root} is gone, recreated it as {dir} on trunk");
         Ok(dir)

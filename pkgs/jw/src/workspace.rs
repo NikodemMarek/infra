@@ -211,13 +211,16 @@ pub fn repo_home(arg: Option<&str>) -> Result<String, String> {
     ))
 }
 
-pub fn fetch(home: &str) {
+/// Fetches the repo at home; false if that failed.
+pub fn fetch(home: &str) -> bool {
     let jj = Jj::in_dir(home);
     // a repo without a remote (the mate's) has nothing to fetch
-    if jj.has_remotes() == Ok(false) {
-        return;
-    }
-    if jj.fetch().is_err() {
+    jj.has_remotes() == Ok(false) || jj.fetch().is_ok()
+}
+
+/// Fetches the repo at home for a command that works with what it has if that fails.
+pub fn fetch_or_continue(home: &str) {
+    if !fetch(home) {
         eprintln!("jw: fetch failed, continuing");
     }
 }
@@ -258,7 +261,7 @@ pub fn resolve_dir(home: &str) -> Option<String> {
 
 pub fn cmd_new(a: NewArgs) -> Result<(), String> {
     let home = repo_home(a.repo.as_deref())?;
-    fetch(&home);
+    fetch_or_continue(&home);
     let revision = a.revision.filter(|r| !r.is_empty());
     // the default trunk() is resolved in home without a snapshot
     let resolve_in = revision.as_ref().and_then(|_| resolve_dir(&home));
@@ -355,6 +358,42 @@ fn untracked(d: &str) -> Result<Vec<String>, String> {
     Ok(on_disk
         .into_iter()
         .filter(|f| !tracked.contains(f))
+        .collect())
+}
+
+/// Directory names whose contents are build output: they hold nothing that isn't regenerated.
+const BUILD_OUTPUT: [&str; 14] = [
+    "target",
+    "build",
+    "node_modules",
+    ".devenv",
+    ".direnv",
+    "result",
+    "dist",
+    "out",
+    ".gradle",
+    "__pycache__",
+    ".venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+];
+
+/// The files in d that jj does not track and that are not build output: not under a BUILD_OUTPUT directory and not a
+/// symlink (devenv links its generated configs into the workspace).
+pub fn untracked_work(d: &str) -> Result<Vec<String>, String> {
+    Ok(untracked(d)?
+        .into_iter()
+        .filter(|f| {
+            let path = Path::new(f);
+            let in_output = path.parent().is_some_and(|p| {
+                p.components()
+                    .any(|c| BUILD_OUTPUT.iter().any(|b| c.as_os_str() == *b))
+            });
+            let symlink = fs::symlink_metadata(Path::new(d).join(path))
+                .is_ok_and(|m| m.file_type().is_symlink());
+            !in_output && !symlink
+        })
         .collect())
 }
 
@@ -464,16 +503,17 @@ pub fn remove_broken(home: &str, name: &str, known: &[String]) -> Result<(), Str
     Ok(())
 }
 
-/// Whether d was modified within the last hour (a running agent may not have edited anything yet).
-pub fn recent(d: &str) -> bool {
-    [d.to_string(), format!("{d}/.jj/working_copy")]
+/// Whether d or its files (tree_state: a snapshot without changes leaves it alone) changed within the last age (a running
+/// agent may not have edited anything yet).
+pub fn recent(d: &str, age: Duration) -> bool {
+    [d.to_string(), format!("{d}/.jj/working_copy/tree_state")]
         .iter()
         .filter_map(|p| fs::metadata(p).ok()?.modified().ok())
         .max()
         .is_some_and(|t| {
             SystemTime::now()
                 .duration_since(t)
-                .map_or(true, |age| age < Duration::from_secs(3600))
+                .map_or(true, |since| since < age)
         })
 }
 

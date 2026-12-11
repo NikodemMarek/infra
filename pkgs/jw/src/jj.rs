@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use crate::cmd::output_timeout;
 
+const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub struct Jj {
     dir: Option<String>,
     repo: Option<String>,
@@ -98,9 +100,22 @@ impl Jj {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
+    /// Fetches all remotes, giving up after FETCH_TIMEOUT; jj's messages go straight to the terminal.
     pub fn fetch(&self) -> Result<(), String> {
-        self.run(&["--ignore-working-copy", "git", "fetch"])
-            .map(|_| ())
+        let mut cmd = self.command();
+        cmd.args([
+            "--no-pager",
+            "--ignore-working-copy",
+            "git",
+            "fetch",
+            "--all-remotes",
+        ]);
+        match output_timeout(&mut cmd, None, FETCH_TIMEOUT) {
+            Ok(Some(out)) if out.status.success() => Ok(()),
+            Ok(Some(_)) => Err(String::new()),
+            Ok(None) => Err("timed out".to_string()),
+            Err(e) => Err(format!("jj: {e}")),
+        }
     }
 
     pub fn remotes(&self) -> Result<String, String> {
@@ -205,7 +220,16 @@ impl Jj {
 
     /// Snapshots the working copy.
     pub fn status(&self) -> Result<(), String> {
-        self.run(&["status"]).map(|_| ())
+        self.query(&["status"]).map(|_| ())
+    }
+
+    /// Snapshots the working copy; whether jj refused files over snapshot.max-new-file-size (it leaves them untracked
+    /// and only warns).
+    pub fn snapshot_refused(&self) -> Result<bool, String> {
+        Ok(self
+            .query_stderr(&["status"])?
+            .1
+            .contains("Refused to snapshot"))
     }
 
     pub fn file_list(&self) -> Result<Vec<String>, String> {
@@ -214,7 +238,7 @@ impl Jj {
     }
 
     pub fn commit_id(&self) -> Result<String, String> {
-        self.run(&[
+        self.query(&[
             "--ignore-working-copy",
             "log",
             "--no-graph",
@@ -233,6 +257,21 @@ impl Jj {
             "--no-graph",
             "-r",
             "heads(trunk().. ~ ::(working_copies() | remote_bookmarks()))",
+            "-T",
+            r#"change_id.shortest() ++ " " ++ description.first_line() ++ "\n""#,
+        ])?;
+        Ok(out.lines().map(str::to_string).collect())
+    }
+
+    /// The non-empty work of the stack (trunk() to @ and, off trunk, its descendants) that no remote bookmark or other
+    /// workspace includes: change id and first line per commit.
+    pub fn unpushed(&self) -> Result<Vec<String>, String> {
+        let out = self.query(&[
+            "--ignore-working-copy",
+            "log",
+            "--no-graph",
+            "-r",
+            r#"(trunk()..((@ ~ ::trunk())::) ~ (empty() & description(exact:""))) ~ ::(remote_bookmarks() | (working_copies() ~ @))"#,
             "-T",
             r#"change_id.shortest() ++ " " ++ description.first_line() ++ "\n""#,
         ])?;

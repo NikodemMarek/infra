@@ -4,7 +4,7 @@ jw starts, tracks and retires Claude sessions, each in its own jj workspace. The
 
 ## What jw owns
 
-- Workspaces of the repos under the projects root: creating them, finding them, removing the ones whose work is merged.
+- Workspaces of the repos under the projects root: creating them, finding them, removing the ones whose work is safe (pushed, merged or none).
 - The session record: one entry per session, keyed by its name. The name is the identity: the session's environment, the record, the workspace and (for interactive sessions) the shpool session all carry it. A session resumed by hand runs in the older workspace it was started in, so its name is that workspace's, not a new one.
 - Starting Claude (interactive in shpool, or as a headless worker), messaging it, and ending it.
 - Claude Code hooks that keep the record's status current and run subagent worktrees as jj workspaces.
@@ -62,7 +62,9 @@ A worker that has open MRs and sits idle with a large context is compacted a cou
 
 ## Reap, prune, done
 
-`jw done` marks a session finished. `jw reap` then stops it once it is idle and detached and removes its workspace, and the worktrees it created if they hold no work. A workspace is removed only when its stack is merged and nothing would be lost (untracked files, a changed `@`); anything unclear keeps it. `jw prune` is the same removal over every workspace, by hand.
+`jw done` marks a session finished. `jw reap` then stops it once it is idle and detached and removes its workspace, and the worktrees it created if they hold no work. A workspace is removed only when nothing in it would be lost: its work is on trunk or in a pushed remote bookmark, its MR is merged (`jj stack status`, which catches squash merges whose branch is gone), or it holds none. Work of the workspace's stack (trunk to `@` and its descendants) that exists only locally is kept and reported (`kept ...: unpushed work: ...`), as is anything unclear (a working copy jj cannot snapshot or refuses files of, a stack it cannot check, a repo whose fetch failed: the pushed state is read after a fetch). Commits elsewhere in the repo that no workspace shows are not checked; only logged. Build output (`target`, `node_modules`, `.devenv`, ... directories, and symlinks) goes with the directory, but any other untracked or ignored file (a host key, a local env file) keeps the workspace, as it exists nowhere else. `jw prune` is the same removal over every workspace, by hand. A live session's workspace (not done, not reaped) is the exception: it goes only once its MR is merged, since pushed work there may still be under review.
+
+Reap also removes the workspaces that no live session record points to (the session is done or reaped, or its record is gone) once they are untouched for 7 days, by the same rule, at most once a day; a workspace kept for unpushed work goes once the work is pushed. The isolated agents' workspaces (`jw hook create`, `a-*`) are dropped through the hook registry instead, which keeps those holding changes; a dry run leaves them out. `jw reap --dry-run` snapshots and fetches, prints `would remove ...` for what either pass would remove, and stops, removes and writes nothing.
 
 Reap also stops detached sessions idle (or stuck on a permission prompt, which holds up later events) for hours, but keeps their workspaces: they come back by resuming. Mates and live headless workers are never stopped or pruned between turns, so a worker's workspace outlives its idle periods. Session records untouched for a week are deleted with their results and queue.
 

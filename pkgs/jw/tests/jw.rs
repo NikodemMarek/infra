@@ -522,10 +522,13 @@ fn i1_info() {
 fn p1_prune_merged_and_unmerged() {
     let e = Env::new();
     e.repo();
+    add_remote(&e);
     let merged = e.workspace("merged");
     let keep = e.workspace("keep");
-    age(&merged);
-    age(&keep);
+    fs::write(keep.join("work"), "w\n").unwrap();
+    e.jj(&keep, &["commit", "-m", "local work"]);
+    age(&merged, 2);
+    age(&keep, 2);
 
     let out = e.jw(&e.root, &["prune", "--yes"]);
     out.ok();
@@ -536,7 +539,7 @@ fn p1_prune_merged_and_unmerged() {
     );
     assert!(
         out.stderr
-            .contains("jw: kept repo.agents/keep: unmerged work"),
+            .contains("jw: kept repo.agents/keep: unpushed work: "),
         "{}",
         out.stderr
     );
@@ -1949,7 +1952,7 @@ fn m15_prune_leaves_mate_workspace() {
     let e = Env::new();
     e.repo();
     let merged = e.workspace("merged");
-    age(&merged);
+    age(&merged, 2);
     let home = mate_repo(&e);
     e.jj(
         &home,
@@ -1963,7 +1966,7 @@ fn m15_prune_leaves_mate_workspace() {
     );
     let name = "s-1124-000006";
     let ws = workspace_of(&e, &home, name);
-    age(&ws);
+    age(&ws, 2);
     e.write_record(
         name,
         &format!(r#"{{"kind":"mate","workspace":"{}"}}"#, ws.display()),
@@ -2977,9 +2980,9 @@ fn hr2_prune_keeps_a_headless_workspace() {
     let e = Env::new();
     e.repo();
     let merged = e.workspace("merged");
-    age(&merged);
+    age(&merged, 2);
     let ws = e.workspace("C");
-    age(&ws);
+    age(&ws, 2);
     e.write_record(
         "C",
         &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"status":"idle"})
@@ -3864,4 +3867,271 @@ fn pm5_resume_takes_permissions_from_the_record() {
     assert!(!a.contains(&"--permission-mode"), "{a:?}");
     assert!(!a.contains(&"bypassPermissions"), "{a:?}");
     assert!(a.contains(&"--resume"), "{a:?}");
+}
+
+fn add_remote(e: &Env) {
+    let remote = e.root.join("remote");
+    e.jj(&e.root, &["git", "init", "--colocate", "remote"]);
+    let url = remote.join(".git");
+    e.jj(
+        &e.root.join("repo"),
+        &["git", "remote", "add", "origin", url.to_str().unwrap()],
+    );
+}
+
+fn pushed_work(e: &Env, ws: &Path) {
+    fs::write(ws.join("work"), "w\n").unwrap();
+    e.jj(ws, &["commit", "-m", "pushed work"]);
+    e.jj(ws, &["bookmark", "create", "feature", "-r", "@-"]);
+    e.jj(ws, &["git", "push", "--bookmark", "feature"]);
+}
+
+fn local_work(e: &Env, ws: &Path) {
+    fs::write(ws.join("work"), "w\n").unwrap();
+    e.jj(ws, &["commit", "-m", "local only"]);
+}
+
+const OLD: u64 = 8 * 24;
+
+#[test]
+fn o1_reap_removes_old_orphan_with_pushed_work() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let ws = e.workspace("keep");
+    pushed_work(&e, &ws);
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    stdout_has(&out, "removed repo.agents/keep");
+    assert!(!ws.exists());
+}
+
+#[test]
+fn o2_reap_keeps_old_orphan_with_local_work() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let ws = e.workspace("keep");
+    local_work(&e, &ws);
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(
+        out.stdout.lines().any(|l| {
+            l.starts_with("kept repo.agents/keep: unpushed work: ") && l.contains("local only")
+        }),
+        "{}",
+        out.stdout
+    );
+    assert!(ws.join(".jj").is_dir());
+}
+
+#[test]
+fn o3_reap_leaves_young_orphan_alone() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let ws = e.workspace("keep");
+    pushed_work(&e, &ws);
+    age(&ws, 3 * 24);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(!out.stdout.contains("repo.agents/keep"), "{}", out.stdout);
+    assert!(ws.join(".jj").is_dir());
+}
+
+#[test]
+fn o4_reap_removes_done_record_with_empty_workspace() {
+    let e = Env::new();
+    e.repo();
+    let ws = e.workspace("keep");
+    e.write_record(
+        "s1",
+        &json!({"workspace": dir_str(&ws), "status": "done"}).to_string(),
+    );
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(!ws.exists(), "{}", out.stdout);
+    assert!(e.record("s1")["reaped"].is_number());
+}
+
+#[test]
+fn o5_reap_dry_run_changes_nothing() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let ws = e.workspace("keep");
+    pushed_work(&e, &ws);
+    age(&ws, OLD);
+    let done = e.workspace("s-done");
+    e.write_record(
+        "s1",
+        &json!({"workspace": dir_str(&done), "status": "done"}).to_string(),
+    );
+    let before = e.record("s1");
+    let out = e.jw(&e.root, &["reap", "--dry-run"]);
+    out.ok();
+    stdout_has(&out, "would remove repo.agents/keep");
+    assert!(!out.stdout.lines().any(|l| l.starts_with("removed ")));
+    assert!(ws.join(".jj").is_dir());
+    assert!(done.join(".jj").is_dir());
+    assert_eq!(e.record("s1"), before);
+    let again = e.jw(&e.root, &["reap", "--dry-run"]);
+    again.ok();
+    stdout_has(&again, "would remove repo.agents/keep");
+}
+
+#[test]
+fn o6_reap_ignored_build_dir_is_not_work() {
+    let e = Env::new();
+    let home = e.repo();
+    add_remote(&e);
+    fs::write(home.join(".gitignore"), "target/\n").unwrap();
+    e.jj(&home, &["commit", "-m", "ignore target"]);
+    e.jj(&home, &["bookmark", "set", "main", "-r", "@-"]);
+    let ws = e.workspace("keep");
+    fs::create_dir(ws.join("target")).unwrap();
+    fs::write(ws.join("target/out"), "x\n").unwrap();
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    stdout_has(&out, "removed repo.agents/keep");
+    assert!(!ws.exists());
+}
+
+#[test]
+fn o7_prune_keeps_live_record_workspace() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let ws = e.workspace("keep");
+    pushed_work(&e, &ws);
+    e.write_record(
+        "s1",
+        &json!({"workspace": dir_str(&ws), "status": "idle"}).to_string(),
+    );
+    age(&ws, 2);
+    e.jw(&e.root, &["prune", "--yes"]).ok();
+    assert!(ws.join(".jj").is_dir());
+}
+
+#[test]
+fn o8_reap_orphan_pass_skips_live_record_workspace() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let ws = e.workspace("keep");
+    pushed_work(&e, &ws);
+    e.write_record(
+        "s1",
+        &json!({"workspace": dir_str(&ws), "status": "idle"}).to_string(),
+    );
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(!out.stdout.contains("repo.agents/keep"), "{}", out.stdout);
+    assert!(ws.join(".jj").is_dir());
+}
+
+#[test]
+fn o9_reap_keeps_orphan_with_local_descendant() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let ws = e.workspace("keep");
+    pushed_work(&e, &ws);
+    fs::write(ws.join("b"), "b\n").unwrap();
+    e.jj(&ws, &["commit", "-m", "local descendant"]);
+    e.jj(&ws, &["edit", "feature"]);
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(
+        out.stdout
+            .lines()
+            .any(|l| l.starts_with("kept repo.agents/keep: unpushed work: ")),
+        "{}",
+        out.stdout
+    );
+    assert!(ws.join(".jj").is_dir());
+}
+
+#[test]
+fn o12_reap_removes_orphan_on_trunk_below_others_work() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let other = e.workspace("other");
+    local_work(&e, &other);
+    e.jj(&other, &["new", "main"]);
+    let ws = e.workspace("keep");
+    e.jj(&ws, &["edit", "main", "--ignore-immutable"]);
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    stdout_has(&out, "removed repo.agents/keep");
+    assert!(!ws.exists());
+}
+
+#[test]
+fn o10_reap_keeps_orphan_with_oversized_untracked_file() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    let ws = e.workspace("keep");
+    fs::write(ws.join("big"), vec![b'x'; 2 * 1024 * 1024]).unwrap();
+    e.jj(&ws, &["status"]);
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(
+        format!("{}{}", out.stdout, out.stderr).contains("kept repo.agents/keep"),
+        "stdout: {}\nstderr: {}",
+        out.stdout,
+        out.stderr
+    );
+    assert!(ws.join("big").exists());
+}
+
+#[test]
+fn o13_reap_keeps_orphan_with_ignored_non_build_file() {
+    let e = Env::new();
+    let home = e.repo();
+    add_remote(&e);
+    fs::write(home.join(".gitignore"), "secret.key\n").unwrap();
+    e.jj(&home, &["commit", "-m", "ignore secret"]);
+    e.jj(&home, &["bookmark", "set", "main", "-r", "@-"]);
+    let ws = e.workspace("keep");
+    pushed_work(&e, &ws);
+    fs::write(ws.join("secret.key"), "k\n").unwrap();
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(
+        out.stdout
+            .lines()
+            .any(|l| l.starts_with("kept repo.agents/keep: untracked files: ")),
+        "{}",
+        out.stdout
+    );
+    assert!(ws.join("secret.key").exists());
+}
+
+#[test]
+fn o11_reap_orphan_pass_runs_once_a_day() {
+    let e = Env::new();
+    e.repo();
+    add_remote(&e);
+    e.jw(&e.root, &["reap"]).ok();
+    let ws = e.workspace("keep");
+    pushed_work(&e, &ws);
+    age(&ws, OLD);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(!out.stdout.contains("repo.agents/keep"), "{}", out.stdout);
+    assert!(ws.join(".jj").is_dir());
+    let dry = e.jw(&e.root, &["reap", "--dry-run"]);
+    dry.ok();
+    stdout_has(&dry, "would remove repo.agents/keep");
 }

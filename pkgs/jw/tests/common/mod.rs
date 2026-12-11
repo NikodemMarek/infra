@@ -307,10 +307,10 @@ impl Env {
     }
 }
 
-/// Make `d` look untouched for two hours (prune skips recently modified workspaces).
-pub fn age(d: &Path) {
-    let old = SystemTime::now() - Duration::from_secs(2 * 3600);
-    for p in [d.to_path_buf(), d.join(".jj/working_copy")] {
+/// Make `d` look untouched for `hours`.
+pub fn age(d: &Path, hours: u64) {
+    let old = SystemTime::now() - Duration::from_secs(hours * 3600);
+    for p in [d.to_path_buf(), d.join(".jj/working_copy/tree_state")] {
         fs::File::open(&p).unwrap().set_modified(old).unwrap();
     }
 }
