@@ -36,6 +36,7 @@
     };
     notify-critical = notify.override {urgency = "critical";};
     task = callPackage ./task {};
+    tm = callPackage ./tm {};
     usage = callPackage ./usage {};
   };
 

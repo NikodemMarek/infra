@@ -58,7 +58,7 @@ A worker that has open MRs and sits idle with a large context is compacted a cou
 
 - Died: an interactive session that is `busy` with no shpool session, or a headless turn that is open with no running unit, has died. A supervised session gets a `died` result through the same path as a normal result, so the supervisor needs only one mechanism; an unsupervised one only gets status `died`. A kill by the user looks the same as a crash.
 - MR activity: for the MRs in each record it publishes forge events (failed pipelines, new comments and reviews, merges); a handler turns them into messages. Forge text is other people's data: it is quoted, defanged and framed as not instructions. Events are published first and the marks stored after, so a failure repeats an event rather than losing it.
-- When all MRs are merged and the stack is merged, the session gets one wrap-up message asking it to run `jw done`.
+- When all MRs are merged and the stack is merged, the session gets one wrap-up message asking it to run `jw done`. The same `forge.merged` event carries the record's `task` (`jw agent --task`, the tm task the session was started for); a handler ticks it done. jw only stores and publishes it. The task is ticked only if the session is still running when its MRs merge: headless `--reports-to` workers always count as running, an interactive session stopped by reap or shpool's 24 h limit does not, so its task stays open.
 
 ## Reap, prune, done
 
