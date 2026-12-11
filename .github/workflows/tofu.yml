@@ -80,6 +80,7 @@ jobs:
           tofu="$RUNNER_TEMP/infra-tofu/bin/infra-tofu"
 
           "$tofu" init -input=false
+          # plan output stays out of the public run log: it can show secret-derived values
           "$tofu" plan -input=false -no-color -out=tfplan >/dev/null
 
           plan_json=$("$tofu" show -json tfplan)

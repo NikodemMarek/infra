@@ -695,6 +695,7 @@ fn report_died(records: &[(String, Record)]) {
             r.turn_base == Some(r.result_seq)
                 && Systemd.is_active(&worker::unit(name)) == Some(false)
         } else {
+            // not waiting: reap's 4 h kill stops permission-prompt waits, which would then die and resume every 4 h
             r.status.as_deref() == Some("busy")
                 && listed.as_ref().is_ok_and(|list| !list.contains_key(name))
         };

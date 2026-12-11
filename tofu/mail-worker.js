@@ -41,6 +41,7 @@ export default {
 
     const kind = kindOf(message.to);
 
+    // only our own header marks a forwarded duplicate: a To-based guard would also drop Gmail's forwarding confirmation
     if (kind === "hook" && message.headers.get("x-mail-hook")) {
       return;
     }

@@ -15,11 +15,11 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 - Never run or plan `--privileged` containers or pods, not even to verify something (one damaged a host). Use a device plugin (Intel GPU) or explicit devices plus cgroup rules.
 - Industry standard over clever repo-local: tofu state lives in a remote backend (S3-compatible object storage), not encrypted in git; GitHub is out of tofu scope. Small cluster glue is a stock upstream image plus a ConfigMap (Redpanda Connect, as in `mail-hook`), not an own nix image that needs a deploy and tag pinning per change.
 - No tailnet IP literals in Nix or CI: Nix reads `tailnet.ips` (`host/features/global/networking.nix`), workflows `tailscale ip -4 <host>`, a rebuilt tailnet then needs one edit. Keep an IP only where a name can't work (k3s node IP, NFS export ACL, `nix-cache` behind Garage's `Host`-based bucket routing).
-- Tests use `example.com`, never the real domain; manifests take the real domain from one source (`${DOMAIN}`).
+- Tests use `example.com`, never the real domain; manifests take the real domain from one source (`${DOMAIN}`), except the dns Corefile (escaped regexes, `substitute: disabled`).
 - The projects root differs per host: take it as an option (jw `projectsRoot`, claude `projectsDir`), never hardcode `$HOME/projects`.
 - Every session starts through `jw agent` (agents and the task event handler included) or `jw mate` (a supervisor session); `jw agent` always creates a fresh jj workspace on top of `jw new` (start point revision or bookmark, default `trunk()`); no raw shpool/claude launchers, so every session has a jw record. Session status for notifications and supervision has one source of truth: the jw session record written by the agent hooks (reap's idle-kill guard alone reads Claude's registry).
 - Stack queries are `jj stack <verb>` (e.g. `jj stack status`), not new `jj upload` verbs; bare `jj stack` is the log alias (`pkgs/jujutsu/config.toml`).
-- The event router is the hub for agent/session communication (task dispatch, messages, notifications): producers (quick-capture) only publish an event, the handler does the work.
+- The NATS event bus is the hub for agent/session communication (task dispatch, messages, notifications): producers (quick-capture) only publish an event, a handler in `pkgs/event-handlers/handlers` does the work.
 - Quick-capture popups are a minimal launcher extension (rofi/fuzzel), not a TUI.
 
 ## Check
@@ -36,9 +36,9 @@ Rules:
 
 - `nix eval` is blocked in agent sessions. Use the dry-run build, or `nix repl` with `:lf .` for single values (e.g. `nixosConfigurations.triss.config.services.k3s.role`).
 - Build in a jj workspace (no `.git`, so nix sees the files as they are). In the colocated main checkout new files are invisible to `nix build .#` until `git add`ed. Never use `path:.#` there: it copies the git-ignored plaintext keys (`host/alp/key`, `host/*/ssh_host_ed25519_key`, `host/*/disk.key`) into the store.
-- Lint: `devenv test` runs every git hook (treefmt, statix, deadnix, ruff, shellcheck, clippy) on all files; CI (`lint.yml`) runs it on PRs and fails on any finding.
+- Lint: `devenv test` runs every git hook (treefmt, statix, deadnix, ruff, shellcheck, clippy) on all files; CI (`lint.yml`) runs it on PRs and fails on any finding. Fix findings in the files; disabling a rule (e.g. a `statix.toml`) needs the user's OK.
 - Format Nix with `nix run nixpkgs#alejandra`. Check scripts with `bash -n` and `nix run nixpkgs#shellcheck -- -s bash`.
-- Cluster: `KUBECONFIG` is `kubeconfig.yaml` (git-ignored) in the root of the `default` jj workspace; the dev shell sets it. `kubectl` is read-only unless asked.
+- Cluster: `KUBECONFIG` is `kubeconfig.yaml` (git-ignored) in the root of the `default` jj workspace; the dev shell sets it. `kubectl` is read-only unless asked. The cluster API is deliberately not reachable from devices off the home network: don't add or propose a tunnel for them.
 - Hosts: `ssh maintenance@<host>`. Its sudo needs a password and a terminal (only deploy-rs activation is passwordless), so sudo steps go to the user.
 
 ## Secrets
@@ -55,8 +55,8 @@ Rules:
 Agents prepare changes and stacked PRs. Deploying and merging is the user's call unless asked. In a plan, list the user's steps in order.
 
 - Merging to `main` deploys `geralt`, `regis` and `triss` (CI); changes under `tofu/` are applied by CI, the cluster by Flux.
-- Hosts: `host-switch` (the current host, `yenn`) or `host-deploy <node>...` (deploy-rs as `maintenance`). A switch does not start or restart user units: `systemctl --user restart <unit>` (e.g. `matrix-inbox`).
-- Nothing is deployed by hand, neither by sessions nor by the user: every host, cluster and tofu change goes through the pipeline. When asked to deploy, merge the PR after the checks and watch the run.
+- Hosts: `host-switch` (the current host, `yenn`) or `host-deploy <node>...` (deploy-rs as `maintenance`), only from a checkout at `trunk()`: an older one silently reverts what CI deployed to `geralt`, `regis`, `triss`. A switch does not start or restart user units: `systemctl --user restart <unit>` (e.g. `matrix-inbox`).
+- Only `roach` and `yenn` are deployed by hand (`host-deploy`/`host-switch`) by design, not by CI. Everything else is never deployed by hand, neither by sessions nor by the user: every other host, cluster and tofu change goes through the pipeline. When asked to deploy, merge the PR after the checks and watch the run.
 - Cluster: Flux applies merged changes (`flux reconcile kustomization flux-system -n flux-system --with-source` to hurry). The Kustomization has no health checks, so check the pods yourself.
 - `matrix-gateway`: `images.yml` pushes `ghcr.io/nikodemmarek/matrix-gateway:main` on merge; the deployment pins its digest, which Renovate bumps (or bump it by hand after the run).
 - Avoid `rollout restart` on Flux deployments: a second rollout follows about 30 s later.
@@ -105,14 +105,16 @@ Cluster:
 - Velero schedules accept `CRON_TZ=`. fs-backup copies only the volumes of running pods.
 - CNPG: the pre-backup `pg_dump -Fc` hook omits per-database `ALTER DATABASE ... SET` settings (Immich `vchordrq.probes`, `search_path`). Record them from `pg_db_role_setting` and re-apply them after a restore.
 - Gateway API CRDs come from the upstream bundle in `gateway-api/`, not the Traefik chart: bump them before a Traefik release that needs newer ones. With a missing route CRD Traefik's Gateway provider hangs in cache sync while the pod stays Ready and the HelmRelease healthy, so curl a route after every Traefik bump.
-- Flux (server-side apply) cannot switch a live Deployment to `strategy.type: Recreate`: the defaulted `rollingUpdate` has no owner and stays, so the API rejects it and the whole Kustomization fails (`rollingUpdate: null` does not help). Use `RollingUpdate` with `maxSurge: 0`, `maxUnavailable: 1`, or delete the Deployment once.
+- Flux (server-side apply) cannot switch a live Deployment to `strategy.type: Recreate`: the defaulted `rollingUpdate` has no owner and stays, so the API rejects it and the whole Kustomization fails (`rollingUpdate: null` does not help). Use `RollingUpdate` with `maxSurge: 0`, `maxUnavailable: 1`, or delete the Deployment once. Likewise dropping `serviceAccountName` leaves the deprecated `serviceAccount` (pods keep the pruned SA): merge-patch both to null.
+- `spec.clusterIP` is immutable: changing it (e.g. dns `10.43.0.53`) fails the Flux apply; delete the Service once, then reconcile.
+- `bitwarden-sdk-server` is its own HelmRelease (>= 0.8.1), not the ESO chart's bundled subchart: the bundled 0.6.0 re-authenticated on every request and hit Bitwarden's 429 limit.
 - Helm v4: before disabling a chart's own Gateway/GatewayClass, ship `helm.sh/resource-policy: keep` in a separate change (adding it in the same change deletes the resource).
 - Matrix bridges (mautrix):
   - Wiping a bridge DB forgets the management room: use `!wa` or a fresh DM.
   - mautrix-meta login: the messenger.com cookies from "Copy as cURL".
   - Backfill only covers portals created after it was enabled. WhatsApp history comes only at device link: relink and wipe `/data/whatsapp.db*`.
   - Bump the images about monthly.
-- DNS: kube-dns stays separate; edge/WireGuard clients use one dedicated CoreDNS (app `dns`: the home domain, `cluster.local`, Mullvad DoT upstream); `yenn` keeps its own systemd-resolved; MagicDNS serves only the tailnet hosts (`triss`, `regis`, `roach`, `geralt`).
+- DNS: kube-dns stays separate; edge/WireGuard clients use one dedicated CoreDNS (app `dns`: the home domain, `cluster.local`, Quad9 DoT upstream); `yenn` keeps its own systemd-resolved; MagicDNS serves only the tailnet hosts (`triss`, `regis`, `roach`, `geralt`).
 - In pods, `pgrep -f` inside `kubectl exec ... sh -c` matches the `sh` itself: anchor the pattern. Copy files in with `kubectl cp`, not a heredoc into `kubectl exec -i`.
 - beets: art jobs can hit the 1Gi memory limit (OOMKilled). ReplayGain runs only on import; backfill with `beet replaygain`.
 
@@ -121,10 +123,11 @@ Sessions:
 - jw's NATS KV buckets live on yenn's nats container (`NATS_URL`, default `nats://127.0.0.1:4222`); with NATS down record commands fail and hooks only warn. jw tests must start their own nats-server (`tests/common/nats.rs`) and never use `Records::open()`/`NATS_URL`: on yenn a host `cargo test` otherwise writes into the live buckets. Run them with `NATS_URL=nats://127.0.0.1:1` to prove it.
 - The jw job script runs claude through `direnv exec .`, so sessions already have the dev shell env (`KUBECONFIG`): don't export it by hand. `<repo>.agents/*` needs no `direnv allow`; `devenv.nix` edits need a session restart.
 - Worker units are `jw-worker-NAME`; the compaction timer is `jw-compact-NAME-SEQ` (`jw worker compact`; threshold: context from 50k tokens, 2 min after the turn). Interactive sessions can't be compacted this way: `/compact` over the messaging socket arrives as plain text.
-- Bypass mode (every jw session, headless turns too) means the PermissionRequest hook never fires; `--ask-permissions` is kept in the record as `ask_permissions` and a headless turn then runs `--permission-prompts none`. GitLab event sessions are started by `pkgs/event-handlers/claude`, not jw, and keep deny-and-report. `skipDangerousModePermissionPrompt` in `pkgs/claude/settings.nix` stops a detached session blocking on bypass mode's one-time dialog. `crossSessionInbound = "accept"` there lets `jw msg` reach bypass sessions: by default they hold peer messages that attest no sender permission mode (`jw msg` sends none) until the user approves each.
+- Bypass mode (every jw session, headless turns too) means the PermissionRequest hook never fires; `--ask-permissions` is kept in the record as `ask_permissions` and a headless turn then runs `--permission-prompts none`. `skipDangerousModePermissionPrompt` in `pkgs/claude/settings.nix` stops a detached session blocking on bypass mode's one-time dialog. `crossSessionInbound = "accept"` there lets `jw msg` reach bypass sessions: by default they hold peer messages that attest no sender permission mode (`jw msg` sends none) until the user approves each.
 - Claude `/resume` filters by cwd and shows nothing in `<repo>.agents/s-*`: use `jw resume [repo]`.
-- SendMessage cannot reach a just-started session: use `jw msg` or the event router.
+- SendMessage cannot reach a just-started session: use `jw msg` or an event.
 - An event's `type` is its NATS subject: route an event to a new consumer with a line in `pkgs/event-handlers/handlers` (exactly `<subject> <handler>`, no arguments), never by republishing it on another subject.
 - jw's `Record` keeps only the keys it declares: an older jw that writes a record drops newer keys.
+- `jw msg` and reap's kill guard read Claude Code's undocumented `sessions/<pid>.json` (`messagingSocketPath`, `procStart`, `status`): if they break after a Claude Code bump, check that format first.
 - In a jj repo without a remote `trunk()` resolves to `root()`: `add_workspace` refuses it and `jj stack status` calls an empty stack merged, so prune/reap would retire its workspaces. The mate repo aliases `trunk()` to `main`, and kept (mate) sessions are skipped by name.
 - `jw agent` passes everything after the repo to the prompt: an option written there is silently prompt text unless `agent.rs` lists it as "options go before the repo".
