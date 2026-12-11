@@ -85,6 +85,7 @@
     inherit lib;
 
     nixosModules = import ./modules/host;
+    homeManagerModules = import ./modules/home;
 
     overlays = allOverlays;
     # everything the additions overlay adds; flake packages must be derivations, so
