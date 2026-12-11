@@ -85,13 +85,14 @@ flowchart LR
 ## Layout
 
 ```
-flake.nix              inputs, nixosConfigurations, deploy-rs nodes, packages
+flake.nix              inputs, nixosConfigurations, deploy-rs nodes, packages, homeManagerModules
 devenv.nix             dev shell: tools and scripts
 secretspec.toml        inventory of secrets: a profile per host, plus dijkstra, tailscale, ci, tofu
 .sops.yaml             age recipients, one per host
 host/<name>/           per-host config, hardware, ssh_host_ed25519_key.pub
 host/features/         default.nix, global/ (always on), optional/ (k3s, tailscale, docker, wolf, ...), disko/
 modules/host/          own NixOS modules: persist, secrets, eso-bws-token, agents, battery-notifier
+modules/home/          home-manager modules for non-NixOS machines (dotfiles): build-caches
 pkgs/                  wrapped packages and own tools
 clusters/dijkstra/     Kubernetes manifests, reconciled by Flux
 tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud

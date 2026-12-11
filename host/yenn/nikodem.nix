@@ -106,6 +106,8 @@ in {
       CARGO_HOME = "/persist/generated$HOME/cargo";
       NPM_CONFIG_CACHE = "/persist/generated$HOME/npm";
       DOCKER_CONFIG = "/persist/generated$HOME/docker";
+      RUSTC_WRAPPER = "${pkgs.sccache}/bin/sccache";
+      SCCACHE_CACHE_SIZE = "30G";
       TM_FILE = "$HOME/omniverse/tasks/tasks.md";
     };
     shellAliases = {
