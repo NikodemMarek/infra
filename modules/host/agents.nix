@@ -94,7 +94,7 @@ in {
           };
 
           jw-reap = {
-            description = "Publish MR activity of agent sessions, stop finished or long-idle ones and remove their merged workspaces";
+            description = "Publish MR activity of agent sessions, stop finished or long-idle ones and remove the workspaces whose work is safe";
             environment = {
               PATH = lib.mkForce "${jwReapPath}:/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
               SSH_AUTH_SOCK = "%t/ssh-agent";

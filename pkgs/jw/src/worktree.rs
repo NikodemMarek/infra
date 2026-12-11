@@ -660,12 +660,7 @@ fn has_work(entry: &Entry) -> Result<bool, String> {
     }
     refresh(&entry.dir)?;
     let jj = Jj::repo(&entry.dir);
-    // jj leaves files over snapshot.max-new-file-size untracked and only warns
-    if jj
-        .query_stderr(&["status"])?
-        .1
-        .contains("Refused to snapshot")
-    {
+    if jj.snapshot_refused()? {
         return Ok(true);
     }
     let bases = jj.query(&[
@@ -726,6 +721,11 @@ pub fn drop(dir: &str) -> Option<String> {
         Ok(kept) => kept.map(str::to_string),
         Err(e) => Some(e.split_whitespace().collect::<Vec<_>>().join(" ")),
     }
+}
+
+/// Whether dir is the workspace of an isolated agent (a-*) of the hook registry.
+pub fn is_agent(dir: &str) -> bool {
+    Registry::find_dir(dir).is_some_and(|(_, entry)| entry.kind == "agent")
 }
 
 /// The last time the workspace was used: its entry's touched, or its transcript's last write if later.

@@ -190,6 +190,12 @@ impl Record {
         self.kind.as_deref() == Some(MATE_KIND) || self.headless
     }
 
+    /// Whether the session is not done and has an MR it wasn't told is merged.
+    pub fn awaits_merge(&self) -> bool {
+        self.status.as_deref() != Some("done")
+            && self.mrs.iter().any(|mr| !self.merged_mrs.contains(mr))
+    }
+
     /// Takes the fields other has set.
     pub fn merge(&mut self, other: Record) {
         self.kind = other.kind.or(self.kind.take());
@@ -407,7 +413,8 @@ impl Records {
     }
 
     /// Deletes the records untouched for RECORD_DAYS before now, except those of a mate or headless worker that is not
-    /// reaped, with the results and queue of a deleted record; calls on_pruned with each name once it is deleted.
+    /// reaped and those of a session still waiting for its MRs to merge, with the results and queue of a deleted
+    /// record; calls on_pruned with each name once it is deleted.
     pub fn prune(&self, now: f64, mut on_pruned: impl FnMut(&str)) -> Result<(), String> {
         let cutoff = now - (RECORD_DAYS * 86400) as f64;
         for key in self.kv.keys(Bucket::Sessions)? {
@@ -417,8 +424,8 @@ impl Records {
             let Some(entry) = self.kv.get(Bucket::Sessions, &key)? else {
                 continue;
             };
-            let kept =
-                parse_record(&entry.value).is_some_and(|r| r.long_lived() && r.reaped.is_none());
+            let kept = parse_record(&entry.value)
+                .is_some_and(|r| (r.long_lived() || r.awaits_merge()) && r.reaped.is_none());
             if entry.at >= cutoff || kept {
                 continue;
             }

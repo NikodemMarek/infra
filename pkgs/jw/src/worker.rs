@@ -636,9 +636,7 @@ pub fn cmd_worker_turn(name: &str, compact: Option<u64>) -> Result<(), String> {
 
 /// Starts the compaction of worker name's session shortly, if it only waits for events on its open MRs.
 fn schedule_compact(records: &Records, name: &str) -> Result<(), String> {
-    let Some(record) = records.read(name)?.filter(|r| {
-        r.status.as_deref() != Some("done") && r.mrs.iter().any(|mr| !r.merged_mrs.contains(mr))
-    }) else {
+    let Some(record) = records.read(name)?.filter(Record::awaits_merge) else {
         return Ok(());
     };
     let seq = record.result_seq;

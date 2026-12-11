@@ -1073,3 +1073,29 @@ mod queue {
         assert_eq!(texts(&q, "a.b"), ["theirs"]);
     }
 }
+
+#[test]
+fn prune_keeps_a_record_awaiting_its_mr_merge() {
+    let t = Tmp::new();
+    let r = t.records();
+    plain(
+        &t,
+        "open",
+        r#"{"kind":"task","mrs":["u1","u2"],"merged_mrs":["u1"]}"#,
+    );
+    plain(
+        &t,
+        "merged",
+        r#"{"kind":"task","mrs":["u1"],"merged_mrs":["u1"]}"#,
+    );
+    plain(
+        &t,
+        "done",
+        r#"{"kind":"task","status":"done","mrs":["u1"]}"#,
+    );
+    assert_eq!(
+        pruned(&r, later()),
+        vec!["done".to_string(), "merged".to_string()]
+    );
+    assert!(r.read("open").unwrap().is_some());
+}

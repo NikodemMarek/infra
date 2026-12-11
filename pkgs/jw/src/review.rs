@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::forge::Forge;
 use crate::jj::Jj;
-use crate::workspace::{add_workspace, basename, fetch, repos, rmdir_agents, root};
+use crate::workspace::{add_workspace, basename, fetch_or_continue, repos, rmdir_agents, root};
 use crate::ReviewArgs;
 
 #[derive(Deserialize)]
@@ -91,7 +91,7 @@ pub fn cmd_review(a: ReviewArgs) -> Result<(), String> {
         .filter(|sha| is_commit_id(sha))
         .ok_or_else(|| format!("no head commit for {}", a.url))?;
     let home = find_clone(&pr.host, &pr.project)?;
-    fetch(&home);
+    fetch_or_continue(&home);
     if !Jj::in_dir(&home).is_commit(&head) {
         return Err(format!(
             "head {} of {} is not in {} (fork, or branch deleted?)",

@@ -49,10 +49,10 @@ enum Command {
     Rm(RmArgs),
     /// clone a repo into the projects root and go there
     Clone(CloneArgs),
-    /// remove the workspaces whose stack is merged and broken ones in all repos, and the idle detached Claude shpool sessions in merged ones (killing a session kills its background jobs)
+    /// remove the workspaces in all repos whose work is safe (on trunk or a pushed bookmark, merged, or none; build output goes along) and broken ones, and the idle detached Claude shpool sessions in them (killing a session kills its background jobs); local-only work and other untracked or ignored files are kept, and so is a live session's workspace until its MR is merged
     Prune(PruneArgs),
-    /// stop the finished sessions (jw done, or merged MRs) once idle and detached, and remove their merged workspaces (after jw done also the worktrees the session created, unless they hold work); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their workspaces stay; resume with jw resume --session NAME); delete the session records untouched for 7 days
-    Reap,
+    /// stop the finished sessions (jw done, or merged MRs) once idle and detached, and remove their workspaces unless local-only work would be lost (for MR sessions not done: only once merged) (after jw done also the worktrees the session created, unless they hold work); remove the workspaces without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their workspaces stay; resume with jw resume --session NAME); delete the session records untouched for 7 days
+    Reap(ReapArgs),
     /// publish failed pipelines, new comments and reviews and merges of agent sessions' MRs as forge.* events
     Poll,
     /// turn a forge event on stdin into the JSON line `jw msg` delivers (used by the forge event handler)
@@ -154,6 +154,13 @@ struct PruneArgs {
     /// don't ask; answer yes to every question
     #[arg(long)]
     yes: bool,
+}
+
+#[derive(Args)]
+struct ReapArgs {
+    /// snapshot and fetch, print `would remove` for the workspaces that would go; stop, remove and write nothing
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Args)]
@@ -301,7 +308,7 @@ fn main() {
         Command::Rm(a) => workspace::cmd_rm(a),
         Command::Clone(a) => workspace::cmd_clone(a),
         Command::Prune(a) => reap::cmd_prune(a),
-        Command::Reap => reap::cmd_reap(),
+        Command::Reap(a) => reap::cmd_reap(a),
         Command::Poll => poll::cmd_poll(),
         Command::ForgeNotice => poll::cmd_forge_notice(),
         Command::ReportNotice => report::cmd_report_notice(),
