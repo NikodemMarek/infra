@@ -46,3 +46,68 @@ fn finish_makes_a_single_attempt_and_fails_fast_when_nats_is_down() {
     assert!(got.is_err(), "{got:?}");
     assert!(start.elapsed() < Duration::from_secs(20), "no retry");
 }
+
+fn rate_limit_line(status: &str, five: Option<(f64, &str)>, seven: Option<(f64, &str)>) -> String {
+    let mut windows = serde_json::Map::new();
+    for (name, w) in [("five_hour", five), ("seven_day", seven)] {
+        if let Some((util, st)) = w {
+            windows.insert(
+                name.to_string(),
+                serde_json::json!({"utilization": util, "resetsAt": 1797018000, "status": st}),
+            );
+        }
+    }
+    serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": status, "unifiedWindows": windows},
+    })
+    .to_string()
+}
+
+#[test]
+fn usage_event_reads_both_windows_from_a_real_line() {
+    let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797018000,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.03,"resetsAt":1797018000,"status":"allowed"},"seven_day":{"utilization":0.25,"resetsAt":1797195600,"status":"allowed"}}}}"#;
+    let event = usage_event(line).unwrap();
+    assert_eq!(event["type"], "usage.updated");
+    assert_eq!(event["source"], "worker");
+    assert_eq!(event["limited"], false);
+    assert_eq!(event["five_hour"]["used_pct"], 3);
+    assert_eq!(event["five_hour"]["resets_at"], 1797018000);
+    assert_eq!(event["seven_day"]["used_pct"], 25);
+    assert_eq!(event["seven_day"]["resets_at"], 1797195600);
+}
+
+#[test]
+fn usage_event_is_limited_when_a_window_is_rejected() {
+    let line = rate_limit_line("allowed", Some((0.5, "allowed")), Some((1.0, "rejected")));
+    let event = usage_event(&line).unwrap();
+    assert_eq!(event["limited"], true);
+    assert_eq!(event["seven_day"]["used_pct"], 100);
+}
+
+#[test]
+fn usage_event_is_limited_when_the_top_level_status_is_rejected() {
+    let line = rate_limit_line("rejected", Some((0.5, "allowed")), Some((0.1, "allowed")));
+    assert_eq!(usage_event(&line).unwrap()["limited"], true);
+}
+
+#[test]
+fn usage_event_omits_a_missing_window() {
+    let line = rate_limit_line("allowed", Some((0.07, "allowed")), None);
+    let event = usage_event(&line).unwrap();
+    assert_eq!(event["five_hour"]["used_pct"], 7);
+    assert!(event.get("seven_day").is_none());
+}
+
+#[test]
+fn usage_event_ignores_other_line_types() {
+    assert_eq!(
+        usage_event(r#"{"type":"result","subtype":"success","result":"done"}"#),
+        None
+    );
+}
+
+#[test]
+fn usage_event_ignores_unparseable_input() {
+    assert_eq!(usage_event("not json {"), None);
+}
