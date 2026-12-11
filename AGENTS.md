@@ -21,6 +21,8 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 - Stack queries are `jj stack <verb>` (e.g. `jj stack status`), not new `jj upload` verbs; bare `jj stack` is the log alias (`pkgs/jujutsu/config.toml`).
 - The NATS event bus is the hub for agent/session communication (task dispatch, messages, notifications): producers (quick-capture) only publish an event, a handler in `pkgs/event-handlers/handlers` does the work.
 - Quick-capture popups are a minimal launcher extension (rofi/fuzzel), not a TUI.
+- The user talks to agents through the first mate: no per-session status bars, inboxes or "unseen" marks (agent-inbox was dropped for that). Phone access is our own UI, not Matrix (needs the cluster link, unreliable).
+- jw grew into agent interaction by accident: new agent-facing features (usage, notifications, phone UI) go in their own package or an event handler, not new jw subcommands.
 
 ## Check
 
