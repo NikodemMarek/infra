@@ -56,6 +56,8 @@ pub struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reports_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -141,6 +143,7 @@ impl Record {
             workspace: text("workspace"),
             title: text("title"),
             description: text("description"),
+            task: text("task"),
             reports_to: text("reports_to"),
             url: text("url"),
             mrs: texts("mrs"),
@@ -183,6 +186,7 @@ impl Record {
         self.workspace = other.workspace.or(self.workspace.take());
         self.title = other.title.or(self.title.take());
         self.description = other.description.or(self.description.take());
+        self.task = other.task.or(self.task.take());
         self.reports_to = other.reports_to.or(self.reports_to.take());
         self.url = other.url.or(self.url.take());
     }

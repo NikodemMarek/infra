@@ -317,6 +317,7 @@ flowchart LR
 | `events.backup.>` | `notify-critical` | critical notification |
 | `events.claude.waiting`, `events.session.result` | `report` | message to the supervisor session |
 | `events.forge.>` | `forge` | message to the MR's session |
+| `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
 | `events.review.requested` | `review-intake` | notification that opens the review |
 | `events.review.submitted` | `review` | feedback message to the session |
 | `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |

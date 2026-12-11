@@ -10,6 +10,7 @@
   gh = pkgs.gh.override {dataDir = "${generated}/gh";};
   glab = pkgs.glab.override {dataDir = "${generated}/glab";};
   jw = pkgs.jw.override {projectsRoot = projects;};
+  agentTasks = "/home/nikodem/omniverse/tasks/ai-tasks.md";
 
   wake-geralt = pkgs.writeShellApplication {
     name = "wake-geralt";
@@ -36,7 +37,7 @@ in {
         projectsDir = projects;
         knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
         mateTokenFile = config.secrets.claude_code_oauth_token.path;
-        settings.env.TM_FILE = "/home/nikodem/omniverse/tasks/ai-tasks.md";
+        settings.env.TM_FILE = agentTasks;
       })
       pkgs.agent-task
       pkgs.stay-awake
@@ -180,12 +181,15 @@ in {
       group = "users";
     };
   };
-  systemd.tmpfiles.rules = [
-    "d ${projects} 0755 nikodem users -"
-    "d ${bitwarden} 0700 nikodem users -"
-    "d /home/nikodem/.ssh 0700 nikodem users -"
-    "L+ /home/nikodem/.ssh/id_ed25519.pub 0400 nikodem users - ${./user_nikodem_ssh_id_ed25519.pub}"
-  ];
+  systemd = {
+    tmpfiles.rules = [
+      "d ${projects} 0755 nikodem users -"
+      "d ${bitwarden} 0700 nikodem users -"
+      "d /home/nikodem/.ssh 0700 nikodem users -"
+      "L+ /home/nikodem/.ssh/id_ed25519.pub 0400 nikodem users - ${./user_nikodem_ssh_id_ed25519.pub}"
+    ];
+    user.services.event-handlers.environment.TM_FILE = agentTasks;
+  };
 
   services = {
     agents = {

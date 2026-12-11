@@ -108,6 +108,30 @@ fn new_fields_round_trip() {
 }
 
 #[test]
+fn task_round_trips_and_is_omitted_when_unset() {
+    let rec = Record::from_value(serde_json::json!({"task": "ship it"})).unwrap();
+    assert_eq!(rec.task.as_deref(), Some("ship it"));
+    assert_eq!(serde_json::to_value(&rec).unwrap()["task"], "ship it");
+    let json = serde_json::to_value(Record::default()).unwrap();
+    assert!(json.get("task").is_none(), "{json}");
+}
+
+#[test]
+fn merge_keeps_task_unless_overridden() {
+    let mut base = Record {
+        task: Some("old".to_string()),
+        ..Record::default()
+    };
+    base.merge(Record::default());
+    assert_eq!(base.task.as_deref(), Some("old"));
+    base.merge(Record {
+        task: Some("new".to_string()),
+        ..Record::default()
+    });
+    assert_eq!(base.task.as_deref(), Some("new"));
+}
+
+#[test]
 fn new_fields_of_the_wrong_type_are_ignored() {
     let t = Tmp::new();
     let r = t.records();
