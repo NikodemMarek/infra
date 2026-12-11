@@ -212,6 +212,7 @@ fn event_wire_merged() {
         session: "s1".into(),
         mrs: strs(&["a", "b"]),
         finished: true,
+        task: None,
     };
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!(
@@ -397,16 +398,42 @@ fn merged_event_matrix() {
             session: "s1".into(),
             mrs: mrs.to_vec(),
             finished,
+            task: None,
         })
     };
-    assert_eq!(merged_event("s1", &u, false, true), merged(&u, false));
-    assert_eq!(merged_event("s1", &[], true, true), merged(&[], true));
-    assert_eq!(merged_event("s1", &u, true, true), merged(&u, true));
-    assert_eq!(merged_event("s1", &u, false, false), None);
-    assert_eq!(merged_event("s1", &[], true, false), None);
-    assert_eq!(merged_event("s1", &u, true, false), None);
-    assert_eq!(merged_event("s1", &[], false, true), None);
-    assert_eq!(merged_event("s1", &[], false, false), None);
+    assert_eq!(merged_event("s1", &u, false, true, None), merged(&u, false));
+    assert_eq!(merged_event("s1", &[], true, true, None), merged(&[], true));
+    assert_eq!(merged_event("s1", &u, true, true, None), merged(&u, true));
+    assert_eq!(merged_event("s1", &u, false, false, None), None);
+    assert_eq!(merged_event("s1", &[], true, false, None), None);
+    assert_eq!(merged_event("s1", &u, true, false, None), None);
+    assert_eq!(merged_event("s1", &[], false, true, None), None);
+    assert_eq!(merged_event("s1", &[], false, false, None), None);
+}
+
+#[test]
+fn merged_event_carries_the_task_of_a_finished_session() {
+    let e = merged_event("s1", &[], true, true, Some("deploy x")).unwrap();
+    let v = serde_json::to_value(&e).unwrap();
+    assert_eq!(v["type"], "forge.merged");
+    assert_eq!(v["finished"], true);
+    assert_eq!(v["task"], "deploy x");
+    assert_eq!(serde_json::from_value::<Event>(v).unwrap(), e);
+}
+
+#[test]
+fn merged_event_without_a_task_has_no_task_key() {
+    let e = merged_event("s1", &[], true, true, None).unwrap();
+    let v = serde_json::to_value(&e).unwrap();
+    assert!(v.get("task").is_none(), "{v}");
+}
+
+#[test]
+fn merged_event_of_an_unfinished_session_has_no_task() {
+    let u = strs(&["u"]);
+    let e = merged_event("s1", &u, false, true, Some("t")).unwrap();
+    let v = serde_json::to_value(&e).unwrap();
+    assert!(v.get("task").is_none(), "{v}");
 }
 
 fn rendered_comment(c: Comment) -> String {
@@ -565,6 +592,7 @@ fn render_merged() {
             session: "s1".into(),
             mrs: strs(mrs),
             finished,
+            task: None,
         })
     };
     assert_eq!(

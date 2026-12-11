@@ -167,6 +167,30 @@ fn a3_agent_leading_dashdash_is_all_prompt() {
 }
 
 #[test]
+fn a4b_agent_task_option_is_stored_on_the_record() {
+    let e = Env::new();
+    e.repo();
+
+    let out = e.jw(
+        &e.root,
+        &[
+            "agent",
+            "-d",
+            "--task",
+            "deploy x (outside bank hours)",
+            "repo",
+            "hello",
+        ],
+    );
+    out.ok();
+    let name = started(&out);
+    let r = e.record(&name);
+    assert_eq!(r["task"], "deploy x (outside bank hours)");
+    assert_eq!(r["title"], "hello");
+    assert_eq!(claude_args(&e.log("claude.log")), ["--", "hello"]);
+}
+
+#[test]
 fn a5_agent_repo_from_first_word() {
     let e = Env::new();
     e.repo();
@@ -1156,6 +1180,16 @@ fn a11_agent_reports_to_after_repo_fails() {
         &["agent", "-d", "repo", "--reports-to", "parent", "--", "x"],
     )
     .fail("jw: options go before the repo");
+    assert!(!e.logs.join("shpool.log").exists());
+}
+
+#[test]
+fn a12_agent_task_after_repo_fails() {
+    let e = Env::new();
+    e.repo();
+
+    e.jw(&e.root, &["agent", "-d", "repo", "--task", "X", "--", "x"])
+        .fail("jw: options go before the repo");
     assert!(!e.logs.join("shpool.log").exists());
 }
 

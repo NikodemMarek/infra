@@ -230,6 +230,9 @@ enum Event {
         session: String,
         mrs: Vec<String>,
         finished: bool,
+        /// The record's tm task, only when finished.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
     },
 }
 
@@ -322,11 +325,18 @@ fn mr_events(
     (events, MrMark { failed_sha, seen })
 }
 
-fn merged_event(session: &str, newly: &[String], finished: bool, running: bool) -> Option<Event> {
+fn merged_event(
+    session: &str,
+    newly: &[String],
+    finished: bool,
+    running: bool,
+    task: Option<&str>,
+) -> Option<Event> {
     (running && (finished || !newly.is_empty())).then(|| Event::Merged {
         session: session.to_string(),
         mrs: newly.to_vec(),
         finished,
+        task: task.filter(|_| finished).map(str::to_string),
     })
 }
 
@@ -569,7 +579,7 @@ fn poll_record(name: &str, r: &Record) {
     };
     let newly = newly_merged(&r.mrs, &polled.states, &r.merged_mrs);
     let mut events = polled.events;
-    let merged = merged_event(name, &newly, finished, running);
+    let merged = merged_event(name, &newly, finished, running, r.task.as_deref());
     let sent_merged = merged.is_some();
     events.extend(merged);
     for event in &events {

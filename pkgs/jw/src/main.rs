@@ -168,6 +168,9 @@ struct AgentArgs {
     /// the session this one reports to: its turn ends reach NAME as messages (default: it reports to the user)
     #[arg(long, value_name = "NAME")]
     reports_to: Option<String>,
+    /// the tm task this session is for: `event-handler-tm` ticks it done when all the session's MRs are merged, only if the session is still running then (not if reap or shpool's 24 h limit stopped it)
+    #[arg(long, value_name = "TEXT")]
+    task: Option<String>,
     /// run interactively in shpool even with --reports-to
     #[arg(long)]
     interactive: bool,

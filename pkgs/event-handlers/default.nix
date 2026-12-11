@@ -37,6 +37,7 @@
     };
     notify-critical = notify.override {urgency = "critical";};
     task = callPackage ./task {};
+    tm = callPackage ./tm {};
   };
 
   # one event-subscribe per handler, with all its subjects
