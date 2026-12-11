@@ -34,6 +34,7 @@ resource "cloudflare_workers_script" "mail_hook" {
   ]
 }
 
+# the provider takes subdomains only; mail on the apex was tried and reverted (#349/#350)
 resource "cloudflare_email_routing_dns" "t" {
   zone_id = cloudflare_zone.nkmrk.id
   name    = "t.${cloudflare_zone.nkmrk.name}"

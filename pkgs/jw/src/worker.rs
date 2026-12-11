@@ -275,6 +275,7 @@ fn run_claude(
         .current_dir(workspace)
         .env("AGENT_SESSION", name)
         .env("AGENT_HEADLESS", "1")
+        // -p kills background subagents after a 10 min idle wait unless the ceiling is 0
         .env("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

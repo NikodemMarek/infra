@@ -200,7 +200,7 @@ Secret scripts need `BWS_ACCESS_TOKEN` (machine account `ci-hosts`, or a local t
 ```sh
 host-switch            # the machine you are on (yenn)
 host-switch test       # any nixos-rebuild action
-host-deploy geralt roach
+host-deploy roach
 ```
 
 - CI deploys `geralt`, `regis`, `triss` on merge (`deploy.yml`) and builds every host on PRs (`hosts.yml`); re-running an old run redeploys that commit.

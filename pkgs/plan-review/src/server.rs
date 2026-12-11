@@ -43,6 +43,7 @@ impl Response {
             headers: vec![
                 header("Content-Type", content_type),
                 header("Cache-Control", "no-store"),
+                // not no-referrer: that sends Origin: null, which fails the POST origin check
                 header("Referrer-Policy", "same-origin"),
                 header("X-Content-Type-Options", "nosniff"),
             ],
@@ -365,6 +366,7 @@ fn submit(
         Ok(file) => file,
         Err(response) => return response,
     };
+    // ids only: any local process can publish on the unauthenticated bus, so the notice reads the text from the server
     if let Err(e) = publish("review.submitted", &json!({"review": id, "revision": n})) {
         let _ = fs::remove_file(&file);
         return error(502, &format!("the session could not be notified: {e}"));

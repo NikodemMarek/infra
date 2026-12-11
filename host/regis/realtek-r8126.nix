@@ -4,6 +4,7 @@
   kernel,
   kernelModuleMakeFlags,
 }:
+# in-kernel r8169 does not drive the RTL8126 here (tried 2026-11); keep this out-of-tree module
 stdenv.mkDerivation {
   pname = "realtek-r8126";
   version = "unstable-2026-07-28";
