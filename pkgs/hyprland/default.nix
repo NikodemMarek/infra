@@ -21,7 +21,6 @@ pkgs.symlinkJoin {
       pkgs.dunst
       pkgs.waybar
       pkgs.quickshell
-      pkgs.kanshi
 
       pkgs.yazi
       pkgs.zen-browser

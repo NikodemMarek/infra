@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   ...
@@ -22,11 +23,13 @@ in {
     ../features/optional/syncthing.nix
     ../features/optional/docker.nix
     ./persist.nix
+    inputs.outlay.nixosModules.default
   ];
+
+  services.outlay.enable = true;
 
   environment = {
     systemPackages = [
-      pkgs.kanshi
       pkgs.antigravity-cli
       pkgs.jujutsu
       pkgs.zellij

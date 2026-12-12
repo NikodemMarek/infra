@@ -4,6 +4,7 @@
       directories = [
         "omniverse"
         "games"
+        ".screenlayout"
       ];
     };
     generated = {
