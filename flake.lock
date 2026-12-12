@@ -860,15 +860,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1795104094,
-        "narHash": "sha256-1dd1qz7NdBb2WJku56krGi45Uziu5jnq0HcwJ3VW5Z4=",
-        "owner": "Papayah",
+        "lastModified": 1797076940,
+        "narHash": "sha256-UkaNKFIiK+qRVxzhzq0bsjuUEHxhXJBLFwLSbybwnVs=",
+        "owner": "NikodemMarek",
         "repo": "outlay",
-        "rev": "b619e88abac4ac1d653e588a6151ee83da653f1c",
+        "rev": "e8162e78dc411238f57bc15236e0f54f5e105b7f",
         "type": "github"
       },
       "original": {
-        "owner": "Papayah",
+        "owner": "NikodemMarek",
+        "ref": "feat/watch-wayland-profiles",
         "repo": "outlay",
         "type": "github"
       }

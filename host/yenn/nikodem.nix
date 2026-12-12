@@ -23,9 +23,10 @@ in {
     ./persist.nix
   ];
 
+  services.outlay.enable = true;
+
   environment = {
     systemPackages = [
-      pkgs.kanshi
       pkgs.antigravity-cli
       pkgs.jujutsu
       pkgs.zellij
