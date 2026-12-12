@@ -11,6 +11,7 @@
       inputs.impermanence.nixosModules.impermanence
       inputs.disko.nixosModules.disko
       inputs.stylix.nixosModules.stylix
+      inputs.outlay.nixosModules.default
     ]
     ++ (builtins.attrValues outputs.nixosModules);
 
