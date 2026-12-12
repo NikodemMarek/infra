@@ -1,5 +1,3 @@
-"""How to run a signed command."""
-
 import sys
 from typing import Protocol
 
@@ -7,17 +5,15 @@ from .data import Obj, dumps, get_str
 from .logic import sanitize
 from .signed import Command
 
-MAX_AGE = 300  # seconds
+MAX_AGE_SECONDS = 300
 
 
 class BusError(Exception):
-    """Publishing on the message bus failed."""
+    pass
 
 
 class Bus(Protocol):
-    def publish(self, subject: str, data: str) -> None:
-        """BusError on failure."""
-        ...
+    def publish(self, subject: str, data: str) -> None: ...
 
 
 def _notice(bus: Bus, event_id: str, text: str) -> None:
@@ -29,15 +25,11 @@ def _failed(reason: str) -> str:
 
 
 class Seen(Protocol):
-    def claim(self, event_id: str) -> bool:
-        """True the first time; OSError propagates."""
-        ...
+    def claim(self, event_id: str) -> bool: ...
 
 
 class Tasks(Protocol):
-    def start(self, prompt: str) -> Obj | None:
-        """The event event-handler-task printed, None if none."""
-        ...
+    def start(self, prompt: str) -> Obj | None: ...
 
 
 def command(
@@ -48,7 +40,7 @@ def command(
             "matrix-inbox-command: ignoring a command for another host", file=sys.stderr
         )
         return
-    if abs(now - cmd.ts / 1000) > MAX_AGE:
+    if abs(now - cmd.ts / 1000) > MAX_AGE_SECONDS:
         print(
             "matrix-inbox-command: ignoring a stale or future-dated command",
             file=sys.stderr,

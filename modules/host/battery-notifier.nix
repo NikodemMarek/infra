@@ -34,7 +34,6 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
-    # A user unit, so notify-send reaches the session bus.
     systemd.user.timers.battery-notifier = {
       timerConfig = {
         OnBootSec = "0m";

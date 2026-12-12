@@ -1,7 +1,3 @@
-# Wraps every binary of a package so it runs with the given env vars (name ->
-# fixed absolute path, created 0700 on start); child processes inherit them.
-# Desktop files are copied with the store path swapped, so they launch the wrapper.
-#   jail pkgs.obsidian {XDG_CONFIG_HOME = "/persist/generated/home/nikodem/obsidian";}
 {
   lib,
   symlinkJoin,

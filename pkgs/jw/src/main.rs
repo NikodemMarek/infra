@@ -22,16 +22,19 @@ use std::process;
 
 use clap::{Args, Parser, Subcommand};
 
-/// jw: quick jj workspaces for the repos under one root (~/projects unless the package sets another), at <repo>.agents/<name> (the layout the claude wrapper uses too).
-///
-/// new, cd, rm and clone print the directory to go to on stdout; the `jw` fish function cds there.
-/// Everything else goes to stderr.
-///
-/// agent always starts Claude in a new workspace (s-*, like `jw new`) in a shpool session of the same name.
-/// resume continues one of the repo's earlier Claude sessions the same way, in the workspace it ran in; resume --session NAME
-/// continues the last Claude session of the agent session NAME under that name.
 #[derive(Parser)]
-#[command(name = "jw", verbatim_doc_comment)]
+#[command(name = "jw")]
+#[command(
+    about = "jw: quick jj workspaces for the repos under one root (~/projects unless the package sets another), at <repo>.agents/<name> (the layout the claude wrapper uses too).",
+    long_about = "jw: quick jj workspaces for the repos under one root (~/projects unless the package sets another), at <repo>.agents/<name> (the layout the claude wrapper uses too).
+
+new, cd, rm and clone print the directory to go to on stdout; the `jw` fish function cds there.
+Everything else goes to stderr.
+
+agent always starts Claude in a new workspace (s-*, like `jw new`) in a shpool session of the same name.
+resume continues one of the repo's earlier Claude sessions the same way, in the workspace it ran in; resume --session NAME
+continues the last Claude session of the agent session NAME under that name."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -39,58 +42,84 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// create a workspace in a repo and go there
+    #[command(about = "create a workspace in a repo and go there")]
     #[command(visible_alias = "n")]
     New(NewArgs),
-    /// go to a workspace (default: pick one, this repo's first)
+    #[command(about = "go to a workspace (default: pick one, this repo's first)")]
     #[command(visible_alias = "c")]
     Cd(CdArgs),
-    /// forget a workspace and delete its directory (its work stays)
+    #[command(about = "forget a workspace and delete its directory (its work stays)")]
     Rm(RmArgs),
-    /// clone a repo into the projects root and go there
+    #[command(about = "clone a repo into the projects root and go there")]
     Clone(CloneArgs),
-    /// remove the workspaces in all repos whose work is safe (on trunk or a pushed bookmark, merged, or none; build output goes along) and broken ones, and the idle detached Claude shpool sessions in them (killing a session kills its background jobs); local-only work and other untracked or ignored files are kept, and so is a live session's workspace until its MR is merged
+    #[command(
+        about = "remove the workspaces in all repos whose work is safe (on trunk or a pushed bookmark, merged, or none; build output goes along) and broken ones, and the idle detached Claude shpool sessions in them (killing a session kills its background jobs); local-only work and other untracked or ignored files are kept, and so is a live session's workspace until its MR is merged"
+    )]
     Prune(PruneArgs),
-    /// stop the finished sessions (jw done, or merged MRs) once idle and detached, and remove their workspaces unless local-only work would be lost (for MR sessions not done: only once merged) (after jw done also the worktrees the session created, unless they hold work); remove the workspaces without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their workspaces stay; resume with jw resume --session NAME); delete the session records untouched for 7 days
+    #[command(
+        about = "stop the finished sessions (jw done, or merged MRs) once idle and detached, and remove their workspaces unless local-only work would be lost (for MR sessions not done: only once merged) (after jw done also the worktrees the session created, unless they hold work); remove the workspaces without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their workspaces stay; resume with jw resume --session NAME); delete the session records untouched for 7 days"
+    )]
     Reap(ReapArgs),
-    /// publish failed pipelines, new comments and reviews and merges of agent sessions' MRs as forge.* events
+    #[command(
+        about = "publish failed pipelines, new comments and reviews and merges of agent sessions' MRs as forge.* events"
+    )]
     Poll,
-    /// turn a forge event on stdin into the JSON line `jw msg` delivers (used by the forge event handler)
+    #[command(
+        about = "turn a forge event on stdin into the JSON line `jw msg` delivers (used by the forge event handler)"
+    )]
     #[command(hide = true)]
     ForgeNotice,
-    /// turn a claude turn-end event on stdin into the JSON line `jw msg` delivers to the session it reports to (used by the report event handler)
+    #[command(
+        about = "turn a claude turn-end event on stdin into the JSON line `jw msg` delivers to the session it reports to (used by the report event handler)"
+    )]
     #[command(hide = true)]
     ReportNotice,
-    /// print the jj workspace and stack of the current directory as JSON
+    #[command(about = "print the jj workspace and stack of the current directory as JSON")]
     Info,
-    /// run Claude in a new workspace of a repo (default: this one; outside a repo the one the prompt starts with, else pick one): in a shpool session, or with --reports-to as a headless worker that needs a prompt
+    #[command(
+        about = "run Claude in a new workspace of a repo (default: this one; outside a repo the one the prompt starts with, else pick one): in a shpool session, or with --reports-to as a headless worker that needs a prompt"
+    )]
     #[command(visible_alias = "a")]
     Agent(AgentArgs),
-    /// resume a Claude session of a repo (any of its workspaces; default: this one) in a shpool session, in its workspace (recreated on trunk() if it is gone)
+    #[command(
+        about = "resume a Claude session of a repo (any of its workspaces; default: this one) in a shpool session, in its workspace (recreated on trunk() if it is gone)"
+    )]
     #[command(visible_alias = "r")]
     Resume(ResumeArgs),
-    /// check out an MR/PR head in the workspace <repo>.agents/r-<number> (reused on a rerun) and print its directory
+    #[command(
+        about = "check out an MR/PR head in the workspace <repo>.agents/r-<number> (reused on a rerun) and print its directory"
+    )]
     Review(ReviewArgs),
-    /// start a new first mate, a session that supervises the others
+    #[command(about = "start a new first mate, a session that supervises the others")]
     Mate,
-    /// attach to a Claude shpool session (default: pick one, this repo's first); a unique prefix of the name is enough
+    #[command(
+        about = "attach to a Claude shpool session (default: pick one, this repo's first); a unique prefix of the name is enough"
+    )]
     Attach(AttachArgs),
-    /// send a message to a Claude session: delivered right away, between the tool calls of a busy session or as a new turn of an idle one; fails if an interactive session is not running (a headless worker queues it for its next turn or starts one)
+    #[command(
+        about = "send a message to a Claude session: delivered right away, between the tool calls of a busy session or as a new turn of an idle one; fails if an interactive session is not running (a headless worker queues it for its next turn or starts one)"
+    )]
     Msg(MsgArgs),
-    /// read, list or update the records of agent sessions (kind, title, description, url, workspace, mrs, worktrees that jw hook create records), an entry of the NATS KV bucket `sessions` ($NATS_URL) that the notifications show
+    #[command(
+        about = "read, list or update the records of agent sessions (kind, title, description, url, workspace, mrs, worktrees that jw hook create records), an entry of the NATS KV bucket `sessions` ($NATS_URL) that the notifications show"
+    )]
     Session {
         #[command(subcommand)]
         action: SessionAction,
     },
-    /// mark this agent session finished: it is stopped once it is idle and detached, and the worktrees it created are removed
+    #[command(
+        about = "mark this agent session finished: it is stopped once it is idle and detached, and the worktrees it created are removed"
+    )]
     Done,
-    /// Claude Code hooks (a hook's JSON object on stdin) that run isolated worktrees in jj workspaces
+    #[command(
+        about = "Claude Code hooks (a hook's JSON object on stdin) that run isolated worktrees in jj workspaces"
+    )]
     #[command(hide = true)]
     Hook {
         #[command(subcommand)]
         action: HookAction,
     },
-    /// the runner of headless sessions (the jw-worker-NAME unit runs it)
+    #[command(about = "the runner of headless sessions (the jw-worker-NAME unit runs it)")]
     #[command(hide = true)]
     Worker {
         #[command(subcommand)]
@@ -100,34 +129,46 @@ enum Command {
 
 #[derive(Subcommand)]
 enum WorkerAction {
-    /// run the queued messages of the headless session NAME as claude turns
+    #[command(about = "run the queued messages of the headless session NAME as claude turns")]
     Turn {
         name: String,
-        /// first compact the session if it is still idle at result SEQ (what `worker compact` starts)
+        #[arg(
+            help = "first compact the session if it is still idle at result SEQ (what `worker compact` starts)"
+        )]
         #[arg(long, value_name = "SEQ")]
         compact: Option<u64>,
     },
-    /// start a compaction turn for the headless session NAME if it has been idle since result SEQ
+    #[command(
+        about = "start a compaction turn for the headless session NAME if it has been idle since result SEQ"
+    )]
     Compact { name: String, seq: u64 },
 }
 
 #[derive(Subcommand)]
 enum HookAction {
-    /// WorktreeCreate: create the workspace (git worktree outside a jj repo) and print its directory
+    #[command(
+        about = "WorktreeCreate: create the workspace (git worktree outside a jj repo) and print its directory"
+    )]
     Create,
-    /// SubagentStop: squash the stopping agent's work into its base change, or report a conflict or problem
+    #[command(
+        about = "SubagentStop: squash the stopping agent's work into its base change, or report a conflict or problem"
+    )]
     Stop,
-    /// WorktreeRemove: integrate an agent workspace and delete it, keeping one that holds changes
+    #[command(
+        about = "WorktreeRemove: integrate an agent workspace and delete it, keeping one that holds changes"
+    )]
     Remove,
-    /// statusline: name a session's jj workspace after the session title
+    #[command(about = "statusline: name a session's jj workspace after the session title")]
     Title,
 }
 
 #[derive(Args)]
 struct NewArgs {
-    /// repo under the projects root (default: pick one, the current one first)
+    #[arg(help = "repo under the projects root (default: pick one, the current one first)")]
     repo: Option<String>,
-    /// revision, bookmark or bookmark@origin to start from (default: trunk()); when given in this repo, it is resolved in the current workspace
+    #[arg(
+        help = "revision, bookmark or bookmark@origin to start from (default: trunk()); when given in this repo, it is resolved in the current workspace"
+    )]
     #[arg(short, long)]
     revision: Option<String>,
 }
@@ -145,20 +186,22 @@ struct RmArgs {
 #[derive(Args)]
 struct CloneArgs {
     url: String,
-    /// directory name under the projects root (default: from the url)
+    #[arg(help = "directory name under the projects root (default: from the url)")]
     name: Option<String>,
 }
 
 #[derive(Args)]
 struct PruneArgs {
-    /// don't ask; answer yes to every question
+    #[arg(help = "don't ask; answer yes to every question")]
     #[arg(long)]
     yes: bool,
 }
 
 #[derive(Args)]
 struct ReapArgs {
-    /// snapshot and fetch, print `would remove` for the workspaces that would go; stop, remove and write nothing
+    #[arg(
+        help = "snapshot and fetch, print `would remove` for the workspaces that would go; stop, remove and write nothing"
+    )]
     #[arg(long)]
     dry_run: bool,
 }
@@ -166,41 +209,51 @@ struct ReapArgs {
 #[derive(Args)]
 #[command(trailing_var_arg = true)]
 struct AgentArgs {
-    /// start the session in the background
+    #[arg(help = "start the session in the background")]
     #[arg(short, long)]
     detach: bool,
-    /// revision, bookmark or bookmark@origin to start the new workspace from (default: trunk()); when given in this repo, it is resolved in the current workspace
+    #[arg(
+        help = "revision, bookmark or bookmark@origin to start the new workspace from (default: trunk()); when given in this repo, it is resolved in the current workspace"
+    )]
     #[arg(short, long)]
     revision: Option<String>,
-    /// the session this one reports to: its turn ends reach NAME as messages (default: it reports to the user)
+    #[arg(
+        help = "the session this one reports to: its turn ends reach NAME as messages (default: it reports to the user)"
+    )]
     #[arg(long, value_name = "NAME")]
     reports_to: Option<String>,
-    /// run interactively in shpool even with --reports-to
+    #[arg(help = "run interactively in shpool even with --reports-to")]
     #[arg(long)]
     interactive: bool,
-    /// run Claude without bypass mode: a headless session denies what needs a permission prompt and reports it, an interactive one asks
+    #[arg(
+        help = "run Claude without bypass mode: a headless session denies what needs a permission prompt and reports it, an interactive one asks"
+    )]
     #[arg(long)]
     ask_permissions: bool,
-    /// [repo under the projects root] [prompt...]; after a leading -- everything is the prompt
+    #[arg(
+        help = "[repo under the projects root] [prompt...]; after a leading -- everything is the prompt"
+    )]
     #[arg(allow_hyphen_values = true)]
     args: Vec<String>,
 }
 
 #[derive(Args)]
 struct ResumeArgs {
-    /// start the session in the background
+    #[arg(help = "start the session in the background")]
     #[arg(short, long)]
     detach: bool,
-    /// resume the last Claude session of the agent session NAME under its name (not with a repo; refused while it runs)
+    #[arg(
+        help = "resume the last Claude session of the agent session NAME under its name (not with a repo; refused while it runs)"
+    )]
     #[arg(long, value_name = "NAME")]
     session: Option<String>,
-    /// repo under the projects root (default: this one, else pick one)
+    #[arg(help = "repo under the projects root (default: this one, else pick one)")]
     repo: Option<String>,
 }
 
 #[derive(Args)]
 struct ReviewArgs {
-    /// https url of the merge request or pull request
+    #[arg(help = "https url of the merge request or pull request")]
     url: String,
 }
 
@@ -212,35 +265,41 @@ struct AttachArgs {
 #[derive(Args)]
 #[command(trailing_var_arg = true)]
 struct MsgArgs {
-    /// who the message is from (default: this session, else the user)
+    #[arg(help = "who the message is from (default: this session, else the user)")]
     #[arg(long = "from")]
     sender: Option<String>,
-    /// the session's name, its workspace name or its shpool session name
+    #[arg(help = "the session's name, its workspace name or its shpool session name")]
     name: String,
-    /// words of the message (default: read stdin); a leading -- is dropped
+    #[arg(help = "words of the message (default: read stdin); a leading -- is dropped")]
     #[arg(allow_hyphen_values = true)]
     text: Vec<String>,
 }
 
 #[derive(Subcommand)]
 enum SessionAction {
-    /// print the record as JSON; fails if there is none
+    #[command(about = "print the record as JSON; fails if there is none")]
     Get(SessionGetArgs),
-    /// set the given fields of the record, creating it; --mr adds to the list
+    #[command(about = "set the given fields of the record, creating it; --mr adds to the list")]
     Set(SessionSetArgs),
-    /// set the status of this session's record (hooks run this); not for done, see jw done
+    #[command(
+        about = "set the status of this session's record (hooks run this); not for done, see jw done"
+    )]
     Status(SessionStatusArgs),
-    /// print the records as JSON lines sorted by name, each with its name, whether it is running (its shpool session; a headless worker's unit) and the numbers of its unacked results
+    #[command(
+        about = "print the records as JSON lines sorted by name, each with its name, whether it is running (its shpool session; a headless worker's unit) and the numbers of its unacked results"
+    )]
     List(SessionListArgs),
-    /// print the results of a headless worker's finished turns that are not acked, as JSON lines by number
+    #[command(
+        about = "print the results of a headless worker's finished turns that are not acked, as JSON lines by number"
+    )]
     Results(SessionResultsArgs),
-    /// delete the results of session NAME up to SEQ
+    #[command(about = "delete the results of session NAME up to SEQ")]
     Ack(SessionAckArgs),
 }
 
 #[derive(Args)]
 struct SessionResultsArgs {
-    /// session name (default: $AGENT_SESSION)
+    #[arg(help = "session name (default: $AGENT_SESSION)")]
     #[arg(short, long)]
     session: Option<String>,
 }
@@ -253,37 +312,37 @@ struct SessionAckArgs {
 
 #[derive(Args)]
 struct SessionListArgs {
-    /// only the sessions that report to the session NAME
+    #[arg(help = "only the sessions that report to the session NAME")]
     #[arg(long, value_name = "NAME")]
     reports_to: Option<String>,
 }
 
 #[derive(Args)]
 struct SessionGetArgs {
-    /// session name (default: $AGENT_SESSION)
+    #[arg(help = "session name (default: $AGENT_SESSION)")]
     #[arg(short, long)]
     session: Option<String>,
 }
 
 #[derive(Args)]
 struct SessionSetArgs {
-    /// session name (default: $AGENT_SESSION)
+    #[arg(help = "session name (default: $AGENT_SESSION)")]
     #[arg(short, long)]
     session: Option<String>,
-    /// what started the session, e.g. task, review, MergeRequest
+    #[arg(help = "what started the session, e.g. task, review, MergeRequest")]
     #[arg(long)]
     kind: Option<String>,
     #[arg(long)]
     title: Option<String>,
     #[arg(long)]
     description: Option<String>,
-    /// the session's workspace directory
+    #[arg(help = "the session's workspace directory")]
     #[arg(long)]
     workspace: Option<String>,
-    /// https link to the work item
+    #[arg(help = "https link to the work item")]
     #[arg(long)]
     url: Option<String>,
-    /// https url of a merge request to add (repeatable)
+    #[arg(help = "https url of a merge request to add (repeatable)")]
     #[arg(long)]
     mr: Vec<String>,
 }
@@ -292,10 +351,10 @@ struct SessionSetArgs {
 struct SessionStatusArgs {
     #[arg(value_parser = ["busy", "idle", "waiting"])]
     state: String,
-    /// what the session waits for (with waiting)
+    #[arg(help = "what the session waits for (with waiting)")]
     #[arg(long)]
     waiting_for: Option<String>,
-    /// when the prompt cache goes cold, epoch seconds; omitted: removed
+    #[arg(help = "when the prompt cache goes cold, epoch seconds; omitted: removed")]
     #[arg(long)]
     cache_expires_at: Option<i64>,
 }

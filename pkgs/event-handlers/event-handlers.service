@@ -7,8 +7,6 @@ StartLimitIntervalSec=0
 ExecStart=@out@/bin/event-handlers
 Restart=always
 RestartSec=2
-# handlers may leave detached processes (a notification waiting for its action);
-# a restart must not take them down
 KillMode=process
 
 [Install]

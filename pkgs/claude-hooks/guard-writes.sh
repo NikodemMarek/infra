@@ -1,7 +1,3 @@
-# PreToolUse guard for Edit/Write/NotebookEdit in subagents.
-# Usage: claude-guard-writes code    -> allow writes only inside the session cwd or $CLAUDE_PROJECTS_DIR, never into config/secrets/.git/the memory dir
-#        claude-guard-writes tests   -> like code, but only test files (the tester writes tests, never the implementation)
-# (writeShellApplication prepends the shebang and `set -o errexit -o nounset -o pipefail`)
 MODE="${1:-}"
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 MEM="${CLAUDE_MEMORY_DIR:-}"
@@ -30,8 +26,6 @@ case "$abs" in */.jj/* | */.jj) deny "Writing inside .jj is not allowed for this
 
 case "$MODE" in code | tests) ;; *) deny "Unknown mode $MODE (expected code or tests)." ;; esac
 
-# Other repos under $PROJECTS are fine (none if unset), but not the other workspaces of this one (<repo>, <repo>.agents/*):
-# the agent's work must stay in its own workspace to be squashed into the right change.
 home="$cwd"
 case "$(dirname -- "$cwd")" in *.agents) home="$(dirname -- "$cwd")" && home="${home%.agents}" ;; esac
 under "$cwd" || { [ -n "$PROJECTS" ] && under "$PROJECTS" && ! under "$home" && ! under "$home.agents"; } ||
@@ -39,7 +33,6 @@ under "$cwd" || { [ -n "$PROJECTS" ] && under "$PROJECTS" && ! under "$home" && 
 for p in "$HOME/.claude" "$CFG" "$HOME/.ssh" "$HOME/.gnupg" "$HOME/.config" "$HOME/.local" "$HOME/.aws" "$HOME/.kube" "$HOME/.m2/settings.xml" "$MEM"; do
 	under "$p" && deny "Path $abs is protected (config/secrets/memory dir)."
 done
-# Top-level dotfiles in $HOME (.bashrc, .profile, ...)
 [ "$(dirname -- "$abs")" = "$HOME" ] && case "$(basename -- "$abs")" in .*) deny "Home dotfiles are protected." ;; esac
 case "$(basename -- "$abs")" in .env | .env.* | *.pem | *.key | id_rsa* | id_ed25519*) deny "Secret-like files are protected." ;; esac
 [ "$MODE" = tests ] || exit 0

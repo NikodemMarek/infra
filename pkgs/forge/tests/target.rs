@@ -215,8 +215,6 @@ fn unknown_subcommand_abbreviation_is_usage_error() {
     assert!(e.api_calls().is_empty());
 }
 
-// URL targets
-
 #[test]
 fn gitlab_url_with_suffix_works_outside_a_repo() {
     let mut e = Env::outside().cred(&["gitlab.example.com"]);
@@ -344,8 +342,6 @@ fn url_ignores_remote_flag_and_repo_config() {
     assert_eq!(calls[0]["host"], "gitlab.example.com");
 }
 
-// Credentials
-
 #[test]
 fn url_without_github_credential_fails_before_any_api_call() {
     let e = Env::outside().cred(&["github.com"]);
@@ -459,8 +455,6 @@ fn empty_gh_token_counts_as_no_credential() {
         .fails();
     assert!(e.api_calls().is_empty());
 }
-
-// Digit arguments
 
 #[test]
 fn digit_pr_outside_a_repo_fails() {

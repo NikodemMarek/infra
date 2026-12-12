@@ -13,7 +13,6 @@ use crate::MsgArgs;
 const MSG_WAIT: Duration = Duration::from_secs(10);
 pub(crate) const MSG_MAX: usize = 32000;
 
-/// Who a message is from: the agent session, else the workspace, else the user at a terminal.
 fn sender() -> String {
     if let Some(name) = env::var("AGENT_SESSION")
         .ok()
@@ -32,8 +31,6 @@ fn sender() -> String {
     }
 }
 
-/// (pid, session label, socket path) of the Claude sessions called name, working in a directory of that name or being
-/// that agent session, that listen for messages.
 fn message_sessions(claudes: Vec<Claude>, name: &str) -> Vec<(u32, String, String)> {
     claudes
         .into_iter()
@@ -55,8 +52,6 @@ fn message_sessions(claudes: Vec<Claude>, name: &str) -> Vec<(u32, String, Strin
         .collect()
 }
 
-/// Text as a quote under a header; every line break (also \r, U+2028/2029, U+0085) starts a quoted line and other
-/// control characters go, so the text cannot pass for a header.
 pub(crate) fn message_content(text: &str, origin: &str) -> String {
     let text = text
         .replace("\r\n", "\n")
@@ -92,7 +87,6 @@ fn send(socket: &str, line: &str) -> std::io::Result<()> {
     stream.write_all(line.as_bytes())
 }
 
-/// Sends text from origin to the running session name, retrying for wait; returns the session's label.
 fn deliver(name: &str, text: &str, origin: &str, wait: Duration) -> Result<String, String> {
     let message = serde_json::json!({
         "type": "user",
@@ -100,7 +94,6 @@ fn deliver(name: &str, text: &str, origin: &str, wait: Duration) -> Result<Strin
     });
     let line = format!("{message}\n");
     let deadline = Instant::now() + wait;
-    // a session just started may not have registered or opened its socket yet
     loop {
         let matches = message_sessions(live_claudes(), name);
         if matches.len() > 1 {

@@ -30,7 +30,6 @@ impl Drop for Fx {
 }
 
 impl Fx {
-    /// A store with one review at `revision`, every r<N>.html holding PLAN.
     fn new(revision: u64) -> Fx {
         let root = std::env::temp_dir().join(format!(
             "plan-review-server-{}-{}",
@@ -58,7 +57,6 @@ impl Fx {
         fx
     }
 
-    /// A store whose root does not exist yet.
     fn empty() -> Fx {
         let root = std::env::temp_dir().join(format!(
             "plan-review-server-{}-{}",
@@ -71,7 +69,6 @@ impl Fx {
         }
     }
 
-    /// Adds a review dir with meta and r1..r<revision>.html.
     fn add(&self, id: &str, token: &str, session: &str, title: &str, revision: u64, updated: u64) {
         let dir = self.root.join(id);
         fs::create_dir_all(&dir).unwrap();
@@ -89,7 +86,6 @@ impl Fx {
         }
     }
 
-    /// Review ids (dir names) under the root.
     fn ids(&self) -> Vec<String> {
         let mut v: Vec<String> = match fs::read_dir(&self.root) {
             Ok(rd) => rd
@@ -223,7 +219,6 @@ fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).rposition(|w| w == needle)
 }
 
-/// The parsed `#review` JSON and its raw text.
 fn review_json(resp: &Response) -> (Value, String) {
     let body = String::from_utf8(resp.body.clone()).unwrap();
     let marker = "<script type=\"application/json\" id=\"review\">";
@@ -232,8 +227,6 @@ fn review_json(resp: &Response) -> (Value, String) {
     let raw = body[start..end].to_string();
     (serde_json::from_str(&raw).expect("review JSON"), raw)
 }
-
-// ---- Host ----
 
 #[test]
 fn host_other_than_exact_is_403_on_every_route() {
@@ -265,8 +258,6 @@ fn host_other_than_exact_is_403_on_every_route() {
     }
 }
 
-// ---- Common headers ----
-
 #[test]
 fn common_headers_on_every_kind_of_response() {
     let fx = Fx::new(1);
@@ -285,8 +276,6 @@ fn common_headers_on_every_kind_of_response() {
         assert_common_headers(&resp);
     }
 }
-
-// ---- Token and routing ----
 
 #[test]
 fn not_found_cases_share_one_body() {
@@ -373,8 +362,6 @@ fn not_found_cases_share_one_body() {
     assert!(bodies.windows(2).all(|w| w[0] == w[1]), "404 bodies differ");
 }
 
-// ---- Panel ----
-
 #[test]
 fn panel_200_html_with_exact_csp() {
     let fx = Fx::new(1);
@@ -425,7 +412,6 @@ fn panel_previous_follows_feedback_of_previous_revision() {
     let fx = Fx::new(1);
     let (resp, _) = run(&fx, &get(&panel_url()));
     assert!(review_json(&resp).0["previous"].is_null());
-    // feedback of the current revision is never `previous`
     fx.write_feedback(1);
     let (resp, _) = run(&fx, &get(&panel_url()));
     assert!(review_json(&resp).0["previous"].is_null());
@@ -471,8 +457,6 @@ fn panel_title_with_script_end_is_escaped() {
     assert!(raw.to_lowercase().contains("\\u003c"), "raw: {raw}");
     assert_eq!(v["title"], title);
 }
-
-// ---- Artifact ----
 
 #[test]
 fn artifact_csp_and_status() {
@@ -567,8 +551,6 @@ fn artifact_bytes_other_than_overlay_unchanged() {
     assert!(find(&resp.body, MARK).is_some());
     assert_eq!(rfind(&resp.body, MARK), find(&resp.body, MARK));
 }
-
-// ---- Submit: order of statuses ----
 
 #[test]
 fn submit_host_403_before_everything() {
@@ -721,8 +703,6 @@ fn submit_sent_twice_second_is_409() {
     assert_eq!(resp.status, 409);
     assert!(calls.is_empty());
 }
-
-// ---- Submit: 400 ----
 
 fn assert_400(body: Value) {
     let fx = Fx::new(1);
@@ -878,8 +858,6 @@ fn submit_400_nothing_to_send() {
     }
 }
 
-// ---- Submit: success ----
-
 #[test]
 fn submit_200_writes_feedback_and_publishes_once() {
     let fx = Fx::new(2);
@@ -973,8 +951,6 @@ fn submit_200_panel_afterwards_reports_sent() {
     assert_eq!(review_json(&resp).0["sent"], json!(true));
 }
 
-// ---- Submit: publisher failure ----
-
 #[test]
 fn submit_502_when_publisher_fails_and_feedback_is_removed() {
     let fx = Fx::new(1);
@@ -994,8 +970,6 @@ fn submit_502_when_publisher_fails_and_feedback_is_removed() {
     assert_eq!(resp.status, 200, "a retry after 502 must work");
     assert_eq!(calls.len(), 1);
 }
-
-// ---- API: Host, Origin, routing ----
 
 fn api_get(url: &str) -> Request {
     req("GET", url, Some(HOST), None, b"")
@@ -1052,7 +1026,6 @@ fn not_found_body() -> Vec<u8> {
     resp.body
 }
 
-/// A store with the review `ID` (session s-1, path /work/plan.html) updated now.
 fn fresh_review() -> Fx {
     let fx = Fx::empty();
     fx.add(ID, TOKEN, "s-1", "My plan", 1, now_secs());
@@ -1167,8 +1140,6 @@ fn api_wrong_method_or_path_is_404() {
     }
     assert!(!fx.dir().join("r2.html").exists());
 }
-
-// ---- API: publish ----
 
 #[test]
 fn publish_new_review_200_snapshot_and_event() {
@@ -1538,8 +1509,6 @@ fn publish_event_failure_is_502_and_keeps_the_snapshot() {
     assert!(fx.root.join(id).join("r3.html").exists());
 }
 
-// ---- API: reviews ----
-
 fn list_body(fx: &Fx) -> String {
     let (resp, calls) = run(fx, &api_get("/api/reviews"));
     assert_eq!(resp.status, 200);
@@ -1624,10 +1593,7 @@ fn reviews_listing_is_read_only() {
     assert!(!fx.dir().join("feedback-r1.json").exists());
 }
 
-// ---- API: feedback ----
-
 impl Fx {
-    /// feedback-r<n>.json as the submit route writes it, with `rest` overriding fields.
     fn write_full_feedback(&self, n: u64, rest: Value) {
         let mut f = json!({"review": ID, "revision": n, "session": "s-1", "title": "My plan",
                            "path": "/work/plan.html", "submitted": 1_700_000_000,

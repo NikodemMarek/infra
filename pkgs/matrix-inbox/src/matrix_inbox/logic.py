@@ -1,5 +1,3 @@
-"""Pure logic: making untrusted text safe to post."""
-
 import unicodedata
 
 

@@ -4,11 +4,11 @@ use std::process;
 use clap::Parser;
 use tm::Request;
 
-/// Manage the markdown task list $TM_FILE.
 #[derive(Parser)]
 #[command(name = "tm", version)]
+#[command(about = "Manage the markdown task list $TM_FILE")]
 struct Cli {
-    /// Output JSON (list)
+    #[arg(help = "Output JSON (list)")]
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -18,7 +18,6 @@ struct Cli {
 fn main() {
     let cli = Cli::parse();
     let output = tm::execute(cli.command, cli.json);
-    // A closed stdout (`tm list | head -1`) is not an error.
     if let Err(e) = std::io::stdout().write_all(output.stdout.as_bytes()) {
         if e.kind() == ErrorKind::BrokenPipe {
             process::exit(0);

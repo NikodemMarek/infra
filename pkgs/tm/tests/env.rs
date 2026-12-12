@@ -19,7 +19,6 @@ fn other_files_next_to_task_file_are_untouched() {
     assert_eq!(o.stdout, "");
 }
 
-// removed commands and flags
 #[test]
 fn removed_subcommands_are_usage_errors() {
     let e = Env::fixture();

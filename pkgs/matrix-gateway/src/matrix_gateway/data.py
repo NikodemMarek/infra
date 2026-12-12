@@ -1,8 +1,3 @@
-"""Typed boundary for untyped json: parsing, dumping and checked field access.
-
-Nothing else in the package imports json.
-"""
-
 import json
 from typing import cast
 
@@ -22,7 +17,6 @@ def loads(data: str | bytes) -> Json:
 
 
 def dumps(value: Json, sort_keys: bool = False) -> str:
-    """Compact (one line)."""
     return json.dumps(
         value, ensure_ascii=False, separators=(",", ":"), sort_keys=sort_keys
     )

@@ -92,7 +92,6 @@ jobs:
           override=(--override-input secrets "path:$RUNNER_TEMP/secrets")
           nix run --inputs-from . deploy-rs -- --skip-checks --ssh-opts "$ssh_opts" \
             --targets ".#$HOST" -- "${override[@]}"
-          # deploy-rs exits 0 after a magic rollback when the late confirm still succeeds
           want=$(nix eval --raw ".#deploy.nodes.$HOST.profiles.system.path" "${override[@]}")
           # shellcheck disable=SC2086
           got=$(ssh $ssh_opts "maintenance@$HOST" readlink -f /nix/var/nix/profiles/system) || true

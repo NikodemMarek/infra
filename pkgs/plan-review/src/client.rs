@@ -13,7 +13,6 @@ use crate::store::{addr, oneline, origin, valid_id, valid_token, Requested, MAX_
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One HTTP/1.0 request to the server: the status and the body of its answer.
 pub fn request(method: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
     let addr = addr();
     let fail = |e: io::Error| format!("cannot reach the plan-review server at {addr}: {e}");
@@ -54,7 +53,6 @@ fn parse_answer(answer: &[u8]) -> Result<(u16, Vec<u8>), String> {
     Ok((status, answer[split + 4..].to_vec()))
 }
 
-/// The `error` of a failed answer.
 pub fn api_error(status: u16, body: &[u8]) -> String {
     serde_json::from_slice::<Value>(body)
         .ok()
@@ -62,7 +60,6 @@ pub fn api_error(status: u16, body: &[u8]) -> String {
         .unwrap_or_else(|| format!("the plan-review server answered {status}"))
 }
 
-/// Publish `file` as the next revision of the review of ($AGENT_SESSION, file).
 pub fn publish(file: &Path, title: &str) -> Result<(), String> {
     let session = env::var("AGENT_SESSION").unwrap_or_default();
     let file = std::path::absolute(file).map_err(|e| e.to_string())?;
@@ -78,7 +75,6 @@ pub fn publish(file: &Path, title: &str) -> Result<(), String> {
     }
 }
 
-/// Print the reviews as the server lists them.
 pub fn list() -> Result<(), String> {
     let (status, body) = request("GET", "/api/reviews", b"")?;
     if status != 200 {
@@ -89,7 +85,6 @@ pub fn list() -> Result<(), String> {
         .map_err(|e| format!("writing stdout: {e}"))
 }
 
-/// Handle a `review.requested` event (its JSON on stdin): notify and open the review on request.
 pub fn intake(event: &str) -> Result<(), String> {
     let fields: Map<String, Value> =
         serde_json::from_str(event).map_err(|_| "the event is not a JSON object")?;
@@ -105,7 +100,6 @@ pub fn intake(event: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The content of the plan: a small regular file of ours, opened without following symlinks or waiting on a FIFO.
 fn read_html(path: &Path) -> Result<Vec<u8>, String> {
     let fail = |e: io::Error| format!("cannot read {}: {e}", path.display());
     let file = OpenOptions::new()
@@ -117,7 +111,6 @@ fn read_html(path: &Path) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
-    // SAFETY: geteuid has no preconditions
     if meta.uid() != unsafe { libc::geteuid() } {
         return Err(format!("{} is not owned by you", path.display()));
     }
@@ -135,7 +128,6 @@ fn read_html(path: &Path) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-/// Notifies about the review and, when the user picks "Open", opens it in the browser.
 fn open_on_request(requested: &Requested) -> Result<(), String> {
     let out = Command::new("notify-send")
         .args(["-a", "plan-review", "-A", "open=Open", "--"])
@@ -161,7 +153,6 @@ fn open_on_request(requested: &Requested) -> Result<(), String> {
     if String::from_utf8_lossy(&out.stdout).trim() != "open" {
         return Ok(());
     }
-    // no output of xdg-open is passed on: the URL carries the token
     let status = Command::new("xdg-open")
         .arg(format!(
             "{}/r/{}?t={}",

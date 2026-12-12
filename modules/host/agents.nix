@@ -6,9 +6,6 @@
 }: let
   cfg = config.services.agents;
 
-  # without this shpool types a prompt-setup command into the session's stdin,
-  # which for jw sessions is Claude's input; it applies to the user's manual
-  # sessions too
   shpoolConfig = pkgs.writeText "shpool.toml" ''
     prompt_prefix = ""
   '';
@@ -60,11 +57,9 @@ in {
     };
 
     systemd = {
-      # units ship with the packages; NixOS ignores their [Install]
       packages = [pkgs.event-handlers];
 
       user = {
-        # jw runs agent sessions in shpool sessions
         sockets.shpool = {
           description = "Shpool session daemon socket";
           wantedBy = ["sockets.target"];
@@ -73,7 +68,6 @@ in {
         };
 
         services = {
-          # restarting it kills every pooled session
           shpool = {
             description = "Shpool session daemon";
             requires = ["shpool.socket"];

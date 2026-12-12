@@ -1,19 +1,14 @@
 format = "${custom.jj}$all"
 
-# Replaced by custom.jj, which prints the directory itself.
 [directory]
 disabled = true
 
-# Colocated jj repos have a detached HEAD.
 [git_branch]
 only_attached = true
 
 [git_commit]
 disabled = true
 
-# Directory + jj state from `jw info` (JSON, never snapshots): `repo [⎇ workspace]  ◆ N/M change-id`
-# (N = changes in trunk()..@, M = in trunk()..(@::) minus other workspaces' empty working copies). Workspaces are `<repo>.agents/<name>`.
-# Outside a jj repo `jw info` fails and the directory is printed instead.
 [custom.jj]
 when = true
 shell = ["bash", "--noprofile", "--norc"]

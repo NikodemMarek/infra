@@ -1,6 +1,3 @@
-# The first mate's additions to the coordinator settings (default.nix deep-merges
-# them, so the deny list is the coordinator's plus these, and the rule for edits
-# under projectsDir).
 {
   permissions.deny = [
     "Agent"
@@ -34,7 +31,6 @@
     "Bash(jj bookmark rename:*)"
     "Bash(jj bookmark forget:*)"
     "Bash(jj util exec:*)"
-    # The repository flags would let any of the above through with another prefix.
     "Bash(jj -R *)"
     "Bash(jj --repository *)"
     "Bash(jj-upload:*)"

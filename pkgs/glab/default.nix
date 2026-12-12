@@ -1,5 +1,3 @@
-# `glab` with its config dir (config.yml with the logins) moved out of $HOME.
-# With the default `dataDir = null` this is upstream glab unchanged.
 {
   jail,
   glab,

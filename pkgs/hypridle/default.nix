@@ -18,7 +18,6 @@ pkgs.symlinkJoin {
     mkdir -p $out/config/hypridle
     cp ${./config.conf} $out/config/hypridle/config.conf
 
-    # hypridle complains when the default config path is missing, even with --config
     mkdir -p $out/.config/hypr
     touch $out/.config/hypr/hypridle.conf
   '';

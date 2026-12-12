@@ -1,5 +1,3 @@
-"""The seen-command markers, the task starter and the NATS publisher."""
-
 import hashlib
 import os
 import subprocess

@@ -26,7 +26,6 @@ in {
     };
   };
 
-  # a switch reloads the firewall; flushing the whole ruleset would drop kube-proxy's service rules
   networking.nftables.flushRuleset = false;
 
   services.k3s = {

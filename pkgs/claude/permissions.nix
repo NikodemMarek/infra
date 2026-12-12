@@ -1,6 +1,3 @@
-# Claude Code permission rules (https://code.claude.com/docs/en/permissions),
-# imported by settings.nix as `permissions`. `@memoryDir@`, `@projectsDir@` and
-# `@knowledgeFile@` are substituted at build time.
 {
   allow = [
     "Bash(jj log:*)"
@@ -29,11 +26,8 @@
     "Bash(jw session:*)"
     "Bash(jw done:*)"
 
-    # Images attached to tasks by the capture tool.
     "Read(//run/user/*/agent-task/**)"
 
-    # Read-only glab. Not `glab api` (can POST/PUT), `glab ci view` or
-    # `glab issue board view` (interactive TUIs that can run/retry jobs).
     "Bash(glab mr list:*)"
     "Bash(glab mr view:*)"
     "Bash(glab mr diff:*)"
@@ -72,16 +66,13 @@
     "Edit(@knowledgeFile@)"
   ];
   deny = [
-    # Sessions are started only with `jw agent`: others have no jw session record.
     "Bash(shpool attach:*)"
     "Bash(shpool --no-daemonize attach:*)"
 
     "Bash(sudo:*)"
 
-    # Pages are local HTML files; enableArtifact = false does not cover this tool.
     "DesignSync"
 
-    # MR/PR comments, replies and resolves go only through `forge pr review` drafts.
     "Bash(glab mr note create:*)"
     "Bash(glab mr note update:*)"
     "Bash(glab mr note delete:*)"
@@ -96,7 +87,6 @@
     "Bash(glab api *mutation*)"
     "Bash(curl *notes*)"
     "Bash(curl *discussions*)"
-    # The token would let any HTTP client bypass the rules above.
     "Bash(glab config get token*)"
     "Bash(glab auth status *-t*)"
     "Read(~/.config/glab-cli/**)"
@@ -106,6 +96,5 @@
     "Bash(gh api *reviews*)"
   ];
   additionalDirectories = ["@memoryDir@" "@projectsDir@"];
-  # every session starts in auto mode, also those jw and the event handlers start
   defaultMode = "auto";
 }

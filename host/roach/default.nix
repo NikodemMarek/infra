@@ -11,7 +11,6 @@
   ];
 
   networking = {
-    # hostId = "a3a35e1d";
     hostName = "roach";
   };
 

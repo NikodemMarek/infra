@@ -92,8 +92,6 @@ fn assert_json_write(call: &Value) {
     );
 }
 
-// create
-
 #[test]
 fn gitlab_create() {
     let mut e = gl_repo();
@@ -312,8 +310,6 @@ fn create_without_credential_makes_no_api_call() {
     assert!(e.api_calls().is_empty());
 }
 
-// edit
-
 #[test]
 fn edit_without_flags_is_view_and_writes_nothing() {
     let mut e = gl_env();
@@ -497,8 +493,6 @@ fn edit_without_credential_makes_no_api_call() {
     assert!(e.api_calls().is_empty());
 }
 
-// close / reopen
-
 #[test]
 fn gitlab_close_and_reopen() {
     for (cmd, event, state, exp) in [
@@ -567,8 +561,6 @@ fn close_reopen_without_credential_make_no_api_call() {
     e.forge(&["pr", "reopen", GH_URL]).fails();
     assert!(e.api_calls().is_empty());
 }
-
-// upload
 
 fn file_in(e: &Env, name: &str) -> String {
     let p = e.dir.join(name);

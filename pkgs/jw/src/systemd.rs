@@ -3,7 +3,6 @@ use std::process::Command;
 pub struct Systemd;
 
 impl Systemd {
-    /// Whether the user unit is active; None if systemd does not say (unknown unit, no user manager).
     pub fn is_active(&self, unit: &str) -> Option<bool> {
         let out = Command::new("systemctl")
             .args(["--user", "is-active", unit])
@@ -16,7 +15,6 @@ impl Systemd {
         }
     }
 
-    /// Starts argv as the transient user unit `unit` in workdir, with the given unit properties.
     pub fn run(
         &self,
         unit: &str,
@@ -33,7 +31,6 @@ impl Systemd {
         Self::exec(cmd)
     }
 
-    /// Starts argv as the transient user unit `unit` once delay_secs have passed.
     pub fn run_later(&self, unit: &str, delay_secs: u64, argv: &[String]) -> Result<(), String> {
         let mut cmd = Self::command(unit);
         cmd.arg(format!("--on-active={delay_secs}"));

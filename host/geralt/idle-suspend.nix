@@ -19,8 +19,6 @@
       errfile=$(mktemp)
       trap 'rm -f "$errfile"' EXIT
 
-      # Wolf's video port: Moonlight pings it every 500 ms while streaming.
-      # Only stdout counts, the "N flow entries" summary goes to stderr.
       for family in ipv4 ipv6; do
         rc=0
         flows=$(conntrack -f "$family" -L -p udp --dport 48100 2>"$errfile") || rc=$?
@@ -35,7 +33,6 @@
         fi
       done
 
-      # Closing sessions linger forever when a user leaves background processes behind.
       if [[ -z $reason ]]; then
         rc=0
         sessions=$(loginctl list-sessions --no-legend 2>"$errfile") || rc=$?
@@ -45,7 +42,6 @@
         else
           while read -r id _; do
             [[ -n $id ]] || continue
-            # The session may have ended since the listing.
             info=$(loginctl show-session "$id" -p Service -p State -p Name 2>/dev/null) || continue
             service="" state="" user=""
             while IFS="=" read -r key value; do
@@ -105,6 +101,5 @@ in {
     };
   };
 
-  # A suspend not started by the script must not leave a stale stamp behind.
   powerManagement.resumeCommands = "rm -f ${stamp}";
 }

@@ -15,7 +15,6 @@ use crate::{
 
 const URL_MAX: usize = 2048;
 
-/// name, else the session this process runs in.
 pub fn session_name(name: Option<&str>) -> Result<String, String> {
     let name = match name {
         Some(name) => name.to_string(),
@@ -62,7 +61,6 @@ pub fn cmd_session_get(a: SessionGetArgs) -> Result<(), String> {
 struct Listed<'a> {
     name: &'a str,
     running: bool,
-    /// The numbers of the results the supervisor has not acked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unacked: Vec<u64>,
     #[serde(flatten)]
@@ -165,7 +163,6 @@ pub fn cmd_session_status(a: SessionStatusArgs) -> Result<(), String> {
     )
 }
 
-/// Records dir in the worktrees of this agent session.
 pub fn track_worktree(records: &Records, dir: &str) -> Result<(), String> {
     let name = agent_session_name()?;
     let real = Some(Path::new(dir))

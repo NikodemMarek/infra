@@ -4,7 +4,6 @@
   config,
   ...
 }: let
-  # Package the Realtek r8126 module against the active kernel
   r8126-module =
     config.boot.kernelPackages.callPackage
     ./realtek-r8126.nix

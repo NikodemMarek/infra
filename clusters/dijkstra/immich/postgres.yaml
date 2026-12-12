@@ -16,8 +16,6 @@ spec:
       dataChecksums: true
   managed:
     roles:
-      # login must be explicit (CNPG reconciles omitted attributes to NOLOGIN);
-      # superuser because Immich's own pg_dumpall backups need it
       - name: immich
         ensure: present
         login: true
@@ -37,8 +35,6 @@ spec:
       cpu: 1000m
   inheritedMetadata:
     annotations:
-      # Velero copies the PVC files while postgres is running, so the copied
-      # PGDATA is not consistent: restore only from this dump
       pre.hook.backup.velero.io/container: postgres
       pre.hook.backup.velero.io/command: '["/bin/sh","-c","pg_dump -Fc -d immich -f /var/lib/postgresql/data/immich.dump.tmp && mv /var/lib/postgresql/data/immich.dump.tmp /var/lib/postgresql/data/immich.dump"]'
       pre.hook.backup.velero.io/on-error: Fail

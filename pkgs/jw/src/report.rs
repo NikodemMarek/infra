@@ -7,13 +7,10 @@ use crate::poll::quoted_head;
 use crate::record::{valid_name, Record, Records, ResultKind};
 use crate::shpool::Shpool;
 
-/// A turn end whose whole message is this only waits on the session's own background work: not relayed.
 const WAITING: &str = "waiting";
 
-/// How much of a child's message is quoted: the rest of MSG_MAX leaves room for the framing.
 const QUOTE_MAX: usize = MSG_MAX - 1000;
 
-/// The message for a turn end of child, which is not done or attached: its last message as the event's body.
 fn waiting_text(child: &str, record: &Record, event: &Map<String, Value>) -> Option<String> {
     let attached = Shpool
         .list()
@@ -50,7 +47,6 @@ fn waiting_text(child: &str, record: &Record, event: &Map<String, Value>) -> Opt
     })
 }
 
-/// The message for a result of child: None once the supervisor acked it (its file is gone).
 fn result_text(
     records: &Records,
     child: &str,
@@ -73,8 +69,6 @@ fn result_text(
     )))
 }
 
-/// The JSON line `{"to", "text"}` that `jw msg` delivers for the claude event in input; None for an event that
-/// reaches no supervisor.
 fn notice(input: &str) -> Result<Option<String>, String> {
     let event = match serde_json::from_str::<Value>(input) {
         Ok(Value::Object(map)) if map.get("type").is_some_and(Value::is_string) => map,
@@ -115,8 +109,6 @@ fn notice(input: &str) -> Result<Option<String>, String> {
     Ok(text.map(|text| serde_json::json!({"to": to, "text": text}).to_string()))
 }
 
-/// Reads a claude event on stdin and prints the JSON line `{"to", "text"}` that `jw msg` delivers to the session
-/// the event's session reports to; nothing for an event without a message.
 pub fn cmd_report_notice() -> Result<(), String> {
     let mut input = String::new();
     io::stdin()

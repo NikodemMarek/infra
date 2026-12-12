@@ -1,4 +1,3 @@
-# `command jw` does the work and prints where to go; a function is needed to cd there.
 function jw --description 'jj workspaces at <repo>.agents/<name>'
     switch "$argv[1]"
         case new n cd c rm clone review

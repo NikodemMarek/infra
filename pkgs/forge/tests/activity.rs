@@ -42,8 +42,6 @@ fn call(method: &str, path: &str, paginate: bool) -> (String, String, bool) {
     (method.to_string(), path.to_string(), paginate)
 }
 
-// checks: GitLab
-
 fn gl_mr(pipeline: Value) -> Value {
     json!({"iid": 7, "state": "opened", "sha": "mrsha1", "web_url": GL_URL, "head_pipeline": pipeline})
 }
@@ -178,8 +176,6 @@ fn gitlab_checks_jobs_error_fails() {
     e.route_error(&get(GL_JOBS), "500 Server Error");
     e.forge(&["pr", "checks", GL_URL]).fails();
 }
-
-// checks: GitHub
 
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -317,8 +313,6 @@ fn github_checks_check_runs_error_fails() {
     e.route_error(&get(&gh_checks_path()), "HTTP 500");
     e.forge(&["pr", "checks", GH_URL]).fails();
 }
-
-// comments: GitLab
 
 fn note(id: u64, created: &str, body: Value) -> Value {
     json!({"id": id, "type": null, "system": false, "created_at": created,
@@ -490,8 +484,6 @@ fn gitlab_comments_not_found_fails() {
     out.fails();
     assert!(out.stderr.contains("404 Not Found"), "{}", out.stderr);
 }
-
-// comments: GitHub
 
 fn review(id: u64, state: &str, body: Value, at: &str) -> Value {
     json!({"id": id, "state": state, "body": body, "submitted_at": at,
@@ -804,8 +796,6 @@ fn github_comments_any_list_error_fails() {
     }
 }
 
-// comments: threads
-
 #[test]
 fn gitlab_comments_thread_is_discussion_id_unless_individual_note() {
     let mut reply = note(2, "2026-01-01T11:00:00Z", json!("reply"));
@@ -862,8 +852,6 @@ fn github_inline_thread_is_root_id_for_replies_and_own_id_for_roots() {
         ]
     );
 }
-
-// job logs
 
 #[test]
 fn gitlab_job_log_prints_tail_stripped_from_trace() {

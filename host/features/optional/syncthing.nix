@@ -1,4 +1,3 @@
-# set `services.syncthing.user = "<user>";` in host config
 {config, ...}: let
   user = config.services.syncthing.user;
   userHome = config.users.users.${user}.home;

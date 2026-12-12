@@ -126,7 +126,6 @@ fn split_remote_url(url: &str) -> Option<(&str, &str)> {
             (hostport.split(':').next()?, path)
         }
         None => {
-            // scp-like: [user@]host:path
             let (head, path) = url.split_once(':')?;
             let host = head.split_once('@').map_or(head, |(_, h)| h);
             if head.contains('/') {

@@ -1,4 +1,3 @@
-// Each test binary uses only part of the harness.
 #![allow(dead_code)]
 
 use std::fs;
@@ -60,7 +59,6 @@ fn run(cmd: &mut Command) -> String {
 }
 
 impl Env {
-    // Repo with a pushed `main` and an empty working copy on top of it.
     pub fn new(forge: Forge) -> Env {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!("jj-upload-test-{}-{}", std::process::id(), n));
@@ -164,7 +162,6 @@ impl Env {
             .args(args))
     }
 
-    // Short change id and commit id of a revision.
     pub fn change_of(&self, rev: &str) -> String {
         self.jj(&["log", "--no-graph", "-r", rev, "-T", "change_id.short(8)"])
     }
@@ -188,8 +185,6 @@ impl Env {
         ])
     }
 
-    // Adds a described change touching `file` on top of the empty working copy,
-    // then a new empty working copy. Returns its change id.
     pub fn add_change(&self, file: &str, message: &str) -> String {
         self.write(file, &format!("{message}\n"));
         self.jj(&["describe", "-m", message]);
@@ -198,7 +193,6 @@ impl Env {
         c
     }
 
-    // Stack A (`feat: a`, body `Body A`) <- B (`feat: b`), empty @ on top.
     pub fn with_stack(forge: Forge) -> (Env, Change, Change) {
         let e = Env::new(forge);
         let a = e.add_change("a.txt", "feat: a\n\nBody A");
@@ -253,7 +247,6 @@ impl Env {
         o.lines().map(String::from).collect()
     }
 
-    // New commit on the remote main, made behind jj's back; returns its id.
     pub fn advance_remote_main(&self) -> String {
         let git = |args: &[&str]| {
             run(Command::new("git")
@@ -281,7 +274,6 @@ impl Env {
         self.forge_dir().join("prs.json")
     }
 
-    // All PRs in the fake forge's state, contract-shaped, in creation order.
     pub fn prs(&self) -> Vec<Value> {
         match fs::read_to_string(self.prs_path()) {
             Ok(s) => serde_json::from_str(&s).unwrap(),
@@ -310,7 +302,6 @@ impl Env {
         self.prs().len()
     }
 
-    // Switches a fake behaviour on: "reopen_refuse" or "upload_fail".
     pub fn fake_on(&self, flag: &str) {
         fs::write(self.forge_dir().join(flag), "").unwrap();
     }
@@ -323,17 +314,14 @@ impl Env {
             .collect()
     }
 
-    // argv of each forge call, in order.
     pub fn calls(&self) -> Vec<Vec<String>> {
         self.log_lines("calls.log")
     }
 
-    // argv of each jw call, in order.
     pub fn jw_calls(&self) -> Vec<Vec<String>> {
         self.log_lines("jw.log")
     }
 
-    // argv without the leading `--remote NAME`.
     pub fn args(call: &[String]) -> &[String] {
         match call {
             [flag, _, rest @ ..] if flag == "--remote" => rest,
@@ -341,7 +329,6 @@ impl Env {
         }
     }
 
-    // True for `pr <sub>` with the given sub (create, edit, close, reopen, ...).
     pub fn is_pr(call: &[String], sub: &str) -> bool {
         matches!(Env::args(call), [pr, s, ..] if pr == "pr" && s == sub)
     }
@@ -360,7 +347,6 @@ impl Drop for Env {
     }
 }
 
-// The stack block for `refs` (e.g. ["!1", "!2"]) with `marked` highlighted.
 pub fn stack_block(refs: &[&str], marked: &str, forge: Forge) -> String {
     let this = match forge {
         Forge::GitLab => "this MR",

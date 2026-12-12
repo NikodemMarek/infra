@@ -19,7 +19,6 @@ spec:
     spec:
       nodeSelector:
         kubernetes.io/hostname: regis
-      # data predates non-root and is root-owned; fsGroup hands it to group 1000 once
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -104,7 +103,6 @@ spec:
     spec:
       nodeSelector:
         kubernetes.io/hostname: regis
-      # the image runs as node (1000); its data predates that and is root-owned
       securityContext:
         fsGroup: 1000
       volumes:

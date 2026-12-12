@@ -3,8 +3,6 @@
   bws,
   jq,
 }:
-# The secrets of the Bitwarden Secrets Manager project `name` as one JSON object
-# {"<key, lowercased>": "<value>"}, needs BWS_ACCESS_TOKEN.
 writeShellApplication {
   name = "bws-project";
   runtimeInputs = [bws jq];

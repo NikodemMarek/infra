@@ -1,11 +1,6 @@
-# The tank key is read from host/regis/disk.key at install; create it with:
-# dd if=/dev/urandom of=host/regis/disk.key bs=32 count=1 status=none
 {
   disko.devices = {
     disk = {
-      # -------------------------------------------------------------
-      # 1TB SSD
-      # -------------------------------------------------------------
       ssd = {
         type = "disk";
         device = "/dev/disk/by-id/nvme-Samsung_SSD_990_PRO_1TB_S7HDNX0L425194H";
@@ -33,9 +28,6 @@
         };
       };
 
-      # -------------------------------------------------------------
-      # 18TB HDDs
-      # -------------------------------------------------------------
       hdd-18a = {
         type = "disk";
         device = "/dev/disk/by-id/ata-ST18000NE000-3G6101_ZVTCGEA9";
@@ -71,11 +63,7 @@
       };
     };
 
-    # ---------------------------------------------------------------
-    # ZFS Pools & Encrypted Datasets
-    # ---------------------------------------------------------------
     zpool = {
-      # OS Root Pool (Encrypted - unlocked by the TPM, passphrase prompt as fallback)
       rpool = {
         type = "zpool";
         options = {
@@ -121,7 +109,6 @@
         };
       };
 
-      # Data Storage Pool (Encrypted via Keyfile stored on rpool)
       tank = {
         type = "zpool";
         mountOptions = ["nofail"];

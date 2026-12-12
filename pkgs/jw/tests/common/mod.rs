@@ -18,7 +18,6 @@ use kv::{Bucket, Kv};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-// Checked in as executables: writing them at runtime races other threads' fork+exec (ETXTBSY).
 pub fn fake_bin() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake")
 }
@@ -140,7 +139,6 @@ impl Env {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // jw may exit without reading stdin
         let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
         let o = child.wait_with_output().unwrap();
         Out {
@@ -165,7 +163,6 @@ impl Env {
         String::from_utf8_lossy(&o.stdout).into_owned()
     }
 
-    /// One repo, `repo`, under the projects root: a commit on bookmark `main`, an empty working copy on top.
     pub fn repo(&self) -> PathBuf {
         let home = self.root.join("repo");
         self.jj(&self.root, &["git", "init", "repo"]);
@@ -185,7 +182,6 @@ impl Env {
         home
     }
 
-    /// A jj workspace `repo.agents/<name>` on main.
     pub fn workspace(&self, name: &str) -> PathBuf {
         let d = self.root.join("repo.agents").join(name);
         fs::create_dir_all(d.parent().unwrap()).unwrap();
@@ -228,12 +224,10 @@ impl Env {
         self.kv.purge(Bucket::Sessions, name).unwrap();
     }
 
-    /// The session record keys.
     pub fn record_names(&self) -> Vec<String> {
         self.kv.keys(Bucket::Sessions).unwrap()
     }
 
-    /// The results of name by seq.
     pub fn results(&self, name: &str) -> Vec<Value> {
         let prefix = format!("{name}.");
         let mut found: Vec<(u64, Value)> = self
@@ -277,7 +271,6 @@ impl Env {
         self.nats.url()
     }
 
-    /// The texts queued for name by id; cancelled (empty) entries and other sessions' keys are left out.
     pub fn queue(&self, name: &str) -> Vec<String> {
         let prefix = format!("{name}.");
         let mut keys: Vec<String> = self
@@ -307,7 +300,6 @@ impl Env {
     }
 }
 
-/// Make `d` look untouched for `hours`.
 pub fn age(d: &Path, hours: u64) {
     let old = SystemTime::now() - Duration::from_secs(hours * 3600);
     for p in [d.to_path_buf(), d.join(".jj/working_copy/tree_state")] {

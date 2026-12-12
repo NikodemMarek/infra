@@ -44,7 +44,6 @@ spec:
               d=/data/collection-root/nikodem/personal
               mkdir -p "$d"
               [ -e "$d/.Radicale.props" ] || printf '%s' '{"tag": "VCALENDAR", "D:displayname": "Personal"}' > "$d/.Radicale.props"
-              # the radicale container runs as 2999 (see securityContext)
               chown -R 2999:2999 /data
           env:
             - name: RADICALE_PASSWORD

@@ -1,5 +1,3 @@
-# `bw` with its data dir (login state, vault cache) moved out of $HOME.
-# With the default `dataDir = null` this is upstream bitwarden-cli unchanged.
 {
   jail,
   bitwarden-cli,

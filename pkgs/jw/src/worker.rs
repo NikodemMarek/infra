@@ -21,19 +21,14 @@ const FINISH_WAIT: Duration = Duration::from_secs(60);
 const FINISH_RETRY: Duration = Duration::from_secs(2);
 const STDERR_TAIL: usize = 20;
 const INPUT_CLIP: usize = 200;
-/// Below this the context is mostly the system prompt: a summary would save little.
 const COMPACT_MIN_TOKENS: u64 = 50_000;
-/// Leaves room for an immediate follow-up message, which cancels the compaction.
 const COMPACT_DELAY_SECS: u64 = 120;
 const COMPACT_INSTRUCTIONS: &str = "/compact Keep the task and its decisions, the uploaded MRs/PRs with their state and open review threads, who this session reports to, and what is left to do.";
 
-/// The transient user unit that runs the turns of headless worker name.
 pub fn unit(name: &str) -> String {
     format!("jw-worker-{name}")
 }
 
-/// Writes the result of a turn of worker name (see `Records::write_result`) and, if it was written, publishes
-/// `session.result` for it.
 pub fn finish(
     records: &Records,
     name: &str,
@@ -51,8 +46,6 @@ pub fn finish(
     Ok(seq)
 }
 
-/// `finish` on a fresh connection to the NATS server at url, retried every FINISH_RETRY while that fails for up to
-/// FINISH_WAIT; the last error if it never works.
 pub fn finish_retrying(
     url: &str,
     name: &str,
@@ -72,13 +65,10 @@ pub fn finish_retrying(
 }
 
 pub enum Delivery {
-    /// An open turn of the worker picks the message up.
     Queued,
-    /// A new turn was started for it.
     Started,
 }
 
-/// The `jw` that runs the turns: the wrapper beside the executable (wrapProgram renames the binary), else the executable.
 fn jw_exe() -> Result<String, String> {
     let exe = env::current_exe().map_err(|e| format!("cannot find the jw executable: {e}"))?;
     let wrapper = exe.with_file_name("jw");
@@ -86,7 +76,6 @@ fn jw_exe() -> Result<String, String> {
     Ok(jw.to_string_lossy().into_owned())
 }
 
-/// Waits until a turn of worker name runs or is started; Err is the last reason it could not.
 fn wait_for_turn(records: &Records, name: &str) -> Result<Delivery, String> {
     let unit_name = unit(name);
     let argv = vec![
@@ -102,7 +91,6 @@ fn wait_for_turn(records: &Records, name: &str) -> Result<Delivery, String> {
         let last = match Systemd.is_active(&unit_name) {
             None => return Err(format!("cannot tell whether {name}'s turn runs")),
             Some(true) if open => return Ok(Delivery::Queued),
-            // the runner is starting or exiting
             Some(true) => format!("the turn of {name} is ending"),
             Some(false) => {
                 let workspace = record.workspace.ok_or("the record has no workspace")?;
@@ -119,9 +107,6 @@ fn wait_for_turn(records: &Records, name: &str) -> Result<Delivery, String> {
     }
 }
 
-/// Queues text for worker name and makes sure a turn will run it. A turn that opened before the message was queued
-/// takes it before it closes, unless the turn dies: then the message waits for the next one. One that claimed it
-/// already is Queued too.
 pub fn deliver(name: &str, text: &str) -> Result<Delivery, String> {
     let records = Records::open()?;
     let (id, revision) = records.enqueue(name, text)?;
@@ -136,9 +121,7 @@ pub fn deliver(name: &str, text: &str) -> Result<Delivery, String> {
 }
 
 struct Turn {
-    /// The result_seq the turn starts at.
     base: u64,
-    /// The queued messages the turn runs, by age.
     claimed: Vec<Queued>,
 }
 
@@ -152,8 +135,6 @@ fn claim_queued(records: &Records, name: &str) -> Result<Vec<Queued>, String> {
     Ok(claimed)
 }
 
-/// Opens a turn on the queued messages of worker name; None, and no open turn, if the queue is empty. A message
-/// queued between the last claim and closing the turn is seen by the check after it.
 fn open_turn(records: &Records, name: &str) -> Result<Option<Turn>, String> {
     loop {
         let claimed = claim_queued(records, name)?;
@@ -235,7 +216,6 @@ fn died_text(name: &str, ended: &str, stderr_tail: &[String]) -> String {
     )
 }
 
-/// The tokens of the context an assistant event was generated from.
 fn context_tokens(event: &Value) -> u64 {
     [
         "input_tokens",
@@ -315,7 +295,6 @@ struct UsagePayload {
     seven_day: Option<WindowPayload>,
 }
 
-/// The `usage.updated` payload for a `rate_limit_event` line of claude's stream; None for any other line.
 pub(crate) fn usage_event(line: &str) -> Option<Value> {
     let parsed: RateLimitLine = serde_json::from_str(line).ok()?;
     if parsed.kind != "rate_limit_event" {
@@ -342,8 +321,6 @@ pub(crate) fn usage_event(line: &str) -> Option<Value> {
     .ok()
 }
 
-/// Runs claude on input as a turn of worker name in workspace and returns its result event and the size of its last
-/// context in tokens; Err is the text of a result that says it ended without one.
 fn run_claude(
     name: &str,
     workspace: &str,
@@ -366,12 +343,10 @@ fn run_claude(
         .current_dir(workspace)
         .env("AGENT_SESSION", name)
         .env("AGENT_HEADLESS", "1")
-        // -p kills background subagents after a 10 min idle wait unless the ceiling is 0
         .env("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // an ignored signal stays ignored across exec: claude must die on the unit's SIGTERM
     unsafe {
         cmd.pre_exec(|| {
             libc::signal(libc::SIGTERM, libc::SIG_DFL);
@@ -381,7 +356,6 @@ fn run_claude(
     let mut child = cmd
         .spawn()
         .map_err(|e| died_text(name, &format!("cannot start: {e}"), &[]))?;
-    // written and read concurrently: a large input or output cannot deadlock
     let stdin = child.stdin.take();
     thread::spawn(move || {
         if let Some(mut stdin) = stdin {
@@ -478,14 +452,12 @@ fn run_claude(
     })
 }
 
-/// The workspace of worker name and the transcript its claude resumes.
 fn prepare(name: &str) -> Result<(String, Option<String>), String> {
     let (home, workspace) = session_repo(name)?;
     let resume = latest_transcript(&home, &workspace)?;
     Ok((workspace, resume))
 }
 
-/// Whether the worker with this record is idle at result seq: not done, no open turn, nothing queued.
 fn idle_at(record: &Record, seq: u64, nothing_queued: bool) -> bool {
     record.result_seq == seq
         && record.turn_base != Some(record.result_seq)
@@ -493,8 +465,6 @@ fn idle_at(record: &Record, seq: u64, nothing_queued: bool) -> bool {
         && nothing_queued
 }
 
-/// Compacts the session of worker name if it is still idle at result seq, as an open turn that writes no result. The
-/// status stays what it was: claude's status hooks run during the compaction too.
 fn compact_session(records: &Records, name: &str, seq: u64) -> Result<(), String> {
     let nothing_queued = records.queued(name)?.is_empty();
     let mut idle = false;
@@ -536,15 +506,11 @@ fn compact_session(records: &Records, name: &str, seq: u64) -> Result<(), String
 }
 
 enum TurnEnd {
-    /// The result was written; the size of claude's last context in tokens.
     Result(u64),
-    /// The turn was closed elsewhere and the result dropped.
     Dropped,
-    /// A died result was written.
     Died,
 }
 
-/// Runs the open turn of worker name on its claimed messages and closes it with a result.
 fn run_turn(
     records: &Records,
     name: &str,
@@ -587,7 +553,6 @@ fn run_turn(
             );
             Ok(TurnEnd::Dropped)
         }
-        // after a death the messages stay: the next turn runs them again
         Some(_) if kind == ResultKind::Died => Ok(TurnEnd::Died),
         Some(_) => {
             for q in &claimed {
@@ -603,15 +568,12 @@ fn run_turn(
     }
 }
 
-/// Runs the queued messages of headless worker name as turns of claude, one result per turn, until the queue is empty.
-/// With compact, first compacts the session if it is still idle at that result.
 pub fn cmd_worker_turn(name: &str, compact: Option<u64>) -> Result<(), String> {
     let records = Records::open()?;
     let Some(record) = records.read(name)?.filter(|r| r.headless) else {
         return Err(format!("{name} is not a headless worker"));
     };
     let ask_permissions = record.ask_permissions;
-    // a unit stop signals the whole cgroup: only claude dies, so the result is still written
     unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
     if let Some(seq) = compact {
         if let Err(e) = compact_session(&records, name, seq) {
@@ -634,7 +596,6 @@ pub fn cmd_worker_turn(name: &str, compact: Option<u64>) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts the compaction of worker name's session shortly, if it only waits for events on its open MRs.
 fn schedule_compact(records: &Records, name: &str) -> Result<(), String> {
     let Some(record) = records.read(name)?.filter(Record::awaits_merge) else {
         return Ok(());
@@ -654,8 +615,6 @@ fn schedule_compact(records: &Records, name: &str) -> Result<(), String> {
     )
 }
 
-/// Starts the turn that compacts the session of headless worker name, unless it has had a result, a message, a turn
-/// or an end since result seq.
 pub fn cmd_worker_compact(name: &str, seq: u64) -> Result<(), String> {
     let records = Records::open()?;
     let Some(record) = records.read(name)? else {
@@ -679,7 +638,6 @@ pub fn cmd_worker_compact(name: &str, seq: u64) -> Result<(), String> {
         "--compact".to_string(),
         seq.to_string(),
     ];
-    // a message that started a turn meanwhile holds the unit: nothing to compact
     if let Err(e) = Systemd.run(&unit(name), workspace, &["RuntimeMaxSec=4h"], &argv) {
         let _ = writeln!(io::stderr(), "jw: {name}: compaction not started: {e}");
     }

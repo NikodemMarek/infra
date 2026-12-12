@@ -5,7 +5,6 @@ use crate::client::{self, api_error};
 use crate::store::{review_ref, ReviewRef};
 
 const MAX_FRAMED: usize = 7900;
-/// What jw wraps around a message: `Message from events:\n\n` and `> ` per line.
 const FRAME: usize = 22;
 const PER_LINE: usize = 2;
 const TRUNCATED: &str = "… truncated, read the full feedback";
@@ -16,7 +15,6 @@ struct SessionMessage {
     text: String,
 }
 
-/// Handle a `review.submitted` event: the line for the session-message handler, `None` when there is nothing to send.
 pub fn notice(event: &str) -> Result<Option<String>, String> {
     let fields: Map<String, Value> =
         serde_json::from_str(event).map_err(|_| "the event is not a JSON object")?;
@@ -46,12 +44,10 @@ pub fn notice(event: &str) -> Result<Option<String>, String> {
     Ok(Some(line))
 }
 
-/// How much of the session-message budget `text` takes once jw has framed it.
 fn framed(text: &str) -> usize {
     FRAME + text.chars().count() + PER_LINE * text.split('\n').count()
 }
 
-/// `text` if it fits the budget, else its longest prefix of whole lines (the last one may be cut) plus a truncation line.
 fn fit(text: &str) -> String {
     if framed(text) <= MAX_FRAMED {
         return text.to_string();

@@ -26,8 +26,6 @@ spec:
       cpu: 1000m
   inheritedMetadata:
     annotations:
-      # Velero copies the PVC files while postgres is running, so the copied
-      # PGDATA is not consistent: restore only from this dump
       pre.hook.backup.velero.io/container: postgres
       pre.hook.backup.velero.io/command: '["/bin/sh","-c","pg_dump -Fc -d audiomuse -f /var/lib/postgresql/data/audiomuse.dump.tmp && mv /var/lib/postgresql/data/audiomuse.dump.tmp /var/lib/postgresql/data/audiomuse.dump"]'
       pre.hook.backup.velero.io/on-error: Fail

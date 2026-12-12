@@ -22,7 +22,6 @@ const NAME_MAX: usize = 100;
 const GC_AGE: f64 = 24.0 * 3600.0;
 const HOLDS_WORK: &str = "holds work";
 
-/// A workspace the hook created; entries written by the former Python hook still load.
 #[derive(Serialize, Deserialize)]
 struct Entry {
     name: String,
@@ -41,14 +40,11 @@ struct Entry {
 }
 
 impl Entry {
-    /// The name of its jj workspace.
     fn ws_name(&self) -> &str {
         self.ws.as_deref().unwrap_or(&self.name)
     }
 }
 
-/// The entries of one repo, claude_dir()/jj-agents/<first 16 hex of the SHA-256 of the store path>/<name>.json: the same
-/// from every workspace of the repo.
 struct Registry {
     dir: PathBuf,
 }
@@ -56,7 +52,6 @@ struct Registry {
 impl Registry {
     fn new(root: &str) -> Registry {
         let store = Path::new(root).join(".jj/repo");
-        // in a secondary workspace .jj/repo is a file pointing to the store
         let store = match fs::read_to_string(&store) {
             Ok(target) => store.with_file_name(target.trim()),
             Err(_) => store,
@@ -78,7 +73,6 @@ impl Registry {
             .map(|d| Registry { dir: d.path() })
     }
 
-    /// The registry and entry of an isolated agent, looked up in every repo's registry.
     fn find_agent(agent_id: &str) -> Option<(Registry, Entry)> {
         if !is_hex(agent_id) {
             return None;
@@ -90,7 +84,6 @@ impl Registry {
         })
     }
 
-    /// The registry and entry of the workspace whose directory is path, looked up in every repo's registry.
     fn find_dir(path: &str) -> Option<(Registry, Entry)> {
         let want = realpath(path);
         Registry::all().find_map(|reg| {
@@ -121,7 +114,6 @@ impl Registry {
         self.dir.join(format!("{name}.json"))
     }
 
-    /// The entry of name, None if it is missing or incomplete.
     fn load(&self, name: &str) -> Option<Entry> {
         let mut entry: Entry = serde_json::from_slice(&fs::read(self.path(name)).ok()?).ok()?;
         if entry.agents.is_empty() {
@@ -140,7 +132,6 @@ impl Registry {
         let _ = fs::remove_file(self.path(name));
     }
 
-    /// Waits up to wait for the exclusive lock on the registry; it is held until the file is dropped.
     fn lock(&self, wait: Duration) -> Result<File, String> {
         let file = OpenOptions::new()
             .write(true)
@@ -164,7 +155,6 @@ impl Registry {
     }
 }
 
-/// Starts the project MCP servers of a fresh worktree disabled: avoids the blocking approval dialog.
 fn mcp_defaults(dir: &str) {
     if let Err(e) = Command::new("claude-mcp-defaults")
         .arg(dir)
@@ -176,7 +166,6 @@ fn mcp_defaults(dir: &str) {
     }
 }
 
-/// Runs git in cwd; its stdout goes to stderr, so that stdout carries only the directory.
 fn git(cwd: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .args(["-C", cwd])
@@ -240,8 +229,6 @@ fn workspace_names(jj: &Jj) -> Result<Vec<String>, String> {
     Ok(out.split_whitespace().map(str::to_string).collect())
 }
 
-/// The id of the change to start a workspace from. A session does not build on the caller's @, which may be another
-/// session's work: it starts on $CLAUDE_WORKSPACE_BASE (the claude wrapper sets it in a w-* workspace) or trunk().
 fn base_change(jj: &Jj, session: bool) -> Result<String, String> {
     if session {
         let want = env::var("CLAUDE_WORKSPACE_BASE").unwrap_or_default();
@@ -276,12 +263,10 @@ fn base_change(jj: &Jj, session: bool) -> Result<String, String> {
             return Ok(trunk.trim().to_string());
         }
     }
-    // snapshots the caller
     let id = jj.query(&["log", "--no-graph", "-r", "@", "-T", "change_id"])?;
     Ok(id.trim().to_string())
 }
 
-/// Under the registry lock: the directory of the workspace for name, and whether it was created now.
 fn create_locked(reg: &Registry, root: &str, name: &str) -> Result<(String, bool), String> {
     let jj = Jj::repo(root);
     let agent_hex = name.strip_prefix("agent-").filter(|h| is_hex(h));
@@ -296,7 +281,6 @@ fn create_locked(reg: &Registry, root: &str, name: &str) -> Result<(String, bool
             return Ok((entry.dir, false));
         }
         forget(root, entry.ws_name());
-        // jj keeps a git worktree registered for the forgotten workspace, which would make `workspace add` fail
         let _ = git(root, &["worktree", "prune"]);
         reg.remove(name);
     } else if workspace_names(&jj)?.contains(&wsname) {
@@ -339,8 +323,6 @@ fn create_locked(reg: &Registry, root: &str, name: &str) -> Result<(String, bool
     Ok((dir, true))
 }
 
-/// The directory of the isolated worktree for name, created if need be (WorktreeCreate hook). In a jj repo it is a
-/// workspace whose @ is a new change on the base; elsewhere a git worktree.
 pub fn create(name: &str, cwd: &str) -> Result<String, String> {
     if !valid_name(name) || name.len() > NAME_MAX {
         return Err(format!("invalid worktree name '{name}'"));
@@ -366,7 +348,6 @@ pub fn create(name: &str, cwd: &str) -> Result<String, String> {
 }
 
 enum Fail {
-    /// The integration left conflicts: the text is the whole report.
     Conflict(String),
     Other(String),
 }
@@ -389,9 +370,6 @@ fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-/// Updates a stale workspace and snapshots it without losing unsaved edits. A workspace goes stale when a commit under
-/// its @ is rewritten; update-stale then snapshots unsaved edits into a divergent twin of @ and checks out the rebased
-/// clean @, so the twin is folded back into @.
 fn refresh(ws: &str) -> Result<(), String> {
     let jj = Jj::repo(ws);
     if let Err(e) = jj.query(&["workspace", "update-stale"]) {
@@ -460,7 +438,6 @@ fn check_base(jj: &Jj, base: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The number of files that differ between the base and the @ of the workspace.
 fn changed_files(jj: &Jj, base: &str) -> Result<usize, String> {
     let out = jj.query(&[
         "diff",
@@ -473,7 +450,6 @@ fn changed_files(jj: &Jj, base: &str) -> Result<usize, String> {
     Ok(out.lines().filter(|l| !l.is_empty()).count())
 }
 
-/// Squashes everything the agent did (base..@) into its base. Returns a summary, None if there was nothing to do.
 fn integrate(entry: &Entry) -> Result<Option<String>, Fail> {
     let base = &entry.base;
     refresh(&entry.root)?;
@@ -492,7 +468,6 @@ fn integrate(entry: &Entry) -> Result<Option<String>, Fail> {
         &format!("change_id({base})"),
         "-u",
     ])?;
-    // the base may be the caller's @
     refresh(&entry.root)?;
     let caller = Jj::repo(&entry.root);
     let info = caller.query(&[
@@ -552,8 +527,6 @@ fn stop_locked(reg: &Registry, name: &str) -> Result<Option<String>, Fail> {
     Ok(msg)
 }
 
-/// Squashes the work of the stopping agent into its base (SubagentStop hook); the workspace stays, so the agent can be
-/// resumed. The notes to report; Err is the problem to report, the workspace is kept.
 pub fn stop(agent_id: &str, cwd: &str) -> Result<Vec<String>, String> {
     let Some((reg, entry)) = Registry::find_agent(agent_id) else {
         return Ok(vec![]);
@@ -575,8 +548,6 @@ pub fn stop(agent_id: &str, cwd: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// Forgets the jj workspace of the entry, removes its directory and the entry. Refuses to delete anything but a
-/// directory directly under a <repo>.agents directory.
 fn delete_workspace(reg: &Registry, entry: &Entry) -> Result<(), String> {
     let agents = realpath(&entry.agents);
     let d = realpath(&entry.dir);
@@ -591,7 +562,6 @@ fn delete_workspace(reg: &Registry, entry: &Entry) -> Result<(), String> {
         ));
     }
     let d = d.to_string_lossy().into_owned();
-    // its own workspace, whatever it is named now
     let forgotten = is_dir(&d)
         && Jj::repo(&d)
             .query(&["--ignore-working-copy", "workspace", "forget"])
@@ -604,14 +574,12 @@ fn delete_workspace(reg: &Registry, entry: &Entry) -> Result<(), String> {
             return Err(format!("couldn't delete {d}: {e}"));
         }
     }
-    // jj keeps a git worktree registered for the forgotten workspace
     let _ = git(&entry.root, &["worktree", "prune"]);
     reg.remove(&entry.name);
     let _ = fs::remove_dir(&agents);
     Ok(())
 }
 
-/// Removes the worktree at path unless it is a jj workspace the hook doesn't manage or holds changes.
 fn remove_git(path: &str) -> Result<(), String> {
     if Jj::in_dir(path)
         .workspace_root()
@@ -641,8 +609,6 @@ fn remove_locked(reg: &Registry, name: &str, path: &str) -> Result<(), String> {
     delete_workspace(reg, &entry)
 }
 
-/// Deletes the worktree at path (WorktreeRemove hook). An agent workspace is integrated first and kept on failure; a
-/// session workspace with changes, or a git worktree with changes, is kept.
 pub fn remove(path: &str) -> Result<(), String> {
     if !is_dir(path) {
         return Ok(());
@@ -653,7 +619,6 @@ pub fn remove(path: &str) -> Result<(), String> {
     }
 }
 
-/// Whether the workspace still holds changes that aren't integrated into its base.
 fn has_work(entry: &Entry) -> Result<bool, String> {
     if !is_dir(&entry.dir) {
         return Ok(false);
@@ -672,7 +637,6 @@ fn has_work(entry: &Entry) -> Result<bool, String> {
         r#"change_id ++ "\n""#,
     ])?;
     if bases.split_whitespace().count() != 1 {
-        // base gone or divergent: the agent's own change is all that can be left
         let tip = jj.query(&[
             "log",
             "--no-graph",
@@ -686,8 +650,6 @@ fn has_work(entry: &Entry) -> Result<bool, String> {
     Ok(changed_files(&jj, &entry.base)? > 0)
 }
 
-/// Deletes the workspace unless jj doesn't list it any more (the name may have changed, leaving unsnapshotted edits
-/// untracked) or it holds work. Some(reason) if it was kept. Runs under the registry lock.
 fn try_drop(reg: &Registry, entry: &Entry) -> Result<Option<&'static str>, String> {
     if is_dir(&format!("{}/.jj", entry.dir))
         && !workspace_names(&Jj::repo(&entry.dir))?
@@ -711,8 +673,6 @@ fn drop_locked(reg: &Registry, name: &str, dir: &str) -> Result<Option<&'static 
     try_drop(reg, &entry)
 }
 
-/// Deletes the hook-created workspace at dir unless it holds work. None if it is deleted or gone, else the reason it
-/// was kept.
 pub fn drop(dir: &str) -> Option<String> {
     let Some((reg, entry)) = Registry::find_dir(dir) else {
         return Some("not a hook-created workspace".to_string());
@@ -723,12 +683,10 @@ pub fn drop(dir: &str) -> Option<String> {
     }
 }
 
-/// Whether dir is the workspace of an isolated agent (a-*) of the hook registry.
 pub fn is_agent(dir: &str) -> bool {
     Registry::find_dir(dir).is_some_and(|(_, entry)| entry.kind == "agent")
 }
 
-/// The last time the workspace was used: its entry's touched, or its transcript's last write if later.
 fn last_activity(entry: &Entry) -> f64 {
     let transcript = format!("subagents/{}.jsonl", entry.name);
     fs::read_dir(Path::new(&claude_dir()).join("projects"))
@@ -746,7 +704,6 @@ fn last_activity(entry: &Entry) -> f64 {
         .fold(entry.touched, f64::max)
 }
 
-/// Returns the warning for an idle agent workspace that holds work, if it is due.
 fn gc_entry(reg: &Registry, entry: &mut Entry, report: bool) -> Result<Option<String>, String> {
     if !is_dir(&entry.dir) {
         delete_workspace(reg, entry)?;
@@ -776,9 +733,6 @@ fn gc_entry(reg: &Registry, entry: &mut Entry, report: bool) -> Result<Option<St
     Ok(None)
 }
 
-/// In every repo: forgets the entries whose directory is gone and deletes the agent workspaces idle for a day that hold
-/// nothing. With report, returns a warning, once per workspace, for each idle one kept because it holds work. A busy
-/// registry is skipped: a later run gets it.
 fn gc(report: bool) -> Vec<String> {
     let mut warnings = vec![];
     for reg in Registry::all() {
@@ -795,8 +749,6 @@ fn gc(report: bool) -> Vec<String> {
     warnings
 }
 
-/// The name for a jj workspace after the title of its session: ASCII letters and digits in lower case, separated by
-/// single dashes.
 pub fn slug(title: &str) -> String {
     let mut out = String::new();
     for c in title
@@ -815,7 +767,6 @@ pub fn slug(title: &str) -> String {
     out[..out.len().min(40)].trim_end_matches('-').to_string()
 }
 
-/// As generated by the claude wrapper: s-MMDD-HHMMSS-N.
 fn is_session_name(name: &str) -> bool {
     let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     matches!(
@@ -824,8 +775,6 @@ fn is_session_name(name: &str) -> bool {
     )
 }
 
-/// Names the jj workspace of a session after its title, once (the directory keeps its name). The statusline runs this
-/// often: it skips when the registry is busy, the next run retries.
 pub fn title(session_name: &str, dir: &str) {
     let t = slug(session_name);
     if t.is_empty() || dir.is_empty() {
@@ -864,7 +813,6 @@ pub fn title(session_name: &str, dir: &str) {
         new = format!("s-{t}-{n}");
         n += 1;
     }
-    // snapshots this workspace once; on failure the old name is kept, so that the next run doesn't retry
     entry.ws = Some(if jj.query(&["workspace", "rename", &new]).is_ok() {
         new
     } else {

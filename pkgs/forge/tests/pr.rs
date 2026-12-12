@@ -84,8 +84,6 @@ fn github_view_reports_host_and_project() {
     assert_eq!(v["project"], "o/r");
 }
 
-// GitLab mapping
-
 #[test]
 fn gitlab_open_mr() {
     assert_eq!(gl_view(json!({})), gl_exp());
@@ -191,8 +189,6 @@ fn gitlab_only_a_leading_draft_marker_is_stripped() {
     assert_eq!(v["title"], "fix (Draft) handling");
 }
 
-// GitHub mapping
-
 #[test]
 fn github_open_pr_ignores_test_merge_commit() {
     assert_eq!(gh_view(json!({})), gh_exp());
@@ -218,8 +214,6 @@ fn github_draft() {
     let v = gh_view(json!({"draft": true}));
     assert_eq!(v, merge(gh_exp(), json!({"draft": true})));
 }
-
-// CRLF normalization
 
 #[test]
 fn gitlab_crlf_in_title_and_body_is_normalized() {
@@ -252,8 +246,6 @@ fn list_crlf_is_normalized() {
     assert_eq!(v[0]["title"], "a\nb");
     assert_eq!(v[0]["body"], "c\nd");
 }
-
-// Null and missing fields
 
 fn without(mut v: Value, path: &[&str]) -> Value {
     let (last, parents) = path.split_last().unwrap();
@@ -307,8 +299,6 @@ fn github_merged_without_merge_commit_has_no_landed() {
     assert_eq!(v["landed"], json!([]));
 }
 
-// pr view
-
 #[test]
 fn view_not_found_fails_with_api_error_text() {
     let mut e = Env::outside().cred(&["gitlab.example.com"]);
@@ -322,8 +312,6 @@ fn view_not_found_fails_with_api_error_text() {
     out.fails();
     assert!(out.stderr.contains("HTTP 404: Not Found"), "{}", out.stderr);
 }
-
-// pr list
 
 fn gl_repo() -> Env {
     Env::in_repo(&[("origin", "git@gitlab.example.com:g/p.git")], "").cred(&["gitlab.example.com"])

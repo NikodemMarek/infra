@@ -69,12 +69,9 @@ spec:
               fi
               git remote set-url origin https://github.com/${GIT_USER}/omniverse.git
 
-              # Files >= 90 MiB are skipped; find -size rounds up to whole units, so compare in bytes.
               export SIZE_LIMIT="94371840c"
 
               while true; do
-                # Ignore rules live in the omniverse-gitignore ConfigMap.
-                # Only untracked, non-ignored paths are passed to git add (it errors on ignored ones).
                 git ls-files -z --others --exclude-standard \
                   | xargs -0 -r sh -c 'find "$@" -maxdepth 0 -type f -size -"$SIZE_LIMIT" -print0' sh \
                   | xargs -0 -r git add --

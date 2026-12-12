@@ -277,7 +277,6 @@ fn side_name(side: Side) -> &'static str {
     }
 }
 
-/// GraphQL errors can come back with exit 0, so they are read from the response.
 fn graphql(api: &Api, body: Value) -> Result<Value> {
     let response: Value = api.send("POST", "graphql", &body)?;
     if let Some(errors) = response["errors"].as_array().filter(|e| !e.is_empty()) {

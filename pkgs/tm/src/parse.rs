@@ -4,7 +4,6 @@ use chrono::NaiveDate;
 
 use crate::task::{Est, ParseError, Status, Task, Unit};
 
-/// `@est` value: `^\d+(\.\d+)?[hdmy]$` with amount > 0.
 pub fn parse_est(value: &str) -> Option<Est> {
     let unit = match value.chars().last()? {
         'h' => Unit::Hours,
@@ -23,7 +22,6 @@ pub fn parse_est(value: &str) -> Option<Est> {
     Some(Est { amount, unit })
 }
 
-/// A strict `YYYY-MM-DD` date.
 pub fn parse_date(s: &str) -> Option<NaiveDate> {
     let b = s.as_bytes();
     let shaped = b.len() == 10
@@ -42,10 +40,7 @@ pub fn parse_date(s: &str) -> Option<NaiveDate> {
 }
 
 enum Kind {
-    /// `@name(value)`; `name_end` is the byte offset of the `(`.
-    Token {
-        name_end: usize,
-    },
+    Token { name_end: usize },
     Tag,
     Word,
 }
@@ -59,10 +54,8 @@ struct Piece {
 struct Parsed<'a> {
     line: &'a str,
     status: Status,
-    /// Byte offset where the text after the checkbox begins.
     start: usize,
     units: Vec<Piece>,
-    /// Index of the first unit of the trailing run of tokens and tags.
     meta: usize,
 }
 
@@ -152,7 +145,6 @@ fn split_units(line: &str, from: usize) -> Vec<Piece> {
     units
 }
 
-/// Length of the token name at the start of `s` (the text after `@`).
 fn token_name_len(s: &str) -> Option<usize> {
     let len = s
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
@@ -161,7 +153,6 @@ fn token_name_len(s: &str) -> Option<usize> {
         .then_some(len)
 }
 
-/// For a token starting at `at`: (offset of the `(`, end offset past the `)`).
 fn token_end(line: &str, at: usize) -> Option<(usize, usize)> {
     let rest = &line[at + 1..];
     let name_len = token_name_len(rest)?;
@@ -171,7 +162,6 @@ fn token_end(line: &str, at: usize) -> Option<(usize, usize)> {
     (tail.is_empty() || tail.starts_with(char::is_whitespace)).then_some((at + 1 + name_len, end))
 }
 
-/// `Ok(None)` for a line that is not a task, an error for a task line with a problem.
 pub fn parse_line(line: &str) -> Result<Option<Task>, ParseError> {
     parse_task(line).map_err(ParseError)
 }

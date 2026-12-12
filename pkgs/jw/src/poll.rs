@@ -27,7 +27,6 @@ const THREAD_ENTRIES: usize = 3;
 const LOGGED_JOBS: usize = 3;
 const LOG_LINES: &str = "40";
 const FORGE_TIMEOUT: Duration = Duration::from_secs(60);
-/// The time after which the poller starts no further record; the records left over wait for the next run.
 const POLL_DEADLINE: Duration = Duration::from_secs(240);
 
 #[derive(Deserialize)]
@@ -86,7 +85,6 @@ fn mentions_path(rest: &str) -> bool {
     rest.chars().find(|c| c.is_whitespace() || *c == '/') == Some('/')
 }
 
-/// Breaks `@path` mentions, which Claude Code reads as file attachments, with a zero-width space.
 fn defang(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for (i, c) in s.char_indices() {
@@ -106,7 +104,6 @@ fn comment_key(c: &Comment) -> String {
     format!("{}:{}", c.kind, c.id)
 }
 
-/// Whether the author of a comment may steer the session: on GitHub only people with write-ish access to the repo.
 fn trusted(forge: &str, association: Option<&str>) -> bool {
     forge == "gitlab" || matches!(association, Some("OWNER" | "MEMBER" | "COLLABORATOR"))
 }
@@ -142,7 +139,6 @@ fn quote_lines(text: &str) -> String {
         .collect()
 }
 
-/// The text as `  > ` lines, cut to its first max chars.
 pub(crate) fn quoted_head(text: &str, max: usize) -> String {
     let text = sanitized(text);
     if text.chars().count() > max {
@@ -153,7 +149,6 @@ pub(crate) fn quoted_head(text: &str, max: usize) -> String {
     }
 }
 
-/// The text as `  > ` lines, cut to its last max chars.
 fn quoted_tail(text: &str, max: usize) -> String {
     let text = sanitized(text);
     let len = text.chars().count();
@@ -173,12 +168,10 @@ fn frame(mr: &str, line: &str) -> String {
     format!("{HEADER}\n\n{NOTICE}\n\n{mr}\n{line}\n\n{FOOTER}")
 }
 
-/// Whether a session's MRs are finished: none is open and at least one is merged.
 fn mrs_merged(states: &[String]) -> bool {
     states.iter().all(|s| s == "merged" || s == "closed") && states.iter().any(|s| s == "merged")
 }
 
-/// The merged MRs among mrs (with their states) that the session hasn't been told about.
 fn newly_merged(mrs: &[String], states: &[String], told: &[String]) -> Vec<String> {
     mrs.iter()
         .zip(states)
@@ -251,7 +244,6 @@ impl Event {
     }
 }
 
-/// The last trusted comments before comments[i] in its thread, oldest first.
 fn thread_entries(forge: &str, comments: &[Comment], i: usize) -> Vec<ThreadEntry> {
     let Some(thread) = comments[i].thread.as_deref() else {
         return vec![];
@@ -270,8 +262,6 @@ fn thread_entries(forge: &str, comments: &[Comment], i: usize) -> Vec<ThreadEntr
     entries
 }
 
-/// The events for what is new on one open MR, and the mark to store; mark None: the MR was never polled, so its
-/// comments are only taken note of.
 fn mr_events(
     session: &str,
     forge: &str,
@@ -330,7 +320,6 @@ fn merged_event(session: &str, newly: &[String], finished: bool, running: bool) 
     })
 }
 
-/// The message a session gets for e; None if it gets none.
 fn render(e: &Event) -> Option<String> {
     match e {
         Event::PipelineFailed {
@@ -413,7 +402,6 @@ fn render(e: &Event) -> Option<String> {
     }
 }
 
-/// The JSON line `{"to", "text"}` that `jw msg` delivers for the event in input; None for an event without a message.
 fn notice(input: &str) -> Result<Option<String>, String> {
     let event: Event =
         serde_json::from_str(input).map_err(|e| format!("invalid forge event: {e}"))?;
@@ -438,8 +426,6 @@ fn publish(e: &Event) -> Result<(), String> {
     event_pub(e.kind(), &payload)
 }
 
-/// Reads a forge event on stdin and prints the JSON line `{"to", "text"}` that `jw msg` delivers; nothing for an event
-/// without a message.
 pub fn cmd_forge_notice() -> Result<(), String> {
     let mut input = String::new();
     io::stdin()
@@ -451,7 +437,6 @@ pub fn cmd_forge_notice() -> Result<(), String> {
     Ok(())
 }
 
-/// What `forge args` prints; None if it fails or takes too long.
 fn forge_stdout(args: &[&str]) -> Option<Vec<u8>> {
     Forge::here()
         .timeout(FORGE_TIMEOUT)
@@ -460,12 +445,10 @@ fn forge_stdout(args: &[&str]) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// The JSON `forge args` prints; None if it fails or takes too long.
 fn forge_json<T: DeserializeOwned>(args: &[&str]) -> Option<T> {
     serde_json::from_slice(&forge_stdout(args)?).ok()
 }
 
-/// The tails of the logs of the first failed jobs; a job whose log can't be read is left out.
 fn job_logs(mr: &str, failed: &[FailedJob]) -> Vec<JobLog> {
     failed
         .iter()
@@ -489,15 +472,11 @@ fn job_logs(mr: &str, failed: &[FailedJob]) -> Vec<JobLog> {
 }
 
 struct Polled {
-    /// The state of each of the record's MRs, in order.
     states: Vec<String>,
-    /// The events for what is new on the open MRs, in record order.
     events: Vec<Event>,
     marks: BTreeMap<String, MrMark>,
 }
 
-/// Reads the state of the MRs of r that its session wasn't told are merged, and what is new on the open ones; None if
-/// the forge couldn't be read.
 fn check_mrs(name: &str, r: &Record) -> Option<Polled> {
     let mut polled = Polled {
         states: vec![],
@@ -608,8 +587,6 @@ fn poll_record(name: &str, r: &Record) {
     }
 }
 
-/// Records that session name died: a `died` result if it reports to a session, else only the record; guard re-checks
-/// when it is written what was read and changes the record. Whether it was recorded.
 fn record_died(
     name: &str,
     r: &Record,
@@ -656,7 +633,6 @@ fn headless_died(name: &str, r: &Record) -> Result<bool, String> {
             && rec.result_seq == result_seq
             && Systemd.is_active(&worker::unit(name)) == Some(false)
     };
-    // a message turn sets busy (or keeps done): an open turn of another status is a compaction, which writes no result
     if !matches!(r.status.as_deref(), Some("busy" | "done")) {
         Records::open()?.update(name, |rec| {
             let close = gone(rec);
@@ -683,8 +659,6 @@ fn headless_died(name: &str, r: &Record) -> Result<bool, String> {
     })
 }
 
-/// Records the sessions that died mid-turn: interactive ones busy without a shpool session, headless workers with an
-/// open turn and no running unit.
 fn report_died(records: &[(String, Record)]) {
     let listed = Shpool.list();
     if let Err(e) = &listed {
@@ -695,7 +669,6 @@ fn report_died(records: &[(String, Record)]) {
             r.turn_base == Some(r.result_seq)
                 && Systemd.is_active(&worker::unit(name)) == Some(false)
         } else {
-            // not waiting: reap's 4 h kill stops permission-prompt waits, which would then die and resume every 4 h
             r.status.as_deref() == Some("busy")
                 && listed.as_ref().is_ok_and(|list| !list.contains_key(name))
         };
@@ -715,8 +688,6 @@ fn report_died(records: &[(String, Record)]) {
     }
 }
 
-/// Publishes failed pipelines, new comments and reviews, and merges of the MRs of agent sessions as forge.* events, and
-/// records the sessions that died mid-turn.
 pub fn cmd_poll() -> Result<(), String> {
     let records = Records::open()?.load_all()?;
     report_died(&records);

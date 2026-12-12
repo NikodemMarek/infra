@@ -11,7 +11,6 @@
   glab = pkgs.glab.override {dataDir = "${generated}/glab";};
   jw = pkgs.jw.override {projectsRoot = projects;};
 
-  # regis is always on and cabled to geralt's LAN, so it can send the magic packet.
   wake-geralt = pkgs.writeShellApplication {
     name = "wake-geralt";
     runtimeInputs = [pkgs.openssh];
@@ -101,7 +100,6 @@ in {
       pkgs.wine
       pkgs.winetricks
     ];
-    # $HOME, not a fixed path, so root under sudo gets its own dirs.
     sessionVariables = {
       CARGO_HOME = "/persist/generated$HOME/cargo";
       NPM_CONFIG_CACHE = "/persist/generated$HOME/npm";
@@ -122,7 +120,6 @@ in {
     fish = {
       enable = true;
       interactiveShellInit = ''
-        # Fully clear console.
         function fish_user_key_bindings
           bind \cl 'clear; commandline -f repaint'
         end
@@ -158,7 +155,6 @@ in {
     hyprlock.enable = true;
   };
 
-  # In /etc/xdg, so jailed apps (own XDG_CONFIG_HOME) see it too.
   xdg.mime.defaultApplications = lib.genAttrs [
     "x-scheme-handler/http"
     "x-scheme-handler/https"
@@ -198,7 +194,6 @@ in {
       glabPackage = glab;
       jwPackage = jw;
     };
-    # programs.hyprlock enables this unit, which fails next to the hypridle Hyprland starts
     hypridle.enable = lib.mkForce false;
     syncthing.user = "nikodem";
   };

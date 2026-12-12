@@ -31,11 +31,9 @@ pub fn run_with_input(cmd: &[&str], input: Option<&str>, check: bool) -> Result<
         .stderr(Stdio::piped())
         .spawn()
         .map_err(fail)?;
-    // written on its own thread so a large input cannot deadlock against unread output
     let out = std::thread::scope(|s| {
         if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
             s.spawn(move || {
-                // a command that fails early closes the pipe; its exit status and output explain why
                 let _ = stdin.write_all(input.as_bytes());
             });
         }
@@ -44,7 +42,6 @@ pub fn run_with_input(cmd: &[&str], input: Option<&str>, check: bool) -> Result<
     .map_err(fail)?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     if check && !out.status.success() {
-        // gh and glab print the API error body on stdout and a summary on stderr
         let stderr = String::from_utf8_lossy(&out.stderr);
         let detail: Vec<&str> = [stderr.trim(), stdout.trim()]
             .into_iter()

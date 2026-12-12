@@ -1,16 +1,6 @@
-# Usage: claude-status-hook busy|idle|waiting
-# Keeps the status of the session record (`jw session status`) up to date; only for sessions with a record
-# (AGENT_SESSION: started by `jw agent` or an event). `waiting` gets the reason: a question for
-# AskUserQuestion, else the permission prompt of the tool. Unless busy, also records when the prompt cache goes
-# cold: the start of the last cache write in the transcript (the earliest entry of that response) plus its 5 minute
-# or 1 hour TTL.
-# Prints nothing (SessionStart and UserPromptSubmit stdout becomes model context); always exit 0.
-# Deliberately no errexit (the package sets only nounset + pipefail): every failure maps to exit 0.
-# always read all of stdin first, so Claude Code never gets EPIPE on a large input
 input=$(cat)
 [ -n "${AGENT_SESSION:-}" ] || exit 0
 state="${1:-}"
-# headless workers never wait on a person
 [ "$state" = waiting ] && [ -n "${AGENT_HEADLESS:-}" ] && exit 0
 args=()
 if [ "$state" = waiting ]; then

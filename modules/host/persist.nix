@@ -63,7 +63,6 @@
   config = let
     cfg = config.persist;
 
-    # The ZFS pool import covers the device and the key (ZFS native encryption, no cryptsetup.target).
     rollbackDeps =
       if cfg.isZfs
       then ["zfs-import-rpool.service"]
@@ -80,7 +79,6 @@
             wantedBy = ["initrd.target"];
             before = ["sysroot.mount"];
             requires = rollbackDeps;
-            # A hibernated kernel still has the root mounted: resume must happen before the rollback touches it.
             after = rollbackDeps ++ ["systemd-hibernate-resume.service"];
             unitConfig.DefaultDependencies = "no";
             serviceConfig.Type = "oneshot";

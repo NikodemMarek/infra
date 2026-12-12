@@ -25,7 +25,6 @@ impl Jj {
         }
     }
 
-    /// jj -R path: the workspace at path, whatever the current directory is.
     pub fn repo(path: &str) -> Jj {
         Jj {
             dir: None,
@@ -44,12 +43,10 @@ impl Jj {
         cmd
     }
 
-    /// Runs jj with stdout and stderr captured; a failure carries the command and jj's stderr.
     pub fn query(&self, args: &[&str]) -> Result<String, String> {
         self.query_stderr(args).map(|(stdout, _)| stdout)
     }
 
-    /// As query, with jj's stderr (its warnings) of a successful run too.
     pub fn query_stderr(&self, args: &[&str]) -> Result<(String, String), String> {
         let out = self
             .command()
@@ -72,7 +69,6 @@ impl Jj {
         ))
     }
 
-    /// Runs jj with its messages and errors going straight to the terminal; a failure carries no message.
     fn run(&self, args: &[&str]) -> Result<String, String> {
         let out = self
             .command()
@@ -100,7 +96,6 @@ impl Jj {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
-    /// Fetches all remotes, giving up after FETCH_TIMEOUT; jj's messages go straight to the terminal.
     pub fn fetch(&self) -> Result<(), String> {
         let mut cmd = self.command();
         cmd.args([
@@ -130,8 +125,6 @@ impl Jj {
         self.run(&["git", "init"]).map(|_| ())
     }
 
-    /// Makes bookmark main exist (on the working-copy commit if missing) and trunk() resolve to it, so workspaces of
-    /// a repo without a remote start on main; safe to repeat after a partial run.
     pub fn ensure_main(&self) -> Result<(), String> {
         let existing = self.query(&["--ignore-working-copy", "bookmark", "list", "main"])?;
         if existing.trim().is_empty() {
@@ -152,7 +145,6 @@ impl Jj {
             .map(|_| ())
     }
 
-    /// The commit ids of revision, "root" for the root commit.
     pub fn commits(&self, revision: &str, snapshot: bool) -> Result<Vec<String>, String> {
         let mut args = vec![];
         if !snapshot {
@@ -211,20 +203,16 @@ impl Jj {
         Ok(out.split_whitespace().map(str::to_string).collect())
     }
 
-    /// Forgets the workspace name of this repo, the workspace of the directory without one.
     pub fn workspace_forget(&self, name: Option<&str>) -> Result<(), String> {
         let mut args = vec!["--ignore-working-copy", "workspace", "forget"];
         args.extend(name);
         self.query(&args).map(|_| ())
     }
 
-    /// Snapshots the working copy.
     pub fn status(&self) -> Result<(), String> {
         self.query(&["status"]).map(|_| ())
     }
 
-    /// Snapshots the working copy; whether jj refused files over snapshot.max-new-file-size (it leaves them untracked
-    /// and only warns).
     pub fn snapshot_refused(&self) -> Result<bool, String> {
         Ok(self
             .query_stderr(&["status"])?
@@ -249,7 +237,6 @@ impl Jj {
         ])
     }
 
-    /// Visible work that no workspace's or pushed history includes: change id and first line per head.
     pub fn heads_outside(&self) -> Result<Vec<String>, String> {
         let out = self.run(&[
             "--ignore-working-copy",
@@ -263,8 +250,6 @@ impl Jj {
         Ok(out.lines().map(str::to_string).collect())
     }
 
-    /// The non-empty work of the stack (trunk() to @ and, off trunk, its descendants) that no remote bookmark or other
-    /// workspace includes: change id and first line per commit.
     pub fn unpushed(&self) -> Result<Vec<String>, String> {
         let out = self.query(&[
             "--ignore-working-copy",
@@ -294,7 +279,6 @@ impl Jj {
             .is_ok_and(|out| out.status.success())
     }
 
-    /// Whether the stack is merged; None if that couldn't be checked.
     pub fn stack_merged(&self) -> Option<bool> {
         let mut cmd = self.command();
         cmd.args(["stack", "status"]);
@@ -303,13 +287,11 @@ impl Jj {
         let last = stdout.lines().map(str::trim).rfind(|l| !l.is_empty());
         match out.status.code() {
             Some(1) => Some(false),
-            // an old `jj stack` (a `jj log` alias) exits 0 without the summary line
             Some(0) if last == Some("merged") => Some(true),
             _ => None,
         }
     }
 
-    /// The stack to trunk() with @, one `change<TAB>y|n<TAB>name=root...` row per commit; None if jj fails.
     pub fn stack_rows(&self) -> Option<String> {
         let out = self
             .command()
@@ -322,7 +304,6 @@ impl Jj {
                 "-r",
                 "(trunk()..(@::) ~ ((working_copies() ~ @) & empty())) | @",
                 "-T",
-                // same revset as `jj log` in the starship prompt
                 r#"if(current_working_copy, change_id.shortest(), "-") ++ if(self.contained_in("trunk()..@"), "\ty", "\tn") ++ if(current_working_copy, "\t" ++ working_copies.map(|w| w.name() ++ "=" ++ w.root()).join("\t")) ++ "\n""#,
             ])
             .stderr(Stdio::null())

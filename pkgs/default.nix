@@ -1,10 +1,3 @@
-# Applied as the `additions` overlay (last, see flake.nix) with the final package
-# set (it refers to its own attrs) and the previous one as `prev`.
-#
-# The wrapped packages shadow the nixpkgs ones, so `pkgs.zellij` etc. are the
-# wrapped versions. Each wrapper gets its upstream package from `prev`, passed
-# explicitly under its own name (callPackage would inject the wrapped one and
-# recurse).
 {
   pkgs,
   prev,
@@ -27,9 +20,6 @@
   prismlauncher = pkgs.callPackage ./prismlauncher {inherit (prev) prismlauncher;};
   glab = pkgs.callPackage ./glab {inherit (prev) glab;};
   gh = pkgs.callPackage ./gh {inherit (prev) gh;};
-  # No nixpkgs `claude` (it wraps `claude-code`). The nulls pin the "use the
-  # bundled default" arguments so a same-named top-level package (e.g. `skills`)
-  # is never auto-injected by callPackage.
   claude = pkgs.callPackage ./claude {
     instructions = null;
     agents = null;
@@ -37,9 +27,6 @@
     settings = null;
   };
 
-  # Standalone tools. claude takes claude-hooks, claude-statusline
-  # and jj-upload from the package set, so overrides of them propagate.
-  # jj-upload needs the upstream jj: the wrapped one bundles jj-upload (recursion).
   jj-upload = pkgs.callPackage ./jj-upload {inherit (prev) jujutsu;};
   jw = pkgs.callPackage ./jw {inherit (prev) jujutsu;};
   plan-review = pkgs.callPackage ./plan-review {};

@@ -1,4 +1,3 @@
-# Installer ISO, built with `mkiso`.
 {
   pkgs,
   modulesPath,
@@ -11,7 +10,6 @@
 
   services.tailscale = {
     enable = true;
-    # Generate the key in tailscale console, Settings > Keys.
     authKeyFile = ./key;
   };
   services.openssh.enable = true;

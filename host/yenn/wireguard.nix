@@ -56,7 +56,6 @@
           Table = 51820;
         }
       ];
-      # after tailscale's 5210-5270
       routingPolicyRules = [
         {
           FirewallMark = 20992;

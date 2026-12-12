@@ -1,6 +1,3 @@
-# `jw`: the binary does the work; the fish function cds where it says.
-# fzf, shpool, direnv, cksum, forge and event-pub are on a PATH suffix, so the user's own win; jj and claude come from
-# the user's PATH.
 {
   lib,
   rustPlatform,

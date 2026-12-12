@@ -1,4 +1,3 @@
-# `plan-review`: event-bus, libnotify and xdg-utils are on a PATH suffix, so the user's own win.
 {
   lib,
   rustPlatform,

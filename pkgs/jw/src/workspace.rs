@@ -49,7 +49,6 @@ pub fn dirname(path: &str) -> &str {
         .unwrap_or("")
 }
 
-/// The canonical path; for a path that does not exist, its canonical parent with the name appended, else path itself.
 pub fn realpath(path: impl AsRef<Path>) -> PathBuf {
     let path = path.as_ref();
     if let Ok(real) = fs::canonicalize(path) {
@@ -69,7 +68,6 @@ pub fn has_agents_suffix(path: &str) -> bool {
     path.len() > ".agents".len() && path.ends_with(".agents")
 }
 
-/// (home, name, path) of the agent workspace a record points to, if there is one.
 pub fn agent_workspace(ws: Option<&str>) -> Option<(String, String, String)> {
     let ws = ws.filter(|w| !w.contains('\0') && Path::new(w).is_absolute())?;
     let real = realpath(ws);
@@ -92,7 +90,6 @@ pub fn agent_workspace(ws: Option<&str>) -> Option<(String, String, String)> {
     ))
 }
 
-/// (repo, workspace name, home = root of the main workspace) of the workspace at root.
 pub fn layout(root: &str) -> (String, String, String) {
     let parent = dirname(root);
     if has_agents_suffix(parent) {
@@ -110,14 +107,12 @@ pub fn layout(root: &str) -> (String, String, String) {
     )
 }
 
-/// (root of the current workspace, home = root of the main workspace).
 pub fn locate() -> Result<(String, String), String> {
     let root = Jj::here().workspace_root()?;
     let home = layout(&root).2;
     Ok((root, home))
 }
 
-/// Sorted names of the jj repos directly in the projects root.
 pub fn repos() -> Vec<String> {
     let Ok(entries) = fs::read_dir(root()) else {
         return vec![];
@@ -133,7 +128,6 @@ pub fn repos() -> Vec<String> {
     names
 }
 
-/// Labels (repo/name) of the workspaces in the <repo>.agents dirs, those of the repo first before the others.
 pub fn workspaces(first: Option<&str>) -> Vec<String> {
     let mut items = vec![];
     for repo in repos() {
@@ -155,12 +149,10 @@ pub fn workspaces(first: Option<&str>) -> Vec<String> {
 
 extern "C" fn ignore_sigint(_: libc::c_int) {}
 
-/// Lets the user choose with fzf (it draws on /dev/tty, so the fish function can capture stdout).
 pub fn pick(items: &[String], query: &str, empty: Option<&str>) -> Result<String, String> {
     if items.is_empty() {
         return Err(empty.map_or_else(|| format!("no jj repos under {}", root()), str::to_string));
     }
-    // fzf gets the Ctrl-C too and exits 130; jw must live to report it
     unsafe {
         libc::signal(
             libc::SIGINT,
@@ -186,7 +178,6 @@ pub fn pick(items: &[String], query: &str, empty: Option<&str>) -> Result<String
     }
 }
 
-/// The repo to act on: the named one, else a picked one (the current repo listed first).
 pub fn repo_home(arg: Option<&str>) -> Result<String, String> {
     if let Some(arg) = arg.filter(|a| !a.is_empty()) {
         if is_dir(&format!("{}/{arg}/.jj", root())) {
@@ -211,29 +202,23 @@ pub fn repo_home(arg: Option<&str>) -> Result<String, String> {
     ))
 }
 
-/// Fetches the repo at home; false if that failed.
 pub fn fetch(home: &str) -> bool {
     let jj = Jj::in_dir(home);
-    // a repo without a remote (the mate's) has nothing to fetch
     jj.has_remotes() == Ok(false) || jj.fetch().is_ok()
 }
 
-/// Fetches the repo at home for a command that works with what it has if that fails.
 pub fn fetch_or_continue(home: &str) {
     if !fetch(home) {
         eprintln!("jw: fetch failed, continuing");
     }
 }
 
-/// Creates the workspace <home>.agents/<name> on revision and returns its directory. resolve_in is the workspace
-/// directory to resolve revision in (its edits are snapshotted first), None for home without snapshotting.
 pub fn add_workspace(
     home: &str,
     revision: &str,
     name: &str,
     resolve_in: Option<&str>,
 ) -> Result<String, String> {
-    // resolve first: `workspace add` leaves its directory behind on a bad revision
     let commits = match resolve_in {
         Some(dir) => Jj::in_dir(dir).commits(revision, true)?,
         None => Jj::in_dir(home).commits(revision, false)?,
@@ -253,7 +238,6 @@ pub fn add_workspace(
     Ok(dir)
 }
 
-/// The current workspace's root if it belongs to the repo at home (a revision resolves there), else None.
 pub fn resolve_dir(home: &str) -> Option<String> {
     let (root, current_home) = locate().ok()?;
     (realpath(&current_home) == realpath(home)).then_some(root)
@@ -263,7 +247,6 @@ pub fn cmd_new(a: NewArgs) -> Result<(), String> {
     let home = repo_home(a.repo.as_deref())?;
     fetch_or_continue(&home);
     let revision = a.revision.filter(|r| !r.is_empty());
-    // the default trunk() is resolved in home without a snapshot
     let resolve_in = revision.as_ref().and_then(|_| resolve_dir(&home));
     let name = chrono::Local::now().format("w-%m%d-%H%M%S").to_string();
     let dir = add_workspace(
@@ -335,7 +318,6 @@ fn walk(base: &Path, dir: &Path, found: &mut BTreeSet<String>) {
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        // jj may put a .git file in the workspaces of colocated repos
         if dir == base && name == ".git" {
             continue;
         }
@@ -344,13 +326,11 @@ fn walk(base: &Path, dir: &Path, found: &mut BTreeSet<String>) {
                 walk(base, &path, found);
             }
         } else if let Ok(rel) = path.strip_prefix(base) {
-            // jj tracks a symlink as one file, also to a directory
             found.insert(rel.to_string_lossy().into_owned());
         }
     }
 }
 
-/// Files in d that jj does not track (ignored or too large): they die with the directory.
 fn untracked(d: &str) -> Result<Vec<String>, String> {
     let mut on_disk = BTreeSet::new();
     walk(Path::new(d), Path::new(d), &mut on_disk);
@@ -361,7 +341,6 @@ fn untracked(d: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Directory names whose contents are build output: they hold nothing that isn't regenerated.
 const BUILD_OUTPUT: [&str; 14] = [
     "target",
     "build",
@@ -379,8 +358,6 @@ const BUILD_OUTPUT: [&str; 14] = [
     ".ruff_cache",
 ];
 
-/// The files in d that jj does not track and that are not build output: not under a BUILD_OUTPUT directory and not a
-/// symlink (devenv links its generated configs into the workspace).
 pub fn untracked_work(d: &str) -> Result<Vec<String>, String> {
     Ok(untracked(d)?
         .into_iter()
@@ -397,7 +374,6 @@ pub fn untracked_work(d: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Asks on the terminal; an error unless the answer is y. With yes, answers y without asking.
 pub fn confirm(question: &str, yes: bool) -> Result<(), String> {
     if yes {
         eprintln!("{question}y (--yes)");
@@ -405,7 +381,6 @@ pub fn confirm(question: &str, yes: bool) -> Result<(), String> {
     }
     eprint!("{question}");
     let _ = io::stderr().flush();
-    // stdout is captured by the fish function
     let tty = fs::File::open("/dev/tty")
         .map_err(|_| "nothing removed (no terminal to confirm)".to_string())?;
     let mut answer = String::new();
@@ -416,12 +391,10 @@ pub fn confirm(question: &str, yes: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes <repo>.agents if it is empty now.
 pub fn rmdir_agents(home: &str) {
     let _ = fs::remove_dir(format!("{home}.agents"));
 }
 
-/// paths, with each top-level directory that holds more than ten of them as one `dir/ (N files)`.
 fn collapse(paths: &[String]) -> Vec<String> {
     fn top(path: &str) -> &str {
         path.split('/').next().unwrap_or(path)
@@ -445,8 +418,6 @@ fn collapse(paths: &[String]) -> Vec<String> {
     shown
 }
 
-/// Snapshots the workspace at d (unless snapshot is false) and, if files jj does not track would be lost with it
-/// and are not all in asked, asks whether to delete. Returns the files that would be lost.
 pub fn ask_lost(
     d: &str,
     yes: bool,
@@ -454,7 +425,6 @@ pub fn ask_lost(
     asked: &[String],
 ) -> Result<Vec<String>, String> {
     if snapshot {
-        // its work stays in its change after the workspace is gone
         Jj::in_dir(d).status()?;
     }
     let lost = untracked(d)?;
@@ -482,20 +452,16 @@ pub fn ask_lost(
 
 pub fn remove(home: &str, name: &str) -> Result<(), String> {
     let dir = format!("{home}.agents/{name}");
-    // its own workspace: the jj name may differ from name
     Jj::in_dir(&dir).workspace_forget(None)?;
     fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
     rmdir_agents(home);
     Ok(())
 }
 
-/// Deletes a workspace jj cannot read (the caller has asked: jj cannot tell what is in there).
 pub fn remove_broken(home: &str, name: &str, known: &[String]) -> Result<(), String> {
     if known.iter().any(|k| k == name) {
-        // its directory goes anyway
         let _ = Jj::in_dir(home).workspace_forget(Some(name));
     } else {
-        // a renamed workspace: the jj name is unknown without reading the directory
         eprintln!("jw: the jj workspace for {name} may remain; see 'jj workspace list' / 'jj workspace forget <name>'");
     }
     fs::remove_dir_all(format!("{home}.agents/{name}")).map_err(|e| e.to_string())?;
@@ -503,8 +469,6 @@ pub fn remove_broken(home: &str, name: &str, known: &[String]) -> Result<(), Str
     Ok(())
 }
 
-/// Whether d or its files (tree_state: a snapshot without changes leaves it alone) changed within the last age (a running
-/// agent may not have edited anything yet).
 pub fn recent(d: &str, age: Duration) -> bool {
     [d.to_string(), format!("{d}/.jj/working_copy/tree_state")]
         .iter()
@@ -555,7 +519,6 @@ struct Info {
     stack: Option<Stack>,
 }
 
-/// Prints the workspace and stack of the current directory as JSON (the prompt runs this).
 pub fn cmd_info() -> Result<(), String> {
     let cwd = env::current_dir()
         .map_err(|e| e.to_string())?
@@ -592,7 +555,6 @@ pub fn cmd_info() -> Result<(), String> {
             .map(|w| w.split_once('=').unwrap_or((w, "")))
             .collect();
         if mine.len() > 1 {
-            // several workspaces share @: the one whose root is this directory
             let here = realpath(root);
             mine.retain(|(_, r)| !r.is_empty() && realpath(r) == here);
         }
