@@ -170,7 +170,6 @@ hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%-"
 
 -- Startup Applications
 hl.on("hyprland.start", function()
-	hl.exec_cmd("uwsm-app -s b -- kanshi")
 	hl.exec_cmd("uwsm-app -s b -- hypridle")
 	hl.exec_cmd("uwsm-app -s b -- hyprpaper")
 	hl.exec_cmd("uwsm-app -s b -- dunst")

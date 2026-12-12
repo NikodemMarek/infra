@@ -56,7 +56,7 @@
     };
 
     outlay = {
-      url = "github:Papayah/outlay";
+      url = "github:NikodemMarek/outlay/feat/watch-wayland-profiles";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
