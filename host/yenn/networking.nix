@@ -38,6 +38,9 @@
     wait-online.enable = false;
   };
   boot.initrd.systemd.network.wait-online.enable = false;
+  boot.extraModprobeConfig = ''
+    options cfg80211 ieee80211_regdom=PL
+  '';
 
   networking.wireless.iwd.settings.General = {
     AddressRandomization = "network";
