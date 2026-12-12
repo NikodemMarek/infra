@@ -157,7 +157,6 @@ fn fnv1a(bytes: &[u8]) -> String {
     format!("{h:016x}")
 }
 
-// Expected `pr drafts` output: sorted by id (string order), digest over the printed list.
 fn expected(mut drafts: Vec<Draft>) -> (String, Value) {
     drafts.sort_by(|a, b| a.id.cmp(&b.id));
     let list = serde_json::to_string(&drafts).unwrap();
@@ -221,8 +220,6 @@ fn gl_note(summary: &str) -> Value {
     assert_eq!(out.json(), json!({"url": GL_URL, "drafts": 1}));
     body(&writes(&e)[0])["note"].clone()
 }
-
-// validation
 
 fn invalid(input: &str, host: &str, expect: &[&str]) {
     let e = if host == "gl" { gl() } else { gh() };
@@ -315,8 +312,6 @@ fn missing_pr_is_usage_error() {
     let e = gl();
     e.forge_stdin(&["pr", "review"], "{}").usage_error();
 }
-
-// gitlab
 
 #[test]
 fn gitlab_summary_only() {
@@ -412,7 +407,6 @@ type Lines = Option<(Option<u64>, Option<u64>)>;
 
 #[test]
 fn gitlab_hunk_edge_cases() {
-    // (path, line, side, expected (old_line, new_line)); None = rejected
     let cases: &[(&str, u64, &str, Lines)] = &[
         ("h.rs", 1, "new", Some((Some(1), Some(1)))),
         ("h.rs", 2, "new", Some((None, Some(2)))),
@@ -809,8 +803,6 @@ fn gitlab_escape_applies_to_comments_and_replies() {
     assert_eq!(body(&w[1])["note"], "\\/close");
 }
 
-// github
-
 #[test]
 fn github_review_with_summary_and_comments() {
     let mut e = gh();
@@ -1053,8 +1045,6 @@ fn github_pending_review_commit_flag_overrides_head() {
     assert_eq!(out.json()["drafts"], 1);
     assert_eq!(ops(&e), ["Review", "UpdateReview"]);
 }
-
-// github: existing pending review
 
 fn pending_run(input: Value, args: &[&str], old_body: Value, commit: &str) -> (Env, common::Out) {
     let mut e = gh();
@@ -1475,8 +1465,6 @@ fn github_pending_mutation_graphql_errors_fail() {
         .stderr
         .contains("(0 of 1 drafts created; publish or delete them in the web UI)"));
 }
-
-// amendment
 
 const TOO_MANY: &str =
     "your pending review on #3 has more than 100 comments: publish part of it first";

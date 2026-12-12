@@ -12,12 +12,10 @@ use serde_json::Value;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-// Checked in as executables: writing them at runtime races other threads' fork+exec (ETXTBSY).
 pub fn fake_bin() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake")
 }
 
-/// A running `plan-review serve`, killed on drop.
 pub struct Server {
     child: Child,
     pub addr: String,
@@ -30,7 +28,6 @@ impl Drop for Server {
     }
 }
 
-/// A 127.0.0.1 address nothing listens on (for the moment).
 pub fn free_addr() -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     format!("127.0.0.1:{}", l.local_addr().unwrap().port())
@@ -38,12 +35,9 @@ pub fn free_addr() -> String {
 
 pub struct Env {
     pub dir: PathBuf,
-    /// `host:port` of the server started by `Env::new`
     pub addr: String,
     server: Option<Server>,
-    /// cwd of the commands, holds the plan files
     pub work: PathBuf,
-    /// `$XDG_STATE_HOME`
     pub state: PathBuf,
     pub logs: PathBuf,
 }
@@ -84,13 +78,10 @@ impl Env {
         e
     }
 
-    /// `http://<addr>` of the server started by `Env::new`
     pub fn origin(&self) -> String {
         format!("http://{}", self.addr)
     }
 
-    /// Starts `plan-review serve` on a free port with the default test environment
-    /// (minus `unset`, plus `envs`) and waits until it accepts connections.
     pub fn start_server(&self, unset: &[&str], envs: &[(&str, &str)]) -> Server {
         for _ in 0..3 {
             let addr = free_addr();
@@ -128,7 +119,6 @@ impl Env {
         panic!("plan-review serve did not start");
     }
 
-    /// `<state>/plan-review`
     pub fn root(&self) -> PathBuf {
         self.state.join("plan-review")
     }
@@ -137,7 +127,6 @@ impl Env {
         self.run_without(&[], cwd, envs, stdin, args)
     }
 
-    /// Like `run`, but the named variables are removed from the default environment first.
     pub fn run_without(
         &self,
         unset: &[&str],
@@ -163,7 +152,6 @@ impl Env {
         }
         c.envs(envs.iter().copied());
         let mut child = c.spawn().unwrap();
-        // the binary may exit without reading stdin
         let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
         let start = Instant::now();
         loop {
@@ -210,7 +198,6 @@ impl Env {
         self.run(&self.work, &[], "", &["list"])
     }
 
-    /// Review ids (directory names) under the root.
     pub fn ids(&self) -> Vec<String> {
         let mut v: Vec<String> = match fs::read_dir(self.root()) {
             Ok(rd) => rd
@@ -254,7 +241,6 @@ impl Env {
         let _ = fs::remove_file(self.logs.join(name));
     }
 
-    /// Args of each invocation recorded by the notify-send / xdg-open fakes.
     pub fn calls(&self, log: &str) -> Vec<Vec<String>> {
         let mut calls = vec![];
         let mut cur = vec![];

@@ -20,12 +20,10 @@ fn mode(p: &std::path::Path) -> u32 {
 const IID: &str = "0123456789abcdef";
 const ITOKEN: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
-/// A review.requested event as the server publishes it.
 fn event(id: &str, revision: Value) -> String {
     event_with(json!({"review": id, "revision": revision}))
 }
 
-/// A valid review.requested event with the given fields replaced (null removes one).
 fn event_with(fields: Value) -> String {
     let mut v = json!({"type": "review.requested", "review": IID, "revision": 1,
                        "session": "sess-1", "title": "My plan", "token": ITOKEN});
@@ -43,7 +41,6 @@ fn dead_addr() -> String {
     common::free_addr()
 }
 
-/// Publishes `plan.html` and returns the review id.
 fn publish_one(e: &Env) -> String {
     e.write_plan("plan.html", "<html>v1</html>");
     let o = e.publish("plan.html", "My plan");
@@ -57,8 +54,6 @@ fn assert_no_side_effects(e: &Env) {
     assert!(e.ids().is_empty(), "no review dir expected: {:?}", e.ids());
     assert_eq!(e.log("event-pub.log"), "");
 }
-
-// ---- publish: snapshot
 
 #[test]
 fn publish_creates_review_revision_1() {
@@ -244,8 +239,6 @@ fn publish_of_an_old_review_itself_makes_next_revision() {
     assert_eq!(e.meta(&id)["revision"], 2);
 }
 
-// ---- publish: event
-
 #[test]
 fn publish_sends_review_requested_event() {
     let e = Env::new();
@@ -303,8 +296,6 @@ fn publish_event_pub_failure_exits_1_and_keeps_snapshot() {
     assert_eq!(e.meta(id)["revision"], 2);
 }
 
-// ---- publish: modes
-
 #[test]
 fn publish_modes_are_0700_dirs_and_0600_files() {
     let e = Env::new();
@@ -317,8 +308,6 @@ fn publish_modes_are_0700_dirs_and_0600_files() {
     assert_eq!(mode(&dir.join("r1.html")), 0o600);
     assert_eq!(mode(&root.join(".lock")), 0o600);
 }
-
-// ---- publish: title
 
 #[test]
 fn publish_title_is_flattened_to_one_line() {
@@ -355,8 +344,6 @@ fn publish_rejects_empty_title_after_oneline() {
     }
 }
 
-// ---- publish: session
-
 #[test]
 fn publish_rejects_unset_session() {
     let e = Env::new();
@@ -390,8 +377,6 @@ fn publish_accepts_valid_session_names() {
     }
 }
 
-// ---- publish: file checks
-
 #[test]
 fn publish_rejects_symlink() {
     let e = Env::new();
@@ -408,7 +393,6 @@ fn publish_rejects_fifo_without_blocking() {
     let e = Env::new();
     let p = std::ffi::CString::new(e.work.join("pipe.html").to_str().unwrap()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(p.as_ptr(), 0o600) }, 0);
-    // Env::run panics when the binary blocks for 20 s
     let o = e.publish("pipe.html", "t");
     assert_eq!(o.code, 1);
     assert_no_side_effects(&e);
@@ -469,8 +453,6 @@ fn publish_rejection_keeps_existing_review_untouched() {
     assert_eq!(e.meta(&id)["revision"], 1);
     assert!(!e.root().join(&id).join("r2.html").exists());
 }
-
-// ---- intake
 
 fn url_prefix(e: &Env) -> String {
     format!("{}/r/", e.origin())
@@ -723,8 +705,6 @@ fn intake_non_object_exits_1() {
     }
 }
 
-// ---- list
-
 fn list_line(
     e: &Env,
     id: &str,
@@ -876,8 +856,6 @@ fn list_does_not_modify_the_store() {
     assert_eq!(e.log("event-pub.log").lines().count(), 2);
 }
 
-// ---- store location
-
 #[test]
 fn store_falls_back_to_home_local_state_when_xdg_unset_or_relative() {
     let e = Env::new();
@@ -909,8 +887,6 @@ fn store_falls_back_to_home_local_state_when_xdg_unset_or_relative() {
     }
 }
 
-// ---- concurrency
-
 #[test]
 fn concurrent_publishes_are_serialized() {
     let e = Env::new();
@@ -932,8 +908,6 @@ fn concurrent_publishes_are_serialized() {
         assert!(f.is_file(), "r{n}.html");
     }
 }
-
-// ---- notice
 
 const NID: &str = "0123456789abcdef";
 const TRUNC: &str = "… truncated, read the full feedback";
@@ -964,7 +938,6 @@ fn notice_feedback(e: &Env, id: &str, n: u64, session: &str, path: &str, title: 
     .unwrap();
 }
 
-/// Meta and feedback r1 for session `sess-1`, path `/w/plan.html`, title `My plan`.
 fn notice_setup(e: &Env, rest: Value) {
     notice_meta(e, NID, "sess-1", "/w/plan.html", "My plan", 1);
     notice_feedback(e, NID, 1, "sess-1", "/w/plan.html", "My plan", rest);
@@ -978,7 +951,6 @@ fn notice_run(e: &Env, stdin: &str) -> common::Out {
     e.run(&e.work, &[], stdin, &["notice"])
 }
 
-/// Runs notice, asserts exit 0 and a single `{"to","text"}` line; returns (to, text).
 fn notice_ok(e: &Env, stdin: &str) -> (String, String) {
     let o = notice_run(e, stdin);
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -1191,8 +1163,6 @@ fn notice_oneline_on_answers() {
     assert_eq!(t.lines().count(), 4, "{t:?}");
 }
 
-/// A last line shorter than a full line (ending in `filler` repeated chars) was cut partially,
-/// so the result must sit exactly on the budget.
 fn assert_cut_fills_budget(t: &str, filler: usize) {
     let body = t.strip_suffix(&format!("\n{TRUNC}")).expect("marker line");
     let last = body.lines().last().unwrap();
@@ -1481,8 +1451,6 @@ fn notice_multibyte_cut_counts_chars_and_does_not_panic() {
         assert!(t.contains("zażółć"), "pad {pad}");
     }
 }
-
-// ---- overlay origin
 
 fn http_get(addr: &str, path: &str) -> String {
     use std::io::{Read, Write};

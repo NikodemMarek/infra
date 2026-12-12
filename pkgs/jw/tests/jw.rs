@@ -40,7 +40,6 @@ fn claude_argv(log: &str) -> Vec<&str> {
     log.lines().filter_map(|l| l.strip_prefix("arg=")).collect()
 }
 
-/// Argv without the `--permission-mode bypassPermissions` pair, which every default session carries.
 fn claude_args(log: &str) -> Vec<&str> {
     let all = claude_argv(log);
     let mut out = Vec::new();
@@ -1554,7 +1553,6 @@ fn mate_home(e: &Env) -> std::path::PathBuf {
     e.root.join("mate")
 }
 
-/// The mate repo with a commit on bookmark `main`, as Env::repo makes `repo`.
 fn mate_repo(e: &Env) -> std::path::PathBuf {
     let home = mate_home(e);
     e.jj(&e.root, &["git", "init", "mate"]);
@@ -1564,7 +1562,6 @@ fn mate_repo(e: &Env) -> std::path::PathBuf {
     home
 }
 
-/// A jj workspace `<home>.agents/<name>` on main.
 fn workspace_of(e: &Env, home: &Path, name: &str) -> std::path::PathBuf {
     let agents = format!("{}.agents", home.display());
     let d = Path::new(&agents).join(name);
@@ -1584,7 +1581,6 @@ fn workspace_of(e: &Env, home: &Path, name: &str) -> std::path::PathBuf {
     d
 }
 
-/// A transcript `id` of the repo at home whose cwd is ws.
 fn write_transcript(e: &Env, home: &Path, id: &str, ws: &Path) {
     let key: String = home
         .to_str()
@@ -1613,7 +1609,6 @@ fn shpool_starts(e: &Env) -> Vec<String> {
         .collect()
 }
 
-/// The name of the one session started, checked to run in dir without a ttl.
 fn mate_start(e: &Env, dir: &Path) -> String {
     let starts = shpool_starts(e);
     assert_eq!(starts.len(), 1, "{:?}", shpool_lines(e));
@@ -1847,7 +1842,6 @@ fn m10_done_in_mate() {
     assert_eq!(r["kind"], "mate");
 }
 
-/// Resumes through the picker the session of kind whose shpool name is taken (live); returns the output and the workspace.
 fn resume_taken(e: &Env, kind: &str) -> (Out, std::path::PathBuf) {
     let name = "s-1124-000005";
     let (home, ws) = if kind == "mate" {
@@ -2282,7 +2276,6 @@ fn rn_result_wake_ignores_the_attached_check() {
     assert_ne!(o.stdout, "");
 }
 
-/// Queue a message; `file` is "N-M.txt", N orders the entries like the time part of a real id.
 fn add_queue(e: &Env, name: &str, file: &str, text: &str) {
     let (n, m) = file.trim_end_matches(".txt").split_once('-').unwrap();
     let id = format!("{:020}-{m}", n.parse::<u64>().unwrap());
@@ -2293,7 +2286,6 @@ fn read_result(e: &Env, name: &str, seq: u64) -> Value {
     e.result(name, seq)
 }
 
-/// The repo, the workspace `C` and the records of headless worker C (reports to M).
 fn headless(e: &Env, extra: Value) -> (std::path::PathBuf, std::path::PathBuf) {
     let home = e.repo();
     let ws = e.workspace("C");
@@ -2330,7 +2322,6 @@ fn run_logs(e: &Env) -> usize {
         .count()
 }
 
-/// `jw worker turn C` with a timeout, and the fake claude able to call jw.
 fn turn(e: &Env) -> Out {
     let jw = env!("CARGO_BIN_EXE_jw");
     let o = e
@@ -2715,7 +2706,6 @@ fn k3_msg_to_another_session_with_a_dotted_name_prefix_is_not_ours() {
 
 #[test]
 fn k3_deadline_cancels_a_message_nobody_claimed() {
-    // active unit but no open turn: deliver retries until its 10 s deadline, then cancels
     let e = Env::new();
     headless(&e, json!({"status": "idle"}));
     set_active(&e, &"active\n".repeat(80));
@@ -3093,7 +3083,6 @@ fn ev1_agent_env_drops_agent_headless() {
     );
 }
 
-/// The name from the last stderr line, which must be `jw: started NAME in repo` (jj noise may precede it).
 fn headless_started(out: &Out) -> String {
     let lines = out.stderr_lines();
     lines
@@ -3482,7 +3471,6 @@ fn compact_line(e: &Env) -> Option<String> {
     lines.into_iter().next()
 }
 
-/// One queued message, a claude run whose last assistant event has the given usage, result_seq 1.
 fn ic_turn(extra: Value, last: (u64, u64, u64)) -> Env {
     let e = Env::new();
     let mut rec = json!({"status": "idle", "result_seq": 1, "mrs": ["https://example.com/mr/1"]});

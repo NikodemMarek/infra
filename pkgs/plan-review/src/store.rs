@@ -14,7 +14,6 @@ const MAX_TITLE_CHARS: usize = 200;
 const KEEP_SECS: u64 = 604_800;
 const DEFAULT_ADDR: &str = "127.0.0.1:4388";
 
-/// `$PLAN_REVIEW_ADDR`, `127.0.0.1:4388` when unset or empty: where the server binds and the clients connect.
 pub fn addr() -> String {
     env::var("PLAN_REVIEW_ADDR")
         .ok()
@@ -30,7 +29,6 @@ pub struct Store {
     pub root: PathBuf,
 }
 
-/// `<root>/<id>/meta.json`
 #[derive(Serialize, Deserialize)]
 pub struct Meta {
     pub session: String,
@@ -41,14 +39,12 @@ pub struct Meta {
     pub updated: u64,
 }
 
-/// A revision of a review, as carried by the review events.
 #[derive(Serialize, Deserialize)]
 pub struct ReviewRef {
     pub review: String,
     pub revision: u64,
 }
 
-/// The payload of `review.requested`.
 #[derive(Serialize, Deserialize)]
 pub struct Requested {
     pub review: String,
@@ -63,7 +59,6 @@ impl Store {
         Store { root }
     }
 
-    /// `$XDG_STATE_HOME/plan-review`, `$HOME/.local/state/plan-review` when unset or not absolute.
     pub fn from_env() -> Result<Store, String> {
         let state = match env::var("XDG_STATE_HOME") {
             Ok(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
@@ -75,7 +70,6 @@ impl Store {
         Ok(Store::new(state.join("plan-review")))
     }
 
-    /// Writes the next revision of the review of (session, path) under the lock and prunes the old reviews.
     pub fn snapshot(
         &self,
         session: &str,
@@ -127,7 +121,6 @@ impl Store {
         })
     }
 
-    /// The lines of `plan-review list`, newest first, one `\n`-terminated line per review.
     pub fn list(&self, origin: &str) -> Result<String, String> {
         let mut reviews = self.reviews()?;
         reviews.sort_by(|a, b| b.1.updated.cmp(&a.1.updated).then_with(|| a.0.cmp(&b.0)));
@@ -175,7 +168,6 @@ impl Store {
         self.root.join(id).join(format!("feedback-r{n}.json"))
     }
 
-    /// Every review dir with a readable meta.
     fn reviews(&self) -> Result<Vec<(String, Meta)>, String> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
@@ -193,7 +185,6 @@ impl Store {
     }
 }
 
-/// The review an event refers to: `Err` when the event is not a JSON object, `None` when its review or revision is invalid.
 pub fn review_ref(event: &str) -> Result<Option<ReviewRef>, String> {
     let event: Map<String, Value> =
         serde_json::from_str(event).map_err(|_| "the event is not a JSON object")?;
@@ -202,7 +193,6 @@ pub fn review_ref(event: &str) -> Result<Option<ReviewRef>, String> {
         .filter(|r| valid_id(&r.review) && r.revision >= 1))
 }
 
-/// Collapse whitespace runs to one space, drop other control characters, trim.
 pub fn oneline(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_whitespace() || !c.is_control())
@@ -212,7 +202,6 @@ pub fn oneline(s: &str) -> String {
         .join(" ")
 }
 
-/// The title as stored: one line, at most 200 characters, no trailing space.
 pub fn clean_title(title: &str) -> String {
     let title: String = oneline(title).chars().take(MAX_TITLE_CHARS).collect();
     title.trim_end().to_string()
@@ -261,7 +250,6 @@ pub fn write_private(path: &Path, data: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// Publishes an event of kind with payload as JSON through `event-pub`.
 pub fn event_pub<T: Serialize>(kind: &str, payload: &T) -> Result<(), String> {
     let payload = serde_json::to_string(payload).map_err(|e| e.to_string())?;
     let mut child = Command::new("event-pub")

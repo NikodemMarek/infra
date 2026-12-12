@@ -8,7 +8,6 @@ use serde_json::Value;
 use crate::record::valid_name;
 use crate::workspace::realpath;
 
-/// A live Claude session, from its registry file in $CLAUDE_CONFIG_DIR/sessions and /proc.
 pub struct Claude {
     pub pid: u32,
     pub cwd: String,
@@ -32,8 +31,6 @@ pub fn claude_dir() -> String {
     }
 }
 
-/// Fields 3.. of /proc/<pid>/stat (the command name, field 2, may contain spaces and parentheses): the parent is
-/// [1], the start time (field 22) [19].
 fn stat_fields(proc: &Path, pid: u32) -> Option<Vec<String>> {
     let stat = fs::read(proc.join(pid.to_string()).join("stat")).ok()?;
     let stat = String::from_utf8_lossy(&stat);
@@ -83,7 +80,6 @@ pub fn live_claudes() -> Vec<Claude> {
     )
 }
 
-/// The Claudes of the registry files in sessions whose process in proc is still the one that registered.
 pub fn load_claudes(sessions: &Path, proc: &Path) -> Vec<Claude> {
     let Ok(entries) = fs::read_dir(sessions) else {
         return vec![];
@@ -93,7 +89,6 @@ pub fn load_claudes(sessions: &Path, proc: &Path) -> Vec<Claude> {
     files.iter().filter_map(|f| parse_claude(f, proc)).collect()
 }
 
-/// The live Claude sessions with their working directory in d.
 pub fn claude_sessions(d: &str) -> Vec<Claude> {
     let d = realpath(d);
     live_claudes()
@@ -102,7 +97,6 @@ pub fn claude_sessions(d: &str) -> Vec<Claude> {
         .collect()
 }
 
-/// The value of the first AGENT_SESSION entry of a process environment, if it is a valid session name.
 fn agent_var(environ: &[u8]) -> Option<String> {
     environ
         .split(|b| *b == 0)
@@ -111,8 +105,6 @@ fn agent_var(environ: &[u8]) -> Option<String> {
         .filter(|name| valid_name(name))
 }
 
-/// The processes of the Claudes: each one, its descendants and, for an agent session, its ancestors that carry the
-/// same AGENT_SESSION (the launcher wrappers of the session, not the shpool daemon).
 pub fn session_procs(claudes: &[Claude], proc: &Path) -> HashSet<u32> {
     let mut parents: HashMap<u32, u32> = HashMap::new();
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -160,7 +152,6 @@ pub fn session_procs(claudes: &[Claude], proc: &Path) -> HashSet<u32> {
     found
 }
 
-/// Whether some process, other than those in ignore, has its working directory in d.
 pub fn in_use(d: &str, ignore: &HashSet<u32>) -> bool {
     let d = realpath(d);
     for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {

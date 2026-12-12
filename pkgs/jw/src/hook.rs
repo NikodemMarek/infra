@@ -30,8 +30,6 @@ fn create(input: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// Never fails and never blocks the agent: a problem is reported, with a request to relay it unless the stop was
-/// already prompted by one.
 fn stop(input: &Map<String, Value>) {
     let text = |key: &str| input.get(key).and_then(Value::as_str);
     let cwd = text("cwd")
@@ -56,7 +54,6 @@ fn stop(input: &Map<String, Value>) {
     println!("{out}");
 }
 
-/// Never fails and prints nothing: the statusline runs it.
 fn title(input: &Map<String, Value>) {
     let dir = input
         .get("workspace")

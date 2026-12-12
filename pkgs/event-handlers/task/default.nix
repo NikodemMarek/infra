@@ -5,11 +5,6 @@
   event-bus,
   jw,
 }:
-# event handler: a task.new event starts an agent session with `jw agent -d`
-# and reports task.started, or task.failed with the reason.
-# Event data is untrusted: image paths are kept only if they are regular files
-# (no symlinks) under $XDG_RUNTIME_DIR/agent-task/, where the capture tool puts
-# them, so an event cannot make the session read arbitrary files.
 writeShellApplication {
   name = "event-handler-task";
   runtimeInputs = [
@@ -19,7 +14,6 @@ writeShellApplication {
   ];
   text = ''
     event=$(cat)
-    # after the PATH: a jw already there (e.g. with another projectsRoot) wins
     export PATH="$PATH:${jw}/bin"
 
     repo=$(jq -r '(.repo | strings) // ""' <<<"$event")
@@ -64,7 +58,6 @@ writeShellApplication {
 
     failed() {
       local body
-      # repo comes from the event on stdin: argv strings are capped at 128 KiB
       body=$(jq -c --arg title "$title" --arg reason "$1" '
         ((.repo | strings) // "") as $repo
         | {type: "task.failed", project: (if $repo != "" then $repo else "task" end), title: $title, reason: $reason}
@@ -77,12 +70,10 @@ writeShellApplication {
       failed "empty task"
     fi
 
-    # repo goes to jw as an argument: it must not look like an option
     if [[ -n "$repo" && ! "$repo" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*$ ]]; then
       failed "invalid repo"
     fi
 
-    # jw gets the prompt as one argv string, capped at 128 KiB
     if (($(printf %s "$prompt" | wc -c) > 100000)); then
       failed "task too long"
     fi

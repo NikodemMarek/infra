@@ -4,8 +4,6 @@ HOST = "yenn"
 
 
 class FakeBus:
-    """The `Bus` of the tests: records publishes, or raises `error` when set."""
-
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
         self.published: list[tuple[str, str]] = []
@@ -24,7 +22,6 @@ class FakeBus:
         return out
 
     def notices(self) -> list[str]:
-        """Bodies of the published notices; asserts each is a well-formed {reply_to, body} on matrix.send."""
         bodies: list[str] = []
         for (subject, _), payload in zip(self.published, self.payloads(), strict=True):
             assert subject == "matrix.send"
@@ -36,8 +33,6 @@ class FakeBus:
 
 
 class FakeSeen:
-    """The `Seen` of the tests: a set of claimed ids, or raises `error` when set."""
-
     def __init__(
         self, claimed: set[str] | None = None, error: OSError | None = None
     ) -> None:
@@ -56,8 +51,6 @@ class FakeSeen:
 
 
 class FakeTasks:
-    """The `Tasks` of the tests: records the prompts, returns `outcome`."""
-
     def __init__(self, outcome: Obj | None = None) -> None:
         self.outcome = outcome
         self.prompts: list[str] = []

@@ -1,5 +1,4 @@
 #!/bin/sh
-# no external commands: the tests' PATH holds only the fakes
 IFS= read -r line || true
 {
 	echo "type=$1"

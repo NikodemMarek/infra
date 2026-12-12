@@ -7,15 +7,11 @@
   jw,
   notify,
 }:
-# event handler: a session.message {to, text} event becomes `jw msg` to that session, started with
-# `jw resume` if it is not running. The sender is fixed; a `from` in the event is ignored.
-# Event data is untrusted: `to` must be a plain session name. A failure is sent to `notify`.
 writeShellApplication {
   name = "event-handler-session-message";
   runtimeInputs = [coreutils util-linux jq];
   text = ''
     event=$(cat)
-    # after the PATH: a jw already there (e.g. with another projectsRoot) wins
     export PATH="$PATH:${jw}/bin"
     session=""
 
@@ -51,7 +47,6 @@ writeShellApplication {
     fi
     [[ $err == *"no running session"* ]] || fail "$(reason "$err")"
 
-    # one resume per session at a time; whoever waited on the lock tries again before resuming
     exec 9>"$XDG_RUNTIME_DIR/session-message-$to.lock"
     flock -w 300 9 || fail "busy"
     if err=$(deliver 2>&1); then
@@ -59,7 +54,6 @@ writeShellApplication {
     fi
     [[ $err == *"no running session"* ]] || fail "$(reason "$err")"
 
-    # 9>&-: the resumed session must not inherit the lock
     if ! err=$(timeout 5m jw resume -d --session "$to" </dev/null 9>&- 2>&1 >/dev/null); then
       [[ $err == *"is running"* ]] || fail "cannot resume: $(reason "$err")"
     fi

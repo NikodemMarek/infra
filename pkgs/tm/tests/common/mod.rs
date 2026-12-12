@@ -1,4 +1,3 @@
-// Each test binary uses only part of the harness.
 #![allow(dead_code)]
 
 use std::fs;
@@ -150,7 +149,6 @@ pub fn assert_fixture_unchanged(e: &Env) {
     assert_eq!(e.read("tasks.md"), FIXTURE);
 }
 
-// Every line except the given 1-based ones must be byte-identical.
 pub fn assert_only_lines_changed(before: &str, after: &str, changed: &[usize]) {
     let b: Vec<&str> = before.split_inclusive('\n').collect();
     let a: Vec<&str> = after.split_inclusive('\n').collect();
@@ -162,7 +160,6 @@ pub fn assert_only_lines_changed(before: &str, after: &str, changed: &[usize]) {
     }
 }
 
-// Line numbers of a `N: <line>` text listing.
 pub fn nums(stdout: &str) -> Vec<String> {
     stdout
         .lines()
@@ -170,7 +167,6 @@ pub fn nums(stdout: &str) -> Vec<String> {
         .collect()
 }
 
-// Line numbers of a JSON listing.
 pub fn json_lines(v: &Value) -> Vec<f64> {
     v.as_array()
         .expect("array")

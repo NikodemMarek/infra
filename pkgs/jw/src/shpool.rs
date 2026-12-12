@@ -11,7 +11,6 @@ impl Shpool {
         cmd
     }
 
-    /// The state (attached or disconnected) of each shpool session.
     pub fn list(&self) -> Result<HashMap<String, String>, String> {
         let out = self
             .command(&["list"])
@@ -43,8 +42,6 @@ impl Shpool {
         Ok(status.success())
     }
 
-    /// Starts the session name in dir, running the shell script job, in the background; it is killed when idle for ttl
-    /// (none: never).
     pub fn start(
         &self,
         name: &str,
@@ -65,7 +62,6 @@ impl Shpool {
         Ok(status.success())
     }
 
-    /// Replaces this process with an attached shpool client; only returns the error if that fails.
     pub fn attach(&self, name: &str) -> String {
         let err = self.command(&["attach", name]).exec();
         format!("shpool: {err}")

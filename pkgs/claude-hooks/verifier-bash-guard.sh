@@ -1,13 +1,9 @@
-# PreToolUse guard for the verifier's Bash: it may build/test/run, but not modify source,
-# history, the system, or anything remote.
-# (writeShellApplication prepends the shebang and `set -o errexit -o nounset -o pipefail`)
 input="$(cat)"
 cmd="$(jq -r '.tool_input.command // empty' <<<"$input")"
 deny() {
 	jq -n --arg r "$1" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
 	exit 0
 }
-# Normalise whitespace for matching
 c=" $(tr '\n\t' '  ' <<<"$cmd") "
 
 grep -Eq '(^|[;&|( ])sudo |(^|[;&|( ])su ' <<<"$c" && deny "sudo/su not allowed for verifier."
@@ -24,7 +20,6 @@ grep -Eq '(^|[;&|( ])(mkfs|dd|shutdown|reboot|chmod|chown|kill|pkill|killall|sys
 	deny "System-altering command not allowed for verifier."
 grep -Eq '(mvn|gradle|gradlew|npm|pnpm|yarn|cargo) +[^;&|]*(deploy|publish|release)' <<<"$c" &&
 	deny "Deploy/publish/release not allowed for verifier."
-# Output redirection is only allowed to /tmp, /dev/null or the scratchpad
 if grep -Eoq '(^|[^0-9&<>])>>? *[^ &>]' <<<"$c"; then
 	while read -r target; do
 		case "$target" in /dev/null | /dev/stderr | /dev/stdout | /tmp/* | "&"*) ;; *) deny "Redirecting output to '$target' is not allowed (use /tmp)." ;; esac

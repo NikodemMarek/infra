@@ -50,7 +50,6 @@ impl Out {
         self
     }
 
-    // Exit 0 with exactly one compact JSON value followed by a single newline.
     pub fn json(&self) -> Value {
         assert_eq!(
             self.code, 0,
@@ -103,12 +102,10 @@ impl Env {
         e
     }
 
-    // A directory that is not inside any jj repo.
     pub fn outside() -> Env {
         Env::base()
     }
 
-    // A jj repo with the given remotes and extra jj config (TOML).
     pub fn in_repo(remotes: &[(&str, &str)], config: &str) -> Env {
         let mut e = Env::base();
         run(e
@@ -124,13 +121,11 @@ impl Env {
         e
     }
 
-    // Hosts for which gh/glab report a credential.
     pub fn cred(mut self, hosts: &[&str]) -> Env {
         self.cred = hosts.iter().map(|h| h.to_string()).collect();
         self
     }
 
-    // Credentialed hosts whose `gh auth token` prints nothing.
     pub fn empty_token(mut self) -> Env {
         self.empty_token = true;
         self
@@ -144,7 +139,6 @@ impl Env {
         .unwrap();
     }
 
-    // Serve `response` for `"<METHOD> <path>"`.
     pub fn route(&mut self, key: &str, response: Value) {
         self.routes.insert(key.to_string(), response);
         self.write_routes();
@@ -217,7 +211,6 @@ impl Env {
         }
     }
 
-    // Sequenced responses for one route key: the n-th call gets the n-th item, the last repeats.
     pub fn route_seq(&mut self, key: &str, items: Vec<Value>) {
         self.route(key, serde_json::json!({ "__seq": items }));
     }
@@ -230,13 +223,10 @@ impl Env {
             .collect()
     }
 
-    // Each gh/glab `api` call: {tool, host, method, path, body, headers}.
-    // `%3A` in the path is normalized to `:`.
     pub fn api_calls(&self) -> Vec<Value> {
         self.log("calls.log")
     }
 
-    // Each gh/glab `auth` call: {tool, sub, host}.
     pub fn auth_calls(&self) -> Vec<Value> {
         self.log("auth.log")
     }

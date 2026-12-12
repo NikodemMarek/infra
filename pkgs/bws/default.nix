@@ -9,7 +9,6 @@
     aarch64 = "sha256-/OpgX+kY/71NXcFyATX3n4w9mjxk3P92fhkIJZPj+P0=";
   };
 in
-  # the release binary: nixpkgs' bws is unfree, so it is not cached and builds from source
   stdenvNoCC.mkDerivation {
     pname = "bws";
     inherit version;

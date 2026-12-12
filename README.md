@@ -153,7 +153,9 @@ Deploy nodes: ssh as `maintenance` (passwordless sudo only for deploy-rs). `tris
 | RAM | 8 GB, 1x Shenzhen Zhongteng 8 GB DDR4-3200 SODIMM (no part number) in Controller0-ChannelA-DIMM0; 1 of 2 slots used, max 64 GB |
 | SSD | Samsung 990 PRO 1 TB NVMe (`rpool`) |
 | HDD | 2x Seagate IronWolf Pro 18 TB (ST18000NE000), ZFS mirror (`tank`); 2 of 4 bays used |
-| Ethernet | 2x onboard Realtek RTL8126 5 GbE (out-of-tree `r8126`), MACs `6c:bf:b5:05:77:88`, `6c:bf:b5:05:77:89` |
+| Ethernet | 2x onboard Realtek RTL8126 5 GbE (out-of-tree `r8126`; in-kernel `r8169` doesn't drive it), MACs `6c:bf:b5:05:77:88`, `6c:bf:b5:05:77:89` |
+
+- `rpool` TPM2 unlock (redo after a TPM clear or a PCR 7 / Secure Boot change), root shell on `regis` in the repo root: `systemd-ask-password -n "rpool passphrase:" | systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=rpool - host/regis/rpool.cred`
 
 #### Garage
 
@@ -193,7 +195,7 @@ Secret scripts need `BWS_ACCESS_TOKEN` (machine account `ci-hosts`, or a local t
 3. Add the age key to `.sops.yaml` (anchor under `&hosts`, rule `host/<name>/.+$`) and `[profiles.<name>]` to `secretspec.toml`; create `<name>/<KEY>` items.
 4. Boot the ISO (`host/alp/key` is a git-ignored Tailscale auth key).
 5. ZFS host: create `host/<name>/disk.key` (git-ignored; `regis`: `dd if=/dev/urandom of=host/regis/disk.key bs=32 count=1`).
-6. `install-remote <name> root@<ip>`.
+6. `install-remote <name> root@<ip>`. Disko by hand: `sudo nix --experimental-features "nix-command flakes" run github:nix-community/disko -- --mode disko host/features/disko/<layout>.nix --arg device '"/dev/sda"'` (`*-swapfile` layouts: optional `--arg swap <GiB>`, default 4).
 7. Servers join as `tag:server` with `tailscale/TAILSCALE_AUTH_KEY`. K3s node: install without `k3s.nix`, add `tailscale ip -4` to `tailnet.ips` in `host/features/global/networking.nix`, `host-deploy`.
 
 ## Updating hosts
@@ -383,7 +385,7 @@ Internal service (`<name>.nkmrk.com`, listener `internal`): HTTPRoute with `sect
 - wireguard: Mullvad items `wireguard/mullvad_*`; peers `10.13.13.2-127` limited, `10.13.13.128-254` full; new peer: next free `10.13.13.N/32` in `wg0.conf`, client `DNS = 10.43.0.53`, `MTU = 1200`, `Endpoint = vpn.nkmrk.com:51820`; `yenn` is a peer: `sudo networkctl down wg0` / `up`.
 - matrix: new user: `kubectl -n matrix exec -it deploy/synapse -- register_new_matrix_user -c /config/homeserver.yaml http://localhost:8008` (`matrix/registration_shared_secret`); bot `@agents`, rooms `#agents`, `#mail`, `#alerts`; never type secrets in `#agents`.
 - mail-hook: `mail-hook/mail_hook_token` (`cluster`) must equal `TF_VAR_mail_hook_token` (`tofu`).
-- omniverse: `omniverse/calendar_subscriptions`; refresh: `kubectl -n omniverse create job --from=cronjob/calendar-subscriptions refresh-now`.
+- omniverse: `omniverse/calendar_subscriptions`, lines `<name> <url> [<display name>]` (`<name>` `[a-z0-9][a-z0-9-]*`, `<url>` http(s) or webcal); remove a feed: drop its line, `kubectl -n omniverse exec deploy/radicale -- rm -r /data/collection-root/nikodem/sub-<name>`; refresh: `kubectl -n omniverse create job --from=cronjob/calendar-subscriptions refresh-now`.
 - monitoring: write `http://100.97.10.25:8428/api/v1/write`, Loki push `http://100.97.10.25:3100/loki/api/v1/push`; scrape pods with `prometheus.io/scrape: "true"` (`prometheus.io/port`, `prometheus.io/path`); targets: `kubectl -n monitoring port-forward svc/victoria-metrics-single-server 8428`, `/targets`; Alloy on every host (`host/features/global/monitoring.nix`); Grafana `grafana.${DOMAIN}`, user `admin`, `monitoring/grafana_admin_password`, dashboards in `monitoring/grafana/dashboards`; PVCs `victoria-metrics`, Loki `backup: skip`.
 
 ### Kubernetes secrets

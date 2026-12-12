@@ -1,5 +1,3 @@
-# `gh` with its config dir (config.yml, hosts.yml with the login) moved out of
-# $HOME. With the default `dataDir = null` this is upstream gh unchanged.
 {
   jail,
   gh,

@@ -8,7 +8,6 @@
   event-bus,
   jw,
   plan-review,
-  # `<subject> <handler>` lines, see ./handlers
   handlers ? ./handlers,
 }: let
   notify = callPackage ./notify {};
@@ -40,20 +39,16 @@
     usage = callPackage ./usage {};
   };
 
-  # one event-subscribe per handler, with all its subjects
   runner = writeShellApplication {
     name = "event-handlers";
     runtimeInputs = [event-bus gawk coreutils] ++ lib.attrValues set;
     text = ''
-      # jobs -p, not a list filled after each start: a TERM between a start and
-      # recording its pid would leave that subscriber running
       stop() {
         local pids
         mapfile -t pids < <(jobs -p)
         kill "''${pids[@]}" 2>/dev/null || true
       }
 
-      # event-subscribe's own trap only stops its `nats sub`, not a running handler
       trap 'stop; exit 0' TERM INT
 
       while read -r -a args; do
@@ -73,7 +68,6 @@ in
     passthru = set // {inherit handlers;};
     meta.mainProgram = "event-handlers";
     postBuild = ''
-      # a bad handlers file fails the build
       awk -v q="'" '
         /^[[:space:]]*(#|$)/ {next}
         NF != 2 {printf "handlers:%d: expected %s<subject> <handler>%s\n", NR, q, q > "/dev/stderr"; bad = 1}

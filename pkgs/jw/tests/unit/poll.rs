@@ -422,7 +422,6 @@ fn rendered_comment(c: Comment) -> String {
     render(&evs[0]).unwrap()
 }
 
-/// The comment line(s) of the framed message of c.
 fn one(c: Comment) -> String {
     let text = rendered_comment(c);
     text.strip_prefix(&format!("{HEADER}\n\n{NOTICE}\n\nhttps://x/mr/1\n"))
@@ -753,7 +752,6 @@ fn event_wire_logs_and_thread_round_trip() {
     assert_eq!(serde_json::from_value::<Event>(v).unwrap(), e);
 }
 
-/// The thread of the one new comment (new_id) among cs.
 fn poll_thread(cs: &[Comment], new_id: i64) -> Vec<ThreadEntry> {
     let m0 = MrMark {
         failed_sha: None,

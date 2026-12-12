@@ -49,7 +49,6 @@ spec:
               memory: "768Mi"
               cpu: "50m"
             limits:
-              # 768Mi got OOMKilled while ingesting a bulk upload (thumbnails + metadata in the same process)
               memory: "2Gi"
               cpu: "1000m"
               gpu.intel.com/i915: "1"
@@ -122,10 +121,8 @@ spec:
           env:
             - name: IMMICH_PORT
               value: "3003"
-            # the default "main" models force FP32, which needs over 3Gi to load the CLIP and face models on the iGPU
             - name: MACHINE_LEARNING_MODEL_REVISION
               value: v2
-            # default is one thread per CPU: CLIP and both face models then load at once and blow the 4Gi limit
             - name: MACHINE_LEARNING_REQUEST_THREADS
               value: "1"
             - name: MACHINE_LEARNING_MODEL_TTL
@@ -138,7 +135,6 @@ spec:
               memory: "512Mi"
               cpu: "50m"
             limits:
-              # OpenVINO keeps compiled models in iGPU memory, which is system RAM charged to this cgroup
               memory: "4Gi"
               cpu: "2000m"
               gpu.intel.com/i915: "1"

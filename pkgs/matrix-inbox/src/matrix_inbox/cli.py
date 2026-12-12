@@ -1,5 +1,3 @@
-"""`matrix-inbox-command`: the event-handlers entry point."""
-
 import os
 import socket
 import sys

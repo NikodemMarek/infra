@@ -1,4 +1,3 @@
--- Monitor configuration
 hl.monitor({
 	output = "",
 	mode = "preferred",
@@ -6,7 +5,6 @@ hl.monitor({
 	scale = 1,
 })
 
--- General Configuration
 hl.config({
 	general = {
 		border_size = 0,
@@ -82,12 +80,10 @@ hl.gesture({
 	action = "workspace",
 })
 
--- Curves
 hl.curve("bezierWindow", { type = "bezier", points = { { 0.05, 0.9 }, { 0.1, 1.05 } } })
 hl.curve("bezierWindowOut", { type = "bezier", points = { { 0.05, 0.9 }, { 0.1, 1.05 } } })
 hl.curve("bezierWindowIn", { type = "bezier", points = { { 0.05, 0.9 }, { 0.1, 1.05 } } })
 
--- Animations
 hl.animation({ leaf = "windows", enabled = true, speed = 7, bezier = "bezierWindow" })
 hl.animation({ leaf = "windowsOut", enabled = true, speed = 7, bezier = "bezierWindowOut", style = "slide" })
 hl.animation({ leaf = "windowsIn", enabled = true, speed = 7, bezier = "bezierWindowIn", style = "slide" })
@@ -97,13 +93,11 @@ hl.animation({ leaf = "workspaces", enabled = true, speed = 6, bezier = "default
 
 local mainMod = "SUPER"
 
--- Focus navigation
 hl.bind(mainMod .. " + H", hl.dsp.focus({ direction = "left" }))
 hl.bind(mainMod .. " + L", hl.dsp.focus({ direction = "right" }))
 hl.bind(mainMod .. " + J", hl.dsp.focus({ direction = "down" }))
 hl.bind(mainMod .. " + K", hl.dsp.focus({ direction = "up" }))
 
--- Workspace navigation
 hl.bind(mainMod .. " + TAB", hl.dsp.focus({ workspace = "m+1" }))
 hl.bind(mainMod .. " + SHIFT + TAB", hl.dsp.focus({ workspace = "m-1" }))
 hl.bind(mainMod .. " + CTRL + TAB", hl.dsp.window.move({ workspace = "m+1" }))
@@ -115,17 +109,14 @@ hl.bind(mainMod .. " + W", hl.dsp.window.close())
 hl.bind(mainMod .. " + T", hl.dsp.window.fullscreen({ action = "toggle" }))
 hl.bind(mainMod .. " + B", hl.dsp.window.float({ action = "toggle" }))
 
--- Workspaces 1-10 Loop
 for i = 1, 10 do
 	local key = i % 10 -- 10 maps to key 0
 	hl.bind(mainMod .. " + " .. key, hl.dsp.focus({ workspace = i }))
 	hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i }))
 end
--- Mouse Binds
 hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })
 hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
--- Applications
 hl.bind(mainMod .. " + RETURN", hl.dsp.exec_cmd("uwsm-app -s b -- alacritty"), { locked = false })
 hl.bind(mainMod .. " + A", hl.dsp.exec_cmd("uwsm-app -s b -- zen"), { locked = false })
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd("alacritty --command yazi"), { locked = false })
@@ -134,7 +125,6 @@ hl.bind(mainMod .. " + C", hl.dsp.exec_cmd("agent-task"), { locked = false })
 hl.bind(mainMod .. " + SHIFT + C", hl.dsp.exec_cmd("agent-task --shot"), { locked = false })
 hl.bind(mainMod .. " + D", hl.dsp.exec_cmd("dictate-type"), { locked = false })
 
--- Screenshots & Session
 hl.bind("PRINT", hl.dsp.exec_cmd('grim -g "$(slurp)" - | wl-copy'), { locked = false })
 hl.bind(
 	"SHIFT + PRINT",
@@ -144,7 +134,6 @@ hl.bind(
 hl.bind(mainMod .. " + SHIFT + ESCAPE", hl.dsp.exec_cmd("loginctl lock-session"), { locked = false })
 hl.bind(mainMod .. " + ALT + ESCAPE", hl.dsp.exit(), { locked = true })
 
--- Media Keys
 hl.bind(
 	"XF86AudioRaiseVolume",
 	hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"),
@@ -168,7 +157,6 @@ hl.bind(
 hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%+"), { locked = true, repeating = true })
 hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl -e4 -n2 set 5%-"), { locked = true, repeating = true })
 
--- Startup Applications
 hl.on("hyprland.start", function()
 	hl.exec_cmd("uwsm-app -s b -- kanshi")
 	hl.exec_cmd("uwsm-app -s b -- hypridle")

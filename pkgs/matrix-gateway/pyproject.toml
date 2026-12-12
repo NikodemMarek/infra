@@ -28,7 +28,6 @@ disallow_any_expr = true
 disallow_any_decorated = true
 extra_checks = true
 
-# the only place untyped data (json) enters; everything leaving it is Json
 [[tool.mypy.overrides]]
 module = "matrix_gateway.data"
 disallow_any_expr = false

@@ -89,7 +89,6 @@ impl Drafts {
         }
     }
 
-    /// `on` is the request as the user writes it (`!5`, `#5`).
     fn check(&self, read: Option<&str>, on: &str) -> Result<()> {
         if self.drafts.is_empty() || read == Some(&self.digest) {
             return Ok(());
@@ -101,7 +100,6 @@ impl Drafts {
     }
 }
 
-// Change detection, not security: collisions only matter if someone crafts them.
 fn fnv1a(bytes: &[u8]) -> String {
     let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, b| {
         (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)

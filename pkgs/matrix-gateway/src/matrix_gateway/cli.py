@@ -1,5 +1,3 @@
-"""`matrix-gateway`: the service entry point; `matrix-gateway keygen` makes a signing key pair."""
-
 import base64
 import logging
 import os

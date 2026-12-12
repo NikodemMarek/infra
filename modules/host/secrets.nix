@@ -1,26 +1,3 @@
-# Secrets contract.
-#
-# - `secrets.<name>`: set by every module that uses a secret (features and
-#   host modules alike), with the file options it needs, e.g.
-#   `secrets.users_alice_password.neededForUsers = true;` (`{}` if none).
-#   Consumers read only `config.secrets.<name>.path`. Modules that need the
-#   same secret must agree on its options, the module system reports clashes.
-# - secretspec.toml (repo root) is the inventory: the profile named after the
-#   host lists every secret it has, as uppercased names. A secret that lives in
-#   another profile (e.g. a cluster-wide one) names it with `profile`; it must
-#   be in that profile, which in turn is not required to be fully used.
-#
-# Names are flat lowercase snake_case, matching `^[a-z0-9_]+$`: no `/` or `-`.
-# That keeps them flat keys in the provider's store.
-#
-# Evaluation fails if the used secrets and the profile diverge, or a name is
-# invalid. The check runs in `apply`, i.e. on the first read of
-# `config.secrets`: an `assertions` entry is not reliable, since other modules'
-# assertions (users-groups, k3s) dereference `config.secrets.<name>.path` and
-# would abort first with "attribute missing".
-#
-# The provider (imported by host/features/global/default.nix) must make each
-# file available at `path` with the requested owner, group and mode.
 {
   lib,
   config,
@@ -75,20 +52,16 @@
     };
   });
 
-  # The inventory of a profile: its keys in secretspec.toml
   host = config.networking.hostName;
   inherit ((builtins.fromTOML (builtins.readFile ../../secretspec.toml))) profiles;
   keysOf = name: lib.attrNames (profiles.${name} or {});
   keys = keysOf host;
   inventory = map lib.toLower keys;
 
-  # Files whose `secrets` definition mentions secret `name`
   definedIn = name:
     lib.concatMapStringsSep ", " (def: def.file)
     (lib.filter (def: def.value ? ${name}) options.secrets.definitionsWithLocations);
 
-  # Every way the used secrets (`used`) and the inventory diverge.
-  # Use the apply argument, never config.secrets here (infinite recursion).
   divergences = used: let
     invalid =
       map (name: "\"${name}\" ${lib.optionalString (used ? ${name}) "in ${definedIn name} "}is not a valid secret name (lowercase letters, digits and _ only)")
@@ -99,7 +72,6 @@
       map (name: "\"${name}\" is used by ${definedIn name} but missing from profile ${used.${name}.profile} in secretspec.toml")
       (lib.filter (name: !(lib.elem name (map lib.toLower (keysOf used.${name}.profile)))) (lib.attrNames used));
 
-    # only the host's own profile must be used completely
     usedByHost = lib.filter (name: used.${name}.profile == host) (lib.attrNames used);
     unused =
       map (key: "\"${key}\" in profile ${host} of secretspec.toml is not used by any module")

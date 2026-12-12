@@ -1,7 +1,6 @@
 use crate::server::{Cell, Note, Submission};
 use crate::store::{oneline, Meta};
 
-/// The message for the session about feedback on revision `revision` of the review `id`.
 pub fn render(origin: &str, id: &str, revision: u64, meta: &Meta, feedback: &Submission) -> String {
     let path = oneline(&meta.path);
     let mut lines = vec![
@@ -55,7 +54,6 @@ fn target(note: &Note) -> String {
     }
 }
 
-/// The message as `  > <line>` lines; none when it is blank.
 fn message_lines(message: &str) -> Vec<String> {
     let message: String = message
         .replace("\r\n", "\n")

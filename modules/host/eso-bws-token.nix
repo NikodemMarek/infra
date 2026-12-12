@@ -1,7 +1,3 @@
-# Applies the access token External Secrets Operator reads Bitwarden Secrets
-# Manager with as secret external-secrets/bitwarden-access-token. Enable it on
-# the k3s server only: moving the server role means moving the flag. The token
-# is `ESO_BWS_TOKEN` in the secretspec.toml profile `dijkstra`.
 {
   lib,
   config,
@@ -31,8 +27,6 @@ in {
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        # must stay below deploy-rs's activation timeout (240s default), so a stuck
-        # start fails the switch instead of deploy-rs timing out first
         TimeoutStartSec = "3min";
       };
       script = ''

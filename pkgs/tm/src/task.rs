@@ -37,7 +37,6 @@ impl std::fmt::Display for Est {
     }
 }
 
-/// The checkbox of a task: `[ ]`, `[/]` or `[x]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Todo,

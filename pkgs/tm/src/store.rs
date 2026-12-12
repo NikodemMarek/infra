@@ -9,8 +9,6 @@ use crate::task::{ParseError, Status, Task};
 
 pub type Result<T> = std::result::Result<T, String>;
 
-/// The task file as text lines, each keeping its own `\n`, so writing the
-/// lines back is byte-identical.
 pub struct TaskFile {
     pub lines: Vec<String>,
 }
@@ -36,7 +34,6 @@ impl TaskFile {
         self.lines[i] = format!("{line}{newline}");
     }
 
-    /// Returns the 1-based number of the new line.
     pub fn append(&mut self, line: &str) -> usize {
         if let Some(last) = self.lines.last_mut() {
             if !last.ends_with('\n') {
@@ -52,14 +49,11 @@ pub struct Store {
     pub path: PathBuf,
     pub today: NaiveDate,
     pub file: TaskFile,
-    /// Invalid lines already warned about, as line indexes.
     skipped: BTreeSet<usize>,
-    /// The warnings for those lines, in the order they were found.
     pub warnings: Vec<String>,
 }
 
 impl Store {
-    /// Reads the task file named by `TM_FILE`, which must exist.
     pub fn open() -> Result<Store> {
         let path = match env::var_os("TM_FILE") {
             Some(path) if !path.is_empty() => PathBuf::from(path),
@@ -84,8 +78,6 @@ impl Store {
         })
     }
 
-    /// Replaces the file by renaming a temporary copy over it, so a failed
-    /// write never leaves it truncated.
     pub fn save(&self) -> Result<()> {
         let write = || {
             let path = fs::canonicalize(&self.path)?;
@@ -101,8 +93,6 @@ impl Store {
         write().map_err(|e| io_error(&self.path, e))
     }
 
-    /// The tasks with their line indexes. An invalid line is skipped, with a
-    /// warning the first time it is seen.
     pub fn tasks(&mut self) -> Vec<(usize, Task)> {
         let mut tasks = Vec::new();
         for l in 0..self.file.lines.len() {
@@ -118,7 +108,6 @@ impl Store {
         tasks
     }
 
-    /// Adds `@created(today)` unless present; the error is the first problem in the line.
     pub fn new_task(&self, line: &str) -> Result<String> {
         let task = parse_line(line).map_err(|e| e.to_string())?;
         if task.is_some_and(|t| t.created.is_some()) {
@@ -127,15 +116,12 @@ impl Store {
         Ok(with_token(line, "created", &self.today.to_string()))
     }
 
-    /// Finds the line index and status of one open task by line number or by a
-    /// substring of its description.
     fn resolve(&mut self, reference: &str) -> Result<(usize, Status)> {
         if reference.trim().is_empty() {
             return Err("empty reference".to_string());
         }
         if reference.bytes().all(|b| b.is_ascii_digit()) {
             let number = reference.parse::<usize>().ok();
-            // Leading zeros are dropped; digits too long for a usize stay as given.
             let shown = number.map_or_else(|| reference.to_string(), |n| n.to_string());
             let task = number
                 .and_then(|n| n.checked_sub(1))
@@ -175,8 +161,6 @@ impl Store {
         }
     }
 
-    /// Resolves every reference before anything is written; the same task twice is an error.
-    /// `check` returns the error text for a status the command cannot act on.
     pub fn resolve_all(
         &mut self,
         refs: &[String],

@@ -37,6 +37,5 @@ spec:
   ports:
     - name: immich-machine-learning-http
       protocol: TCP
-      # the server's default machine learning URL is http://immich-machine-learning:3003
       port: 3003
       targetPort: 3003

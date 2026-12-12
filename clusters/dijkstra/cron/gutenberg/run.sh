@@ -1,8 +1,4 @@
 #!/bin/sh
-# sync.sh + symlink.sh under an exclusive lock, so the weekly CronJob and the
-# boot-time sync (boot-sync.sh) never run at the same time. After a success the
-# kernel boot id (not namespaced, so it is the host's) is stored in
-# $STATE_DIR/boot_id; with SKIP_IF_SYNCED=1 nothing is done if it is unchanged.
 set -eu
 SCRIPTS_DIR="${SCRIPTS_DIR:-/scripts}"
 STATE_DIR="${STATE_DIR:-/data/.gutenberg-state}"

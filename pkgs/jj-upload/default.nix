@@ -8,8 +8,6 @@
   jw,
   forge,
 }:
-# Used through the jj aliases `upload` (`jj util exec -- jj-upload`), `sync`
-# (`jj util exec -- jj-upload sync`) and `stack` (`jj util exec -- jj-upload stack`).
 rustPlatform.buildRustPackage {
   pname = "jj-upload";
   version = "0.1.0";

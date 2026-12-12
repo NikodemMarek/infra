@@ -6,8 +6,6 @@
   name,
   command,
 }:
-# event handler: an event becomes a session message via `command`, which decides
-# whether and what to tell which session. The event text is untrusted: the command frames it.
 writeShellApplication {
   name = "event-handler-${name}";
   runtimeInputs = [coreutils];

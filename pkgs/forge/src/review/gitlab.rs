@@ -198,7 +198,6 @@ fn inline_notes(
     Ok(notes)
 }
 
-/// The (new_line, old_line) position of `line` on `side` in a unified diff, if the diff shows it.
 fn locate(diff: &str, side: Side, line: i64) -> Option<(Option<i64>, Option<i64>)> {
     let (mut old, mut new) = (0, 0);
     for l in diff.lines() {
@@ -234,15 +233,12 @@ fn locate(diff: &str, side: Side, line: i64) -> Option<(Option<i64>, Option<i64>
     None
 }
 
-/// Parses `o[,c] +n[,c] @@` (a hunk header without its `@@ -` prefix).
 fn hunk_start(header: &str) -> Option<(i64, i64)> {
     let (old, new) = header.split_once(" +")?;
     let first = |s: &str| -> Option<i64> { s.split([',', ' ']).next()?.parse().ok() };
     Some((first(old)?, first(new)?))
 }
 
-/// Keeps a leading `/` from running a quick action outside code blocks; a note with
-/// lines starting with `<` or `>>>` is escaped everywhere.
 fn escape(body: &str) -> String {
     let lines: Vec<&str> = body.split('\n').collect();
     let everywhere = lines
@@ -252,7 +248,6 @@ fn escape(body: &str) -> String {
     let mut i = 0;
     while i < lines.len() {
         if lines[i].starts_with("```") {
-            // GitLab's block regex ^```.+?\n```$ needs at least one character between the fences
             let start = i + if lines[i] == "```" { 2 } else { 1 };
             if let Some(offset) = lines.iter().skip(start).position(|l| *l == "```") {
                 let close = start + offset;

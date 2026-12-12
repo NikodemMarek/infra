@@ -1,5 +1,3 @@
-"""Verification of the gateway's signed commands."""
-
 import base64
 from dataclasses import dataclass
 

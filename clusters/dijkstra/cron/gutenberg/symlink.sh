@@ -1,10 +1,4 @@
 #!/bin/bash
-# Maintains $TARGET_DIR/<initial>/<author>[/<series>]/<title>.epub as relative
-# symlinks into $SOURCE_DIR. Full run if FULL=1 or $STATE_DIR/last-done is
-# missing, otherwise only the epubs whose ctime is newer than last-done (the
-# start time of the previous successful run).
-# $TARGET_DIR and $SOURCE_DIR must be siblings (the link targets assume it).
-# Failing to create single links is not fatal (logged, exit 1 at the end).
 set -eu
 SOURCE_DIR="${SOURCE_DIR:-/data/gutenberg}"
 TARGET_DIR="${TARGET_DIR:-/data/library}"
@@ -21,7 +15,6 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TARGET_DIR" "$STATE_DIR"
-# taken before listing, so files changing during this run are seen by the next one
 touch "$STATE_DIR/started"
 find "$TARGET_DIR" -xtype l -delete
 
@@ -34,10 +27,6 @@ fi
 BAD='[/\\:*"<>|]'
 SUFFIX='[[:space:]]+(Jr\.?|Sr\.?|I{1,3}|IV|VI{0,3})$'
 
-# clean and initial run with LC_ALL=C (byte-wise) so names match the existing links.
-
-# Sets CLEAN: $1 with control characters replaced by "." (as exiftool's text
-# output does), / \ : * " < > | removed and trimmed of whitespace.
 clean() {
 	local LC_ALL=C
 	local v="$1"
@@ -48,7 +37,6 @@ clean() {
 	CLEAN="$v"
 }
 
-# Sets INITIAL: upper-cased first byte of the author's surname, "#" if none.
 initial() {
 	local LC_ALL=C
 	local author="$1" cleaned surname
@@ -61,7 +49,6 @@ initial() {
 			cleaned="${author%"${BASH_REMATCH[0]}"}"
 		fi
 		shopt -u nocasematch
-		# last blank-separated field, like awk '{print $NF}'
 		cleaned="${cleaned%"${cleaned##*[![:blank:]]}"}"
 		surname="${cleaned##*[[:blank:]]}"
 	fi
@@ -70,10 +57,6 @@ initial() {
 	[[ -n "$INITIAL" ]] || INITIAL="#"
 }
 
-# Per batch one NUL-terminated stream: source, title, creator, series. NULs
-# because values may contain tabs/newlines; lists are joined with ", " like
-# exiftool -s3 does and NULs are dropped (jq cannot print them with
-# --raw-output0). Needs jq >= 1.7.
 JQ='def s: (if . == null then "" elif type == "array" then map(tostring) | join(", ") else tostring end)
         | explode | map(select(. != 0)) | if length == 0 then "" else implode end;
     .[] | (.SourceFile, (.Title | s), (.Creator | s), (.Series | s))'
@@ -84,7 +67,6 @@ errors=0
 if [[ "$total" -gt 0 ]]; then
 	split -l "$BATCH" "$TMP/all" "$TMP/batch."
 	for batch in "$TMP"/batch.*; do
-		# exiftool exits non-zero on unreadable files; those get "Unknown" below
 		exiftool -j -Title -Creator -Series -@ "$batch" >"$TMP/meta.json" || true
 		if [[ ! -s "$TMP/meta.json" ]]; then
 			echo "exiftool produced no output for $batch" >&2
@@ -137,7 +119,6 @@ if [[ "$total" -gt 0 ]]; then
 fi
 echo "processed $total epubs, (re)linked $created, $errors failed"
 
-# advanced even with failed links, so the next run does not redo everything
 mv "$STATE_DIR/started" "$STATE_DIR/last-done"
 if [[ "$errors" -gt 0 ]]; then
 	exit 1

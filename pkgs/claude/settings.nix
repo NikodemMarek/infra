@@ -1,6 +1,3 @@
-# Rendered to $CLAUDE_CONFIG_DIR/settings.json (a read-only link into the
-# store). In-session changes (/config, /theme, /plugin, ...) last only for the
-# session; change this file or `claude.extend { settings = ...; }` to persist.
 {
   permissions = import ./permissions.nix;
 
@@ -10,8 +7,6 @@
     refreshInterval = 30;
   };
 
-  # Built-in auto-memory stays off (knowledge lives in AGENTS.md and the knowledge file);
-  # both keys, so a wrong key name cannot leave it on.
   autoMemoryEnabled = false;
   disableClaudeAiConnectors = true;
   syncClaudeAiSkills = false;
@@ -24,7 +19,6 @@
 
   hooks = {
     SessionStart = [
-      # After a compaction the summary can drop the stack and session state the coordinator works from.
       {
         matcher = "compact";
         hooks = [
@@ -57,10 +51,6 @@
         ];
       }
     ];
-    # The session record status (jw session status) follows the hooks: busy on UserPromptSubmit and
-    # PostToolUse/PostToolUseFailure (back to work after a permission prompt), waiting on PermissionRequest, idle on Stop,
-    # SessionStart and the idle_prompt notification. Nothing marks a session's end: the status keeps its last activity.
-    # Outside busy it also records the estimated prompt cache expiry.
     PostToolUse = [
       {
         hooks = [
@@ -95,8 +85,6 @@
         ];
       }
     ];
-    # For sessions with a record (AGENT_SESSION) it sets the status to idle and posts claude.waiting (relayed to the
-    # supervisor by jw).
     Stop = [
       {
         hooks = [
@@ -158,7 +146,6 @@
     "rust-analyzer-lsp@claude-plugins-official" = true;
   };
 
-  # No AI attribution in commits or PRs (see CLAUDE.md); both keys, as with auto-memory.
   attribution = {
     commit = "";
     pr = "";
@@ -169,6 +156,5 @@
   theme = "dark";
   skipAutoPermissionPrompt = true;
   skipDangerousModePermissionPrompt = true;
-  # Bypass-mode sessions otherwise hold `jw msg` messages (no sender mode attested) for manual approval.
   crossSessionInbound = "accept";
 }

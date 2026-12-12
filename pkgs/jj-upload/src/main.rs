@@ -51,9 +51,9 @@ none), `not merged` (exit 1) or `unknown` (exit 2; the error goes to stderr). It
 inside the workspace: jj's global flags such as `-R` don't reach it, because it goes through \
 `util exec`.";
 
-/// Push a stack of jj changes as stacked merge/pull requests.
 #[derive(Parser)]
 #[command(
+    about = "Push a stack of jj changes as stacked merge/pull requests",
     bin_name = "jj upload",
     long_about = LONG_ABOUT,
     after_help = CONFIG_HELP,
@@ -62,22 +62,28 @@ inside the workspace: jj's global flags such as `-R` don't reach it, because it 
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
-    /// Changes to upload (default: trunk()..(@::) ~ (empty() & description(exact:"")))
+    #[arg(
+        help = "Changes to upload (default: trunk()..(@::) ~ (empty() & description(exact:\"\")))"
+    )]
     #[arg(short, long = "revisions", value_name = "REVSET")]
     revisions: Vec<String>,
-    /// Open new MRs as drafts
+    #[arg(help = "Open new MRs as drafts")]
     #[arg(long)]
     draft: bool,
-    /// Only print what would happen
+    #[arg(help = "Only print what would happen")]
     #[arg(short = 'n', long)]
     dry_run: bool,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Fetch, rebase onto trunk and pull MR titles and descriptions into the changes
+    #[command(
+        about = "Fetch, rebase onto trunk and pull MR titles and descriptions into the changes"
+    )]
     Sync,
-    /// `status` prints the state of each change; anything else is passed to `jj log -r stack()`
+    #[command(
+        about = "`status` prints the state of each change; anything else is passed to `jj log -r stack()`"
+    )]
     #[command(disable_help_flag = true)]
     Stack {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

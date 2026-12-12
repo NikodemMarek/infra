@@ -53,7 +53,6 @@
     ];
   };
 
-  # Sets the status of the session record (busy, idle, waiting); never fails.
   statusHook = shellHook {
     name = "claude-status-hook";
     src = ./status-hook.sh;
@@ -64,7 +63,6 @@
     ];
   };
 
-  # Stop hook: sets the status to idle and posts claude.waiting for the supervisor; never fails.
   stopHook = shellHook {
     name = "claude-stop-hook";
     src = ./stop-hook.sh;
@@ -76,7 +74,6 @@
     ];
   };
 
-  # Seeds the project MCP servers of a directory as disabled (no blocking approval dialog); never fails.
   mcpDefaults = shellHook {
     name = "claude-mcp-defaults";
     src = ./mcp-defaults.sh;

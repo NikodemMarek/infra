@@ -22,7 +22,6 @@
         ".local/share/fish"
         ".local/share/Steam"
 
-        # Hardcoded paths, can't be relocated
         ".java"
         ".factorio"
       ];

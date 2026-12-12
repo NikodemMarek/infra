@@ -12,12 +12,14 @@ use clap::{Parser, Subcommand};
 
 use store::Store;
 
-/// plan-review: show an HTML plan to the user in the browser, collect their feedback and send it back to the session.
-///
-/// publish snapshots the file as the next revision of its review and asks the user to open it (event review.requested).
-/// The session is $AGENT_SESSION.
 #[derive(Parser)]
 #[command(name = "plan-review")]
+#[command(
+    about = "plan-review: show an HTML plan to the user in the browser, collect their feedback and send it back to the session",
+    long_about = "plan-review: show an HTML plan to the user in the browser, collect their feedback and send it back to the session.
+
+publish snapshots the file as the next revision of its review and asks the user to open it (event review.requested). The session is $AGENT_SESSION."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -25,22 +27,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// publish an .html file (at most 2 MiB) as the next revision of its review
+    #[command(about = "publish an .html file (at most 2 MiB) as the next revision of its review")]
     Publish {
-        /// the plan, an .html file
+        #[arg(help = "the plan, an .html file")]
         file: PathBuf,
-        /// title shown to the user
+        #[arg(help = "title shown to the user")]
         title: String,
     },
-    /// turn a review.requested event on stdin into a desktop notification that opens the review (used by the event handler)
+    #[command(
+        about = "turn a review.requested event on stdin into a desktop notification that opens the review (used by the event handler)"
+    )]
     #[command(hide = true)]
     Intake,
-    /// turn a review.submitted event on stdin into the line for the session-message handler (used by the event handler)
+    #[command(
+        about = "turn a review.submitted event on stdin into the line for the session-message handler (used by the event handler)"
+    )]
     #[command(hide = true)]
     Notice,
-    /// list the reviews, newest first: URL, open or sent, session, revision, title
+    #[command(
+        about = "list the reviews, newest first: URL, open or sent, session, revision, title"
+    )]
     List,
-    /// serve the review pages and the API on 127.0.0.1:4388 (run by the plan-review container)
+    #[command(
+        about = "serve the review pages and the API on 127.0.0.1:4388 (run by the plan-review container)"
+    )]
     #[command(hide = true)]
     Serve,
 }

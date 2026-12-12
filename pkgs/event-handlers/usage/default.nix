@@ -5,11 +5,6 @@
   libnotify,
   jq,
 }:
-# event handler: a usage.updated event is kept as the latest Claude subscription usage in
-# $XDG_STATE_HOME/claude-usage.json (read by the first mate), and notifies when the usage is
-# limited and when a window crosses 80% / 95%, each once per window period. Events arrive stale and out
-# of order (idle sessions repeat old values): per window only a later resets_at replaces the stored one, the
-# same resets_at keeps the larger used_pct, so the file is also the notification state.
 writeShellApplication {
   name = "event-handler-usage";
   runtimeInputs = [
@@ -25,7 +20,6 @@ writeShellApplication {
     usage_file=$state/claude-usage.json
     mkdir -p "$state"
 
-    # handlers run concurrently
     exec 9>"$state/claude-usage.lock"
     flock 9
 

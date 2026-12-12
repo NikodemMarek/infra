@@ -4,7 +4,6 @@ use super::*;
 #[allow(clippy::duplicate_mod)]
 mod nats;
 
-// One test: it sets the process-wide AGENT_SESSION.
 #[test]
 fn track_worktree_behaviour() {
     let server = nats::NatsServer::start();

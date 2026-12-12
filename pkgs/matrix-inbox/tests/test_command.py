@@ -33,7 +33,7 @@ def run(
 
 
 def test_max_age() -> None:
-    assert handlers.MAX_AGE == 300
+    assert handlers.MAX_AGE_SECONDS == 300
 
 
 def test_started() -> None:

@@ -16,8 +16,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Overridden at build time with `--override-input` (host-switch, host-deploy,
-    # install-remote) by the directory `secrets-build` writes, see pkgs/secrets-build
     secrets = {
       url = "path:./secrets-stub";
       flake = false;
@@ -78,7 +76,6 @@
       import nixpkgs {
         inherit system;
         config.allowUnfree = true;
-        # additions last: its wrappers shadow (and wrap) the packages set by the others
         overlays = lib.attrValues (removeAttrs allOverlays ["additions"]) ++ [allOverlays.additions];
       });
   in {
@@ -88,8 +85,6 @@
     homeManagerModules = import ./modules/home;
 
     overlays = allOverlays;
-    # everything the additions overlay adds; flake packages must be derivations, so
-    # the jail function is left out; the event handlers are `.#event-handlers.<name>`
     packages =
       forEachSystem (pkgs:
         removeAttrs (builtins.intersectAttrs (allOverlays.additions pkgs pkgs) pkgs) ["jail"]);

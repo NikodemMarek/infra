@@ -35,8 +35,6 @@ pub(crate) fn done(store: &mut Store, refs: &[String], out: &mut String) -> Resu
     )
 }
 
-/// Applies `edit` to every referenced line and writes once; `check` is
-/// explained at `resolve_all`.
 fn set_state(
     store: &mut Store,
     refs: &[String],

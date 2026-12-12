@@ -21,7 +21,6 @@ python3Packages.buildPythonApplication {
   dependencies = [python3Packages.cryptography];
   nativeBuildInputs = [python3Packages.mypy];
 
-  # types are part of the build: a mypy --strict error fails it
   preBuild = ''
     MYPY_CACHE_DIR="$TMPDIR/mypy" mypy
   '';

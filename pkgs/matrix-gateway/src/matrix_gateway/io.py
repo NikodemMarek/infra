@@ -1,5 +1,3 @@
-"""The real Matrix client (urllib) and the real NATS calls (natscli subprocesses)."""
-
 import http.client
 import subprocess
 import urllib.error

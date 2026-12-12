@@ -18,24 +18,15 @@ use crate::workspace::{
 use crate::worktree;
 use crate::{PruneArgs, ReapArgs};
 
-/// Seconds a detached Claude session must have been idle to be reaped.
 const IDLE_LIMIT: f64 = 4.0 * 3600.0;
-/// Seconds a finished session must have been idle and detached to be stopped.
 const FINISHED_IDLE: u64 = 600;
-/// How long prune leaves a workspace alone after its last change.
 const PRUNE_AGE: Duration = Duration::from_secs(3600);
-/// How long reap leaves a workspace without a live session alone after its last change.
 const ORPHAN_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-/// How often reap goes through the workspaces without a live session.
 const ORPHAN_EVERY: Duration = Duration::from_secs(24 * 3600);
-/// The time the reaper works through the session records, so the run ends within its timeout.
 const REAP_DEADLINE: Duration = Duration::from_secs(600);
 
-/// (shpool session, Claude session id) of a stopped session.
 type Stopped = (String, String);
 
-/// A workspace that was kept, and why; the sessions stopped on the way are gone anyway. A loud reason is one worth
-/// logging when reaping.
 struct Kept {
     error: String,
     loud: bool,
@@ -63,7 +54,6 @@ fn loud(error: String) -> Kept {
     }
 }
 
-/// The first cap of items joined by "; ", and how many more there are.
 fn listed(items: &[String], cap: usize) -> String {
     let more = if items.len() > cap {
         format!(", ... (+{} more)", items.len() - cap)
@@ -73,8 +63,6 @@ fn listed(items: &[String], cap: usize) -> String {
     format!("{}{more}", items[..items.len().min(cap)].join("; "))
 }
 
-/// The shpool sessions of the Claude sessions in d if all are agent sessions idle for idle seconds in detached shpool
-/// sessions and nothing outside their sessions' processes uses d. The error says why not.
 fn check_claudes(d: &str, sessions: &[Claude], idle: u64) -> Result<Vec<String>, String> {
     let mine = session_procs(sessions, Path::new("/proc"));
     if mine.contains(&process::id()) {
@@ -112,7 +100,6 @@ fn check_claudes(d: &str, sessions: &[Claude], idle: u64) -> Result<Vec<String>,
     Ok(names.into_iter().map(str::to_string).collect())
 }
 
-/// Kills the shpool sessions and waits until nothing is using d.
 fn kill_shpool(d: &str, names: &[String]) -> Result<(), String> {
     for name in names {
         if !Shpool.kill(name)? {
@@ -131,7 +118,6 @@ fn kill_shpool(d: &str, names: &[String]) -> Result<(), String> {
     ))
 }
 
-/// Stops d's Claude shpool sessions if all are idle for at least idle seconds and detached.
 fn stop_sessions(d: &str, idle: u64) -> Result<Vec<Stopped>, String> {
     let sessions = claude_sessions(d);
     if sessions.is_empty() {
@@ -152,11 +138,6 @@ fn stop_sessions(d: &str, idle: u64) -> Result<Vec<Stopped>, String> {
         .collect())
 }
 
-/// Removes the workspace name of the repo at home if nothing would be lost with it, stopping its idle sessions; returns
-/// the stopped sessions. Nothing is lost when its work is on trunk or in a pushed remote bookmark, its MR is merged
-/// (`jj stack status`) or it is empty, and it holds no untracked or ignored files but build output. With merged_only (a
-/// live session's workspace, whose open MR is pushed) only a merged stack counts, and untracked files go after asking
-/// unless yes. With dry_run it returns before stopping sessions or removing anything.
 fn retire(
     home: &str,
     name: &str,
@@ -166,7 +147,6 @@ fn retire(
     dry_run: bool,
 ) -> Result<Vec<Stopped>, Kept> {
     let d = format!("{home}.agents/{name}");
-    // cheap: before the stack check, which can fetch
     if in_use(&d, &HashSet::new()) {
         let sessions = claude_sessions(&d);
         if sessions.is_empty() {
@@ -181,7 +161,6 @@ fn retire(
     {
         return Err(loud("files too large to snapshot".to_string()));
     }
-    // before the slow stack check, so a rewrite during it is caught later
     let before = jj
         .commit_id()
         .map_err(|e| loud(format!("couldn't read @: {e}")))?;
@@ -194,7 +173,6 @@ fn retire(
         )
     };
     if unpushed.as_ref().is_none_or(|u| !u.is_empty()) {
-        // a squash-merged MR leaves its commits unpushed, with the branch gone
         match jj.stack_merged() {
             Some(true) => {}
             Some(false) => {
@@ -207,7 +185,6 @@ fn retire(
         }
     }
     if !merged_only {
-        // ignored files such as keys exist nowhere else
         let lost =
             untracked_work(&d).map_err(|e| loud(format!("couldn't list untracked files: {e}")))?;
         if !lost.is_empty() {
@@ -217,7 +194,6 @@ fn retire(
     if dry_run {
         return Ok(vec![]);
     }
-    // before the kill: listing needs no snapshot
     let asked = if yes {
         vec![]
     } else {
@@ -242,12 +218,10 @@ fn remove_retired(
     yes: bool,
     asked: &[String],
 ) -> Result<(), Kept> {
-    // snapshots, and may wait for the user
     ask_lost(d, yes, true, asked)?;
     if jj.commit_id()? != before {
         return Err(kept("changed while removing"));
     }
-    // visible work that no workspace's or pushed history includes; only logged, this workspace's work is accounted for
     let heads = jj.heads_outside().unwrap_or_default();
     if !heads.is_empty() {
         eprintln!(
@@ -273,8 +247,6 @@ fn killed_note(killed: &[Stopped]) -> String {
     )
 }
 
-/// The sessions reap and prune leave alone: first mates and headless workers that are not done or reaped. A mate's repo
-/// has no work to merge, so its stack always reads as merged.
 fn kept_sessions(records: &[(String, Record)]) -> HashSet<String> {
     records
         .iter()
@@ -285,7 +257,6 @@ fn kept_sessions(records: &[(String, Record)]) -> HashSet<String> {
         .collect()
 }
 
-/// The workspaces (realpath) of the live sessions: records that are not done or reaped.
 fn live_workspaces(records: &[(String, Record)]) -> HashSet<PathBuf> {
     records
         .iter()
@@ -300,7 +271,6 @@ fn live_workspaces(records: &[(String, Record)]) -> HashSet<PathBuf> {
         .collect()
 }
 
-/// A workspace <repo>.agents/<name> that prune or reap may examine.
 struct Candidate {
     repo: String,
     home: String,
@@ -314,8 +284,6 @@ impl Candidate {
     }
 }
 
-/// The jj workspaces in the repos' <repo>.agents dirs, sorted, except those of kept sessions, those in skip and those
-/// modified within age.
 fn candidates(kept: &HashSet<String>, skip: &HashSet<PathBuf>, age: Duration) -> Vec<Candidate> {
     let mut found = vec![];
     for repo in repos() {
@@ -348,12 +316,10 @@ fn candidates(kept: &HashSet<String>, skip: &HashSet<PathBuf>, age: Duration) ->
     found
 }
 
-/// Fetches each repo once per run, when first asked: whether work is on a remote bookmark depends on them being current.
 #[derive(Default)]
 struct Fetched(HashMap<String, bool>);
 
 impl Fetched {
-    /// Whether the remote bookmarks of the repo at home are current; a failed fetch is reported once.
     fn ok(&mut self, home: &str) -> bool {
         *self.0.entry(home.to_string()).or_insert_with(|| {
             let ok = fetch(home);
@@ -365,11 +331,6 @@ impl Fetched {
     }
 }
 
-/// Removes the workspaces in which nothing would be lost (see retire: work on trunk or in a pushed bookmark, a merged
-/// MR, or none), not modified within the last hour; local-only work is kept and reported. A live session's workspace
-/// goes only once its MR is merged. Those in use go too if the only users are idle Claude sessions in detached shpool
-/// sessions, which are killed along with their background jobs. Directories jj cannot read (failing to load) are
-/// deleted only after asking once for all of them; with --yes they are kept, as they may hold unsnapshotted edits.
 pub fn cmd_prune(a: PruneArgs) -> Result<(), String> {
     let records = Records::open()?.load_all()?;
     let live = live_workspaces(&records);
@@ -378,7 +339,6 @@ pub fn cmd_prune(a: PruneArgs) -> Result<(), String> {
     for c in candidates(&kept_sessions(&records), &HashSet::new(), PRUNE_AGE) {
         let d = c.dir();
         if !c.loads && !in_use(&d, &HashSet::new()) {
-            // jj already said why
             if let Ok(known) = Jj::in_dir(&c.home).workspace_names() {
                 broken.push((c.repo, c.home, c.name, known));
             }
@@ -416,7 +376,6 @@ pub fn cmd_prune(a: PruneArgs) -> Result<(), String> {
         return Ok(());
     }
     if a.yes {
-        // they may hold unsnapshotted edits: only a person deletes them
         for (repo, _, name, _) in &broken {
             eprintln!("jw: kept {repo}.agents/{name}: jj can't load it; run jw prune interactively to delete");
         }
@@ -456,8 +415,6 @@ fn mark_record(name: &str, mut mark: impl FnMut(&mut Record)) {
     }
 }
 
-/// Drops the worktrees a done session created, except workspaces of session records (workspaces: realpath to session
-/// name) and those in use; gone ones are skipped. Stops dropping at the deadline.
 fn drop_worktrees(worktrees: &[String], workspaces: &HashMap<PathBuf, String>, deadline: Instant) {
     for d in worktrees {
         if !Path::new(d).is_absolute() || !Path::new(d).exists() {
@@ -494,7 +451,6 @@ fn removal(dry_run: bool) -> &'static str {
     }
 }
 
-/// The state of one reap run.
 struct Run {
     dry_run: bool,
     deadline: Instant,
@@ -502,8 +458,6 @@ struct Run {
     fetched: Fetched,
 }
 
-/// Stops and removes the workspace of the session record r if its work is finished; see cmd_reap. Returns the workspace
-/// if the record was eligible.
 fn reap_record(
     name: &str,
     r: &Record,
@@ -522,14 +476,12 @@ fn reap_record(
         basename(&home)
     );
     if done {
-        // before stopping anything; the record stays unreaped, to try again
         if !run.fetched.ok(&home) {
             return Some(path);
         }
         if !run.dry_run {
             match stop_sessions(&path, FINISHED_IDLE) {
                 Ok(killed) => report_stopped(&killed, &path, &mut run.seen),
-                // not idle and detached yet
                 Err(_) => return Some(path),
             }
             drop_worktrees(&r.worktrees, workspaces, run.deadline);
@@ -566,7 +518,6 @@ fn reap_record(
         }
         Err(e) => {
             report_stopped(&e.killed, &path, &mut run.seen);
-            // other reasons: still waiting or not ready
             if e.loud {
                 eprintln!("jw: {name}: {}", e.error);
             }
@@ -595,10 +546,6 @@ fn stamp_orphans() {
     }
 }
 
-/// Removes the workspaces that are not in skip (the live sessions' and those of records) and are untouched for
-/// ORPHAN_AGE, if nothing would be lost; only loud reasons are printed. The isolated agents' workspaces (`jw hook
-/// create`) are dropped through the hook registry instead, and left alone in a dry run. Returns false if it ran out of
-/// time.
 fn reap_orphans(skip: &HashSet<PathBuf>, kept: &HashSet<String>, run: &mut Run) -> bool {
     for c in candidates(kept, skip, ORPHAN_AGE) {
         if !c.loads {
@@ -635,14 +582,11 @@ fn reap_orphans(skip: &HashSet<PathBuf>, kept: &HashSet<String>, run: &mut Run) 
 }
 
 fn stuck(c: &Claude) -> bool {
-    // a session waiting on a permission prompt holds its MR's lock, so later events only queue
     c.status.as_deref() == Some("idle")
         || (c.status.as_deref() == Some("waiting")
             && c.waiting_for.as_deref() == Some("permission prompt"))
 }
 
-/// (shpool session, working directory, Claude session id) of the detached shpool sessions whose Claudes are all idle
-/// (or stuck on a permission prompt) for IDLE_LIMIT, sorted by name; the sessions in kept are never listed.
 fn idle_sessions(
     claudes: &[Claude],
     state: &HashMap<String, String>,
@@ -683,14 +627,6 @@ fn prune_records(store: &Records) {
     }
 }
 
-/// Stops the sessions whose work is finished (`jw done`, or their MRs are merged) once they are idle for
-/// FINISHED_IDLE and detached, and removes their workspaces unless local-only work would be lost (see retire; a session
-/// not done only once its MRs are merged); a session that ran `jw done` also loses the worktrees it created
-/// (`jw hook create`) that hold no work. A session whose MRs got merged is first asked to wrap up by `jw poll`. Then,
-/// at most once a day, removes the same way the workspaces without a live session record that are untouched for
-/// ORPHAN_AGE. Then stops the detached Claude shpool sessions idle for IDLE_LIMIT, whose workspaces stay. Last deletes
-/// the session records untouched for 7 days (`pruned NAME`). With --dry-run it snapshots and fetches, then only prints
-/// `would remove` for the workspaces that would go (the daily limit does not apply).
 pub fn cmd_reap(a: ReapArgs) -> Result<(), String> {
     let lock_path = format!("{}/jw-reap.lock", runtime_dir());
     let lock = OpenOptions::new()
@@ -730,7 +666,6 @@ pub fn cmd_reap(a: ReapArgs) -> Result<(), String> {
         seen: HashSet::new(),
         fetched: Fetched::default(),
     };
-    // not examined twice in one run
     let mut skip = live_workspaces(&records);
     for (i, (name, record)) in records.iter().enumerate() {
         if Instant::now() > run.deadline {

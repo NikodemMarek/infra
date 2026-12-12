@@ -24,7 +24,6 @@ use crate::workspace::{
 };
 use crate::{AgentArgs, AttachArgs, ResumeArgs};
 
-/// The word quoted for a POSIX shell, as shlex.quote does.
 pub fn sh_quote(word: &str) -> String {
     let safe = |b: u8| b.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&b);
     if !word.is_empty() && word.bytes().all(safe) {
@@ -34,11 +33,6 @@ pub fn sh_quote(word: &str) -> String {
     }
 }
 
-/// The environment without the variables that tie a session to the caller's own (repo key, nested-claude
-/// marker). CLAUDE_CODE_* from a calling Claude (session id, child marker, messaging socket) would make the new Claude
-/// a child of the caller: it writes into the caller's transcript and never registers, so jw msg cannot reach it.
-/// CLAUDE_CONFIG_DIR is dropped too: claude-mate sets its own, which a session started from the mate must not inherit
-/// (the claude wrapper defaults to the coordinator's).
 fn agent_env() -> BTreeMap<String, String> {
     const DROP: [&str; 8] = [
         "CLAUDECODE",
@@ -60,7 +54,6 @@ pub fn runtime_dir() -> String {
     env::var("XDG_RUNTIME_DIR")
         .ok()
         .filter(|dir| !dir.is_empty())
-        // SAFETY: getuid has no preconditions
         .unwrap_or_else(|| format!("/run/user/{}", unsafe { libc::getuid() }))
 }
 
@@ -91,7 +84,6 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
             }
         })
         .transpose()?;
-    // clap drops a leading `--`; after it everything is the prompt, even a first word naming a repo
     let argv: Vec<String> = env::args().collect();
     let literal = argv
         .iter()
@@ -133,7 +125,6 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
             }
             let home = match locate() {
                 Ok((_, home)) => home,
-                // not in a repo: the task's first word if it names one, else pick
                 Err(_) => pick_for(&args.join(" "))?,
             };
             (home, args)
@@ -153,8 +144,6 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     }
 }
 
-/// Starts a headless worker on the prompt in a new workspace of the repo at home: no shpool session, its turns run as
-/// a unit (see worker.rs). The prompt is its first message.
 fn start_headless(
     home: &str,
     revision: Option<String>,
@@ -187,7 +176,6 @@ fn start_headless(
         name
     };
     if let Err(e) = worker::deliver(&name, &text) {
-        // reap retires the workspace of a done record
         let marked = records.update(&name, |r| {
             r.status = Some("done".to_string());
             r.status_at = Some(now());
@@ -203,7 +191,6 @@ fn start_headless(
     Ok(())
 }
 
-/// Starts Claude on the prompt in a new workspace of the repo at home (a first mate if mate).
 fn start_agent(
     home: &str,
     detach: bool,
@@ -214,11 +201,9 @@ fn start_agent(
     ask_permissions: bool,
 ) -> Result<(), String> {
     let revision = revision.filter(|r| !r.is_empty());
-    // the default trunk() is resolved in home without a snapshot
     let resolve_in = revision.as_ref().and_then(|_| resolve_dir(home));
     fetch_or_continue(home);
     let text = prompt.join(" ");
-    // one argument after `--`: claude takes a single prompt, and neither a first word like `update` nor a leading `-` is parsed
     let args: Vec<&str> = if prompt.is_empty() {
         vec![]
     } else {
@@ -240,7 +225,6 @@ fn start_agent(
     )
 }
 
-/// The repo for a task outside a repo: the one the task starts with, else a picked one.
 fn pick_for(task: &str) -> Result<String, String> {
     let named = task
         .split_whitespace()
@@ -255,17 +239,12 @@ fn pick_for(task: &str) -> Result<String, String> {
     repo_home(None)
 }
 
-/// How launch names the session.
 #[derive(Clone, Copy)]
 enum Naming<'a> {
-    /// s-<time>
     New,
-    /// That name if no shpool session has it, else s-<time>; an existing record of the name only gets its workspace
-    /// updated.
     Resume(&'a str),
 }
 
-/// The lock under which names are picked and taken (session started or record written); held until dropped.
 fn naming_lock(rundir: &str) -> Result<fs::File, String> {
     let lock_path = format!("{rundir}/jw-agent.lock");
     let lock = OpenOptions::new()
@@ -278,7 +257,6 @@ fn naming_lock(rundir: &str) -> Result<fs::File, String> {
     Ok(lock)
 }
 
-/// s-<time>, with a suffix while the name is in use or the repo at home has a workspace of it.
 fn fresh_name(home: &str, in_use: impl Fn(&str) -> Result<bool, String>) -> Result<String, String> {
     let base = Local::now().format("s-%m%d-%H%M%S").to_string();
     let mut name = base.clone();
@@ -290,8 +268,6 @@ fn fresh_name(home: &str, in_use: impl Fn(&str) -> Result<bool, String>) -> Resu
     Ok(name)
 }
 
-/// The words of a claude command line: the first mate runs claude-mate (its own config dir and role prompt); bypass
-/// mode unless ask_permissions.
 fn claude_argv(mate: bool, ask_permissions: bool, args: &[&str]) -> Vec<String> {
     let mut argv = vec![if mate { "claude-mate" } else { "claude" }.to_string()];
     if !ask_permissions {
@@ -304,12 +280,6 @@ fn claude_argv(mate: bool, ask_permissions: bool, args: &[&str]) -> Vec<String> 
     argv
 }
 
-/// Runs claude with args in a new shpool session of the repo at home, with a record titled after text, and attaches to
-/// it unless detach. make_dir(name) returns the directory to run in; it is called under the lock, once the name is
-/// chosen. The name is the session's identity: AGENT_SESSION, the record name and the shpool session name are equal,
-/// and jw finds a live Claude's shpool session by its AGENT_SESSION. reports_to is the session the new record names as
-/// its supervisor. A first mate (mate) runs claude-mate, has the record kind MATE_KIND and no shpool ttl. Claude runs in
-/// bypass mode unless ask_permissions, which the record keeps.
 #[allow(clippy::too_many_arguments)]
 fn launch(
     home: &str,
@@ -347,10 +317,8 @@ fn launch(
         if mate {
             fields.kind = Some(MATE_KIND.to_string());
         }
-        // a failure to write the record must not stop the session
         let recorded = records.update(&name, |r| {
             r.merge(fields.clone());
-            // a (re)started session is not finished
             r.clear_marks();
             r.ask_permissions = ask_permissions;
             true
@@ -366,7 +334,6 @@ fn launch(
         )?;
         let started = Shpool.start(&name, &dir, &job, (!mate).then_some("1d"));
         if !matches!(started, Ok(true)) {
-            // the script removes the file when it starts; the empty workspace is left for `jw prune`
             let _ = fs::remove_file(&job);
             return Err(match started {
                 Err(e) => e,
@@ -380,9 +347,6 @@ fn launch(
         eprintln!("jw attach {name}");
         return Ok(());
     }
-    // if claude has exited, attach would silently create a plain shell session under this name; checking narrows the
-    // race, it doesn't close it
-    // the daemon can still count the exited `attach -b` client as attached for a moment, and refuses a second one then
     let deadline = Instant::now() + Duration::from_secs(5);
     let state = loop {
         let state = Shpool.list()?.get(&name).cloned();
@@ -398,12 +362,9 @@ fn launch(
     Err(Shpool.attach(&name))
 }
 
-/// Writes the 0600 script that sets up the session's environment and runs argv; the environment and the prompt go only
-/// into this file: shpool does not pass on the client's environment, and its -c is split like shell words.
 fn write_job(rundir: &str, name: &str, dir: &str, argv: &[String]) -> Result<String, String> {
     let mut env = agent_env();
     env.insert("AGENT_SESSION".to_string(), name.to_string());
-    // started from a service (task.new) there is no terminal env, and claude falls back to no colors
     if env.get("TERM").map_or("dumb", String::as_str) == "dumb" {
         env.insert("TERM".to_string(), "xterm-256color".to_string());
     }
@@ -420,11 +381,9 @@ fn write_job(rundir: &str, name: &str, dir: &str, argv: &[String]) -> Result<Str
         .filter(|(k, _)| is_var(k.as_str()))
         .map(|(k, v)| format!("export {k}={}", sh_quote(v)))
         .collect();
-    // after the exports: PATH is set now
     lines.push(r#"rm -f -- "$0""#.to_string());
     lines.push(format!("cd -- {} || exit 1", sh_quote(dir)));
     let words: Vec<String> = argv.iter().map(|w| sh_quote(w)).collect();
-    // also unloads an inherited direnv env
     lines.push(format!("exec direnv exec . {}", words.join(" ")));
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -440,7 +399,6 @@ fn write_job(rundir: &str, name: &str, dir: &str, argv: &[String]) -> Result<Str
     Ok(path)
 }
 
-/// The directory name under projects/ that the claude wrapper (__claude_project) gives the repo at home.
 fn project_key(home: &str) -> Result<String, String> {
     let key: String = home
         .chars()
@@ -456,7 +414,6 @@ fn project_key(home: &str) -> Result<String, String> {
     Ok(format!("{}-{crc}", &key[key.len() - 50..]))
 }
 
-/// The text of a transcript's user entry (whitespace collapsed), empty for tool results.
 fn user_text(entry: &Map<String, Value>) -> String {
     let text = match entry.get("message").and_then(|m| m.get("content")) {
         Some(Value::String(text)) => text.clone(),
@@ -470,8 +427,6 @@ fn user_text(entry: &Map<String, Value>) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The root of the workspace of the repo at home that directory cwd is in, by string so that deleted directories work;
-/// None outside the repo.
 fn workspace_root(cwd: &str, home: &str) -> Option<String> {
     let agents = format!("{home}.agents/");
     if let Some(rest) = cwd.strip_prefix(&agents) {
@@ -481,8 +436,6 @@ fn workspace_root(cwd: &str, home: &str) -> Option<String> {
     (cwd == home || cwd.starts_with(&format!("{home}/"))).then(|| home.to_string())
 }
 
-/// (root of the last workspace of the repo at home it worked in, title) of the transcript, None if it has no user
-/// message or workspace.
 fn transcript(path: &str, home: &str) -> Option<(String, String)> {
     let data = fs::read(path).ok()?;
     let (mut root, mut ai, mut custom) = (None, None, None);
@@ -527,8 +480,6 @@ struct Row {
     title: String,
 }
 
-/// The repo's transcripts newest first, without the live ones if skip_live; only those whose last workspace is
-/// workspace if given, only the newest one if newest_only.
 fn resume_rows(
     home: &str,
     newest_only: bool,
@@ -586,7 +537,6 @@ fn resume_rows(
     Ok(rows)
 }
 
-/// The id of the newest Claude transcript of the repo home whose last workspace is workspace.
 pub(crate) fn latest_transcript(home: &str, workspace: &str) -> Result<Option<String>, String> {
     Ok(resume_rows(home, true, Some(workspace), false)?
         .into_iter()
@@ -594,7 +544,6 @@ pub(crate) fn latest_transcript(home: &str, workspace: &str) -> Result<Option<St
         .map(|row| row.id))
 }
 
-/// (home, workspace) of the record of session name; the repo comes from the workspace path if it is gone.
 pub(crate) fn session_repo(name: &str) -> Result<(String, String), String> {
     let record = Records::open()?
         .read(name)?
@@ -720,7 +669,6 @@ pub fn cmd_mate() -> Result<(), String> {
     start_agent(&home, false, None, &[], None, true, false)
 }
 
-/// The session called prefix, else the only one starting with it.
 fn match_session(names: &[&String], prefix: &str) -> Result<String, String> {
     if names.iter().any(|n| *n == prefix) {
         return Ok(prefix.to_string());
@@ -745,8 +693,6 @@ fn match_session(names: &[&String], prefix: &str) -> Result<String, String> {
     }
 }
 
-/// fzf lines name, workspace (repo/name, else the directory), shpool state of the sessions in found ({session:
-/// directory of its Claude}) that shpool has (state); those of the repo `current` first.
 fn session_rows(
     found: &BTreeMap<String, String>,
     state: &HashMap<String, String>,
@@ -783,7 +729,6 @@ pub fn cmd_attach(a: AttachArgs) -> Result<(), String> {
     let state = Shpool.list()?;
     let name = a.name.filter(|n| !n.is_empty());
     if let Some(name) = &name {
-        // also right after `jw agent -d`, before claude has registered its session
         if state.contains_key(name) {
             return Err(Shpool.attach(name));
         }

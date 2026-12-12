@@ -476,8 +476,6 @@ fn status_finds_mr_through_recent_list_without_local_bookmark() {
     );
 }
 
-// Commit on the remote branch behind jj's back (a forge "apply suggestion"):
-// `file` is set to `content` in the tree of `parent`. Returns the new id.
 fn remote_commit(e: &Env, branch: &str, parent: &str, file: &str, content: &str) -> String {
     let git = |args: &[&str], stdin: Option<&str>, index: &std::path::Path| {
         use std::io::Write;

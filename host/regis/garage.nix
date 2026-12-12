@@ -130,15 +130,12 @@ in {
   };
   users.groups.garage = {};
 
-  # The S3 and web ports are not opened in the firewall: they are reachable only over the
-  # trusted tailscale0 and cni0 interfaces, the LAN is blocked.
   services.garage = {
     enable = true;
     package = pkgs.garage_2;
     settings = {
       metadata_dir = "/mnt/garage/meta";
       data_dir = "/mnt/garage/data";
-      # Single-node LMDB can corrupt on an unclean shutdown
       metadata_auto_snapshot_interval = "6h";
       replication_factor = 1;
       rpc_bind_addr = "127.0.0.1:3901";
@@ -156,11 +153,7 @@ in {
   };
 
   systemd = {
-    # A static user, so the secret and the dataset can be owned by it
     services.garage = {
-      # The fstab mount of tank/garage races zfs-mount.service at boot and loses
-      # (the dataset ends up mounted anyway), so RequiresMountsFor would fail
-      # garage. Wait for zfs-mount instead and refuse to start on the bare root.
       after = ["zfs-mount.service"];
       wants = ["zfs-mount.service"];
       serviceConfig = {

@@ -1,5 +1,3 @@
-"""The relay: Matrix room commands to NATS and NATS requests to Matrix posts."""
-
 import logging
 from typing import Protocol
 
@@ -24,11 +22,11 @@ log = logging.getLogger("matrix_gateway")
 
 
 class MatrixError(Exception):
-    """Transient (incl. 429)."""
+    pass
 
 
 class Fatal(Exception):
-    """HTTP 401/403: the caller exits 1."""
+    pass
 
 
 class BusError(Exception):

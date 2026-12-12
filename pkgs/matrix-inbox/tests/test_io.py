@@ -67,7 +67,6 @@ def test_seen_unwritable_location_raises_oserror(tmp_path: Path) -> None:
 
 
 def install_stub(directory: Path, body: str, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An `event-handler-task` first on PATH: records its stdin to `stdin.txt` next to it, then runs `body` (python)."""
     directory.mkdir(parents=True, exist_ok=True)
     record = directory / "stdin.txt"
     script = directory / "event-handler-task"

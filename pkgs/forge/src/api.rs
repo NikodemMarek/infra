@@ -12,7 +12,6 @@ pub struct Api {
 }
 
 impl Api {
-    /// Fails without any `api` call when gh / glab has no credential for the host.
     pub fn connect(target: &Target) -> Result<Api> {
         let host = target.host.as_str();
         let ok = match target.kind {
@@ -45,7 +44,6 @@ impl Api {
         Ok(run(&args, true)?.stdout)
     }
 
-    /// glab only: `--paginate --output ndjson` prints one array element per line.
     pub fn get_ndjson<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
         let out = run(
             &[

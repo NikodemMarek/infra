@@ -16,13 +16,9 @@ const BUSY_WAIT: Duration = Duration::from_secs(5);
 const BUSY: &str = "session records are busy";
 const RESULT_TEXT_MAX: usize = 262144;
 const TRUNCATED: &str = "\n[truncated]";
-/// TRUNCATED as the JSON of a string escapes it.
 const TRUNCATED_JSON_LEN: usize = TRUNCATED.len() + 1;
-/// The record kind of a first mate (`jw mate`): `jw reap` never stops it and pruning keeps its record.
 pub const MATE_KIND: &str = "mate";
 
-/// What the poller knows of one MR: the commit whose failed pipeline it reported, and the keys of the comments it has
-/// seen (empty: baselined).
 #[derive(Default, Serialize, Clone, Debug, PartialEq)]
 pub struct MrMark {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -30,7 +26,6 @@ pub struct MrMark {
     pub seen: Vec<String>,
 }
 
-/// How a headless worker's turn ended.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum ResultKind {
@@ -38,7 +33,6 @@ pub enum ResultKind {
     Died,
 }
 
-/// The result of one turn of a headless worker, a numbered entry kept until the supervisor acks it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct TurnResult {
     pub seq: u64,
@@ -51,8 +45,6 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// The record of an agent session. Records written by older versions are read field by field: a field of
-/// the wrong type is ignored, not the record.
 #[derive(Default, Serialize, Clone)]
 pub struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,20 +55,16 @@ pub struct Record {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The session this one reports to; none: the user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reports_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mrs: Vec<String>,
-    /// The MRs of mrs the session was told are merged.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub merged_mrs: Vec<String>,
-    /// Workspaces the session created (`jw hook create`); `jw reap` drops them once it is done.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub worktrees: Vec<String>,
-    /// The poller's mark per MR url.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mr_marks: BTreeMap<String, MrMark>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,16 +79,12 @@ pub struct Record {
     pub notified: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaped: Option<f64>,
-    /// A headless worker: each turn is one `claude -p` run.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub headless: bool,
-    /// Claude runs without bypass mode: a headless turn denies what needs a prompt, an interactive session asks.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ask_permissions: bool,
-    /// result_seq when the open turn started; a turn is open iff this equals Some(result_seq).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_base: Option<u64>,
-    /// How many results the session has written.
     #[serde(skip_serializing_if = "is_zero")]
     pub result_seq: u64,
 }
@@ -185,18 +169,15 @@ impl Record {
         })
     }
 
-    /// Whether the session outlives its process: a mate or a headless worker.
     pub fn long_lived(&self) -> bool {
         self.kind.as_deref() == Some(MATE_KIND) || self.headless
     }
 
-    /// Whether the session is not done and has an MR it wasn't told is merged.
     pub fn awaits_merge(&self) -> bool {
         self.status.as_deref() != Some("done")
             && self.mrs.iter().any(|mr| !self.merged_mrs.contains(mr))
     }
 
-    /// Takes the fields other has set.
     pub fn merge(&mut self, other: Record) {
         self.kind = other.kind.or(self.kind.take());
         self.workspace = other.workspace.or(self.workspace.take());
@@ -206,7 +187,6 @@ impl Record {
         self.url = other.url.or(self.url.take());
     }
 
-    /// Drops what says whether the session is finished and reaped; a new session start does.
     pub fn clear_marks(&mut self) {
         self.status = None;
         self.status_at = None;
@@ -220,7 +200,6 @@ impl Record {
 
 const WRITE_FAILED: &str = "cannot write the session record: ";
 
-/// The message of a failed record update for callers that only warn: every kind of error says the record was not written.
 pub fn write_error(e: &str) -> String {
     if e.starts_with(WRITE_FAILED) {
         e.to_string()
@@ -229,7 +208,6 @@ pub fn write_error(e: &str) -> String {
     }
 }
 
-/// A name that is a KV key whose `<name>.*` subjects are exactly the entries of this session.
 pub fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
@@ -252,7 +230,6 @@ pub fn now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// The record in a stored value, None if it is too large or not a JSON object.
 fn parse_record(data: &[u8]) -> Option<Record> {
     if data.len() > RECORD_MAX {
         return None;
@@ -278,7 +255,6 @@ fn turn_result(seq: u64, kind: ResultKind, text: &str) -> Result<TurnResult, ser
     Ok(result)
 }
 
-/// The bytes a character takes in a JSON string.
 fn json_len(c: char) -> usize {
     match c {
         '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
@@ -287,7 +263,6 @@ fn json_len(c: char) -> usize {
     }
 }
 
-/// text cut to RESULT_TEXT_MAX characters and to room bytes of JSON, marked when it was cut.
 fn clip_result_text(text: &str, room: usize) -> String {
     let fits = text.chars().count() <= RESULT_TEXT_MAX
         && text.chars().map(json_len).sum::<usize>() <= room;
@@ -310,17 +285,13 @@ fn clip_result_text(text: &str, room: usize) -> String {
     format!("{}{TRUNCATED}", &text[..end])
 }
 
-/// The outcome of one attempt to write a result.
 enum Attempt {
     Done(Option<u64>),
-    /// The record or the result number changed meanwhile.
     Retry,
 }
 
-/// The connection of this process, shared by every `Records::open`.
 static SHARED_KV: Mutex<Option<Arc<Kv>>> = Mutex::new(None);
 
-/// The session records and results, and the queues of the headless workers, in NATS KV.
 pub struct Records {
     kv: Arc<Kv>,
 }
@@ -336,14 +307,12 @@ impl Records {
         Ok(records)
     }
 
-    /// Records on a fresh connection to the NATS server at url.
     pub fn connect(url: &str) -> Result<Records, String> {
         Ok(Records {
             kv: Arc::new(Kv::connect(url)?),
         })
     }
 
-    /// The record of session name, None if it is missing or not a small JSON object.
     pub fn read(&self, name: &str) -> Result<Option<Record>, String> {
         if !valid_name(name) {
             return Ok(None);
@@ -354,7 +323,6 @@ impl Records {
             .and_then(|e| parse_record(&e.value)))
     }
 
-    /// The records, sorted by name.
     pub fn load_all(&self) -> Result<Vec<(String, Record)>, String> {
         let mut records = vec![];
         for key in self.kv.keys(Bucket::Sessions)? {
@@ -368,7 +336,6 @@ impl Records {
         Ok(records)
     }
 
-    /// Writes record as the value of session name: created if revision is None, else replacing that revision.
     fn save(&self, name: &str, record: &Record, revision: Option<u64>) -> Result<u64, KvError> {
         let json = serde_json::to_vec(record).map_err(|e| KvError::Other(e.to_string()))?;
         if json.len() > RECORD_MAX {
@@ -382,9 +349,6 @@ impl Records {
         }
     }
 
-    /// Calls change on the record of session name (empty if there is none) and writes it unless that returns false;
-    /// returns the record. A concurrent write reruns change on the new record, for up to BUSY_WAIT, so change must have
-    /// no side effects beyond what it captures.
     pub fn update(
         &self,
         name: &str,
@@ -412,9 +376,6 @@ impl Records {
         }
     }
 
-    /// Deletes the records untouched for RECORD_DAYS before now, except those of a mate or headless worker that is not
-    /// reaped and those of a session still waiting for its MRs to merge, with the results and queue of a deleted
-    /// record; calls on_pruned with each name once it is deleted.
     pub fn prune(&self, now: f64, mut on_pruned: impl FnMut(&str)) -> Result<(), String> {
         let cutoff = now - (RECORD_DAYS * 86400) as f64;
         for key in self.kv.keys(Bucket::Sessions)? {
@@ -449,8 +410,6 @@ impl Records {
         }
     }
 
-    /// Records the state of session name and when its prompt cache goes cold (None: unknown, removed); a done session
-    /// keeps its status, and an unchanged record is not rewritten.
     pub fn set_status(
         &self,
         name: &str,
@@ -476,11 +435,6 @@ impl Records {
         .map(|_| ())
     }
 
-    /// If guard (which may change the record) returns true, writes the next numbered result of session name, saves the
-    /// record with the turn closed and returns the number; false: nothing is written. The result is created first and
-    /// deleted again if the record changed meanwhile (a result left by an earlier attempt is reused, and deleted only
-    /// if guard returns false); a concurrent write reruns guard for up to BUSY_WAIT, so guard
-    /// must have no side effects beyond what it captures.
     pub fn write_result(
         &self,
         name: &str,
@@ -547,7 +501,6 @@ impl Records {
                 drop_created();
                 Ok(Attempt::Retry)
             }
-            // a lost reply: if the record points at our result, the write landed
             Err(KvError::Other(e)) => match self.read(name) {
                 Ok(Some(saved)) if saved.result_seq == seq => Ok(Attempt::Done(Some(seq))),
                 Ok(_) => {
@@ -559,8 +512,6 @@ impl Records {
         }
     }
 
-    /// The highest result of session name above the saved result_seq if it already holds this kind and text: an
-    /// earlier create whose reply was lost, which the retry reuses instead of writing a duplicate.
     fn written_result(
         &self,
         name: &str,
@@ -586,7 +537,6 @@ impl Records {
             .map(|_| seq))
     }
 
-    /// The numbers of the unacked results of every session, ascending: the numeric result keys are the source of truth.
     pub fn unacked(&self) -> Result<BTreeMap<String, Vec<u64>>, String> {
         let mut unacked: BTreeMap<String, Vec<u64>> = BTreeMap::new();
         for key in self.kv.keys(Bucket::Results)? {
@@ -602,18 +552,15 @@ impl Records {
         Ok(unacked)
     }
 
-    /// The numbers of the unacked results of session name, ascending.
     pub fn result_seqs(&self, name: &str) -> Result<Vec<u64>, String> {
         Ok(self.unacked()?.remove(name).unwrap_or_default())
     }
 
-    /// The highest result number of session name: a result created before its record was saved counts.
     fn last_seq(&self, name: &str, record: &Record) -> Result<u64, String> {
         let stored = self.result_seqs(name)?.last().copied().unwrap_or_default();
         Ok(record.result_seq.max(stored))
     }
 
-    /// The unacked results of session name, by number; an unreadable one is reported on stderr and skipped.
     pub fn results(&self, name: &str) -> Result<Vec<TurnResult>, String> {
         let mut results = vec![];
         for seq in self.result_seqs(name)? {
@@ -628,7 +575,6 @@ impl Records {
         Ok(results)
     }
 
-    /// Deletes the results of session name up to seq; a seq beyond the last result fails.
     pub fn ack(&self, name: &str, seq: u64) -> Result<(), String> {
         let record = self
             .read(name)?
@@ -645,7 +591,6 @@ impl Records {
     }
 }
 
-/// A message queued for a headless worker; revision is that of its queue entry.
 pub struct Queued {
     pub id: String,
     pub text: String,
@@ -663,11 +608,7 @@ fn queue_id() -> String {
     format!("{nanos:020}-{}", process::id())
 }
 
-/// The queue of a worker: an entry is created holding the message, a turn claims it by rewriting it at the revision it
-/// listed and deletes it after the turn; a sender that gives up cancels it by blanking it at its revision. Either
-/// rewrite invalidates the other's revision, so exactly one of them wins.
 impl Records {
-    /// Queues text for worker name; returns the id and revision of the entry.
     pub fn enqueue(&self, name: &str, text: &str) -> Result<(String, u64), String> {
         let fail = |e: &str| format!("cannot queue the message for {name}: {e}");
         if text.is_empty() {
@@ -691,7 +632,6 @@ impl Records {
         }
     }
 
-    /// The messages queued for worker name by id; cancelled entries are left out.
     pub fn queued(&self, name: &str) -> Result<Vec<Queued>, String> {
         let prefix = format!("{name}.");
         let mut queued = vec![];
@@ -713,7 +653,6 @@ impl Records {
         Ok(queued)
     }
 
-    /// Takes the message q for a turn; false if it was cancelled or claimed meanwhile.
     pub fn claim(&self, name: &str, q: &Queued) -> Result<bool, String> {
         let key = queue_key(name, &q.id);
         match self
@@ -726,7 +665,6 @@ impl Records {
         }
     }
 
-    /// Withdraws the message id enqueued at revision; false if a turn claimed it.
     pub fn cancel(&self, name: &str, id: &str, revision: u64) -> Result<bool, String> {
         let key = queue_key(name, id);
         match self.kv.update(Bucket::Queue, &key, b"", revision) {
@@ -739,7 +677,6 @@ impl Records {
         }
     }
 
-    /// Deletes the message id of worker name.
     pub fn dequeue(&self, name: &str, id: &str) -> Result<(), String> {
         self.kv.purge(Bucket::Queue, &queue_key(name, id))
     }

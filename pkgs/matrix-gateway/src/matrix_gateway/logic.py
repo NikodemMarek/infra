@@ -1,5 +1,3 @@
-"""Pure logic: the wire format, what to post for a request and how to seal a command."""
-
 import base64
 import re
 import unicodedata
@@ -69,7 +67,6 @@ def content(send: Send) -> Obj:
             "body": body,
             "m.relates_to": {"m.in_reply_to": {"event_id": send.reply_to}},
         }
-    # m.text, not m.notice: Element's default push rules mute notices, and posts (mail, alerts) must notify
     return {"msgtype": "m.text", "body": body}
 
 

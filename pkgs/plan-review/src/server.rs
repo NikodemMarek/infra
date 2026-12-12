@@ -43,7 +43,6 @@ impl Response {
             headers: vec![
                 header("Content-Type", content_type),
                 header("Cache-Control", "no-store"),
-                // not no-referrer: that sends Origin: null, which fails the POST origin check
                 header("Referrer-Policy", "same-origin"),
                 header("X-Content-Type-Options", "nosniff"),
             ],
@@ -73,7 +72,6 @@ fn not_found() -> Response {
 enum Route<'a> {
     Panel(&'a str),
     Artifact(&'a str, u64),
-    // N stays raw: a malformed one must not be rejected before the Origin check
     Submit(&'a str, &'a str),
 }
 
@@ -124,7 +122,6 @@ pub(crate) struct Note {
     pub(crate) text: String,
 }
 
-/// The body of a submit request, and the part of `feedback-r<N>.json` that the user wrote.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Submission {
     pub(crate) notes: Vec<Note>,
@@ -150,7 +147,6 @@ fn valid_answer_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
-/// `<root>/<id>/feedback-r<N>.json`
 #[derive(Serialize)]
 struct Feedback<'a> {
     review: &'a str,
@@ -210,7 +206,6 @@ pub fn handle(
     }
 }
 
-/// The API serves local tools only: a browser request (it sends an Origin) is refused.
 fn handle_api(
     store: &Store,
     req: &Request,
@@ -332,14 +327,12 @@ fn panel(store: &Store, id: &str, meta: &Meta) -> Response {
         r#"<iframe sandbox="allow-scripts" src="/r/{id}/{}?t={}"></iframe>"#,
         meta.revision, meta.token
     );
-    // the review data goes in last: it carries user text that must not be scanned for placeholders
     let page = PANEL
         .replace("{{iframe}}", &iframe)
         .replace("{{review}}", &data.to_string().replace('<', "\\u003c"));
     Response::new(200, "text/html; charset=utf-8", page).csp(PANEL_CSP)
 }
 
-/// The artifact with the overlay before its last `</body>`, else at its end.
 fn inject(html: &[u8]) -> Vec<u8> {
     let at = html
         .windows(7)
@@ -366,7 +359,6 @@ fn submit(
         Ok(file) => file,
         Err(response) => return response,
     };
-    // ids only: any local process can publish on the unauthenticated bus, so the notice reads the text from the server
     if let Err(e) = publish("review.submitted", &json!({"review": id, "revision": n})) {
         let _ = fs::remove_file(&file);
         return error(502, &format!("the session could not be notified: {e}"));
@@ -374,7 +366,6 @@ fn submit(
     Response::new(200, "application/json", json!({"ok": true}).to_string())
 }
 
-/// Writes `feedback-r<N>.json` under the lock, so that it cannot race a publish of the next revision.
 fn save(store: &Store, id: &str, n: u64, body: &[u8]) -> Result<PathBuf, Response> {
     let _lock = store.lock().map_err(|e| error(500, &e))?;
     let meta = store.read_meta(id).ok_or_else(not_found)?;

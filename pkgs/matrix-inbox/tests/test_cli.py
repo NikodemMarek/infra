@@ -43,7 +43,6 @@ class Forbidden:
 
 @pytest.fixture
 def stdin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
-    """Hands `set_stdin` a way to feed both fd 0 and sys.stdin; restores fd 0 afterwards."""
     saved = os.dup(0)
     try:
         yield None

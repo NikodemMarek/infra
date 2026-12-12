@@ -1,4 +1,3 @@
-# Usage: stay-awake [on|off|toggle|status]  (default: status)
 unit=stay-awake
 
 active() { systemctl --user is-active --quiet "$unit"; }
