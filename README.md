@@ -125,7 +125,7 @@ Deploy nodes: ssh as `maintenance` (passwordless sudo only for deploy-rs). `tris
 | RAM | 32 GB, 2x Kingston FURY Beast 16 GB DDR4-3600 CL18 (KF3600C18D4/16GX) in DIMM 1 of channels A and B; 2 of 4 slots used, max 128 GB |
 | GPU | Gigabyte Radeon RX 5500 XT OC 4G (GV-R55XTOC-4GD, Navi 14) |
 | SSD | Crucial P1 1 TB NVMe (CT1000P1SSD8) |
-| Ethernet | onboard Realtek RTL8111/8168 1 GbE, Wake-on-LAN, MAC `b4:2e:99:a4:86:1c` |
+| Ethernet | onboard Realtek RTL8111/8168 1 GbE, Wake-on-LAN |
 | WiFi | TP-Link Archer T2U Nano USB (RTL8811AU, driver `rtw88_8821au`) |
 | PSU | 750 W, Corsair RM750x (model unverified) |
 

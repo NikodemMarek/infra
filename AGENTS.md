@@ -11,7 +11,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 - Config files mounted into pods go through `configMapGenerator` in the directory's `kustomization.yaml` (as in `mail-hook`), so a change rolls the pod.
 - The cluster is `clusters/dijkstra` and Flux applies `main`. Never edit `gotk-*.yaml`.
 - The default checkout can lag `trunk()`: read code from a `trunk()` workspace or `jj file show -r 'trunk()' <path>`.
-- Keep the README per-host hardware sections (`geralt`, `yenn`, `regis`: parts, slots, BIOS, MACs) complete when trimming the README.
+- Keep the README per-host hardware sections (`geralt`, `yenn`, `regis`: parts, slots, BIOS) complete when trimming the README. No MAC addresses in the repo (it is public): match NICs by driver, USB ids or path, keep a needed MAC in a secret.
 - Never run or plan `--privileged` containers or pods, not even to verify something (one damaged a host). Use a device plugin (Intel GPU) or explicit devices plus cgroup rules.
 - Industry standard over clever repo-local: tofu state lives in a remote backend (S3-compatible object storage), not encrypted in git; GitHub is out of tofu scope. Small cluster glue is a stock upstream image plus a ConfigMap (Redpanda Connect, as in `mail-hook`), not an own nix image that needs a deploy and tag pinning per change.
 - No tailnet IP literals in Nix or CI: Nix reads `tailnet.ips` (`host/features/global/networking.nix`), workflows `tailscale ip -4 <host>`, a rebuilt tailnet then needs one edit. Keep an IP only where a name can't work (k3s node IP, NFS export ACL, `nix-cache` behind Garage's `Host`-based bucket routing).
@@ -87,7 +87,7 @@ NixOS:
 
 - Never hibernate (S4): a resumed image oopsed on modprobe and hung sshd until a hard reboot. Idle suspend uses S3.
 - Harmless: the iwd segfault on resume and the Wolf xorg crash loop (status 11).
-- Internet over Wi-Fi; `eth0` is a static cable link to `yenn` (`192.168.200.1`, yenn's end `192.168.200.2` on interface `geralt`, matched by the hub NIC's driver and USB ids), which Tailscale prefers when plugged in. Tailnet down: `ssh -o HostKeyAlias=geralt maintenance@192.168.200.1` from `yenn` with the cable in.
+- Internet over Wi-Fi; `eth0` is a static cable link to `yenn` (`192.168.200.1`, yenn's end `192.168.200.2` on interface `geralt`, matched by the hub NIC's driver and USB ids), which Tailscale prefers when plugged in. `wake-geralt` on `yenn` sends Wake-on-LAN over it, so it needs the cable in. Tailnet down: `ssh -o HostKeyAlias=geralt maintenance@192.168.200.1` from `yenn` with the cable in.
 - `/etc/wolf/cfg/config.toml` is owned by Wolf (the original is kept as `.orig`): re-check it after Wolf upgrades. `WOLF_SKIP_WAYLAND_SOCKET_WAIT=TRUE` is required (wolf#462).
 
 `triss`:
