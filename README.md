@@ -104,7 +104,7 @@ tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud
 | Host | Arch | Role | Deploy |
 |------|------|------|--------|
 | `yenn` | x86_64 | laptop (Hyprland), LUKS + btrfs | `host-switch` (not a deploy node) |
-| `geralt` | x86_64 | headless game streaming (Wolf + Moonlight), docker, libvirt, k3s agent (taint `dedicated=geralt:NoSchedule`, AMD GPU as `squat.ai/dri`); usually off | CI |
+| `geralt` | x86_64 | headless game streaming (Wolf + Moonlight), docker, libvirt, k3s agent (taint `dedicated=geralt:NoSchedule`, AMD GPU as `devic.es/dri`); usually off | CI |
 | `roach` | x86_64 | k3s agent | `host-deploy` |
 | `regis` | x86_64 | k3s agent, encrypted ZFS (`rpool`, data pool `tank`), NFS server, Garage (S3: Velero, nix cache) | CI |
 | `triss` | aarch64 | k3s server, Oracle Cloud instance (qemu guest) | CI |
