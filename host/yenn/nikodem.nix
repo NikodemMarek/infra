@@ -14,7 +14,7 @@
   wake-geralt = pkgs.writeShellApplication {
     name = "wake-geralt";
     runtimeInputs = [pkgs.wakeonlan];
-    text = "exec wakeonlan -i 192.168.200.3 \"$(<${config.secrets.geralt_mac.path})\"";
+    text = "exec wakeonlan -i 192.168.200.3 b4:2e:99:a4:86:1c";
   };
 in {
   imports = [
@@ -176,10 +176,6 @@ in {
       path = "/home/nikodem/.ssh/id_ed25519";
     };
     claude_code_oauth_token = {
-      owner = "nikodem";
-      group = "users";
-    };
-    geralt_mac = {
       owner = "nikodem";
       group = "users";
     };

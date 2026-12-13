@@ -11,7 +11,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 - Config files mounted into pods go through `configMapGenerator` in the directory's `kustomization.yaml` (as in `mail-hook`), so a change rolls the pod.
 - The cluster is `clusters/dijkstra` and Flux applies `main`. Never edit `gotk-*.yaml`.
 - The default checkout can lag `trunk()`: read code from a `trunk()` workspace or `jj file show -r 'trunk()' <path>`.
-- Keep the README per-host hardware sections (`geralt`, `yenn`, `regis`: parts, slots, BIOS) complete when trimming the README. No MAC addresses in the repo (it is public): match NICs by driver, USB ids or path, keep a needed MAC in a secret.
+- Keep the README per-host hardware sections (`geralt`, `yenn`, `regis`: parts, slots, BIOS) complete when trimming the README. Match NICs by driver, USB ids or path; a MAC may be hardcoded where it is needed (e.g. Wake-on-LAN), don't move it into a secret.
 - Never run or plan `--privileged` containers or pods, not even to verify something (one damaged a host). Use a device plugin (Intel GPU) or explicit devices plus cgroup rules.
 - Industry standard over clever repo-local: tofu state lives in a remote backend (S3-compatible object storage), not encrypted in git; GitHub is out of tofu scope. Small cluster glue is a stock upstream image plus a ConfigMap (Redpanda Connect, as in `mail-hook`), not an own nix image that needs a deploy and tag pinning per change.
 - No tailnet IP literals in Nix or CI: Nix reads `tailnet.ips` (`host/features/global/networking.nix`), workflows `tailscale ip -4 <host>`, a rebuilt tailnet then needs one edit. Keep an IP only where a name can't work (k3s node IP, NFS export ACL, `nix-cache` behind Garage's `Host`-based bucket routing).
