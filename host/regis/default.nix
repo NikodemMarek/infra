@@ -29,11 +29,11 @@
   systemd.network = {
     links = {
       "10-rename-enp2s0" = {
-        matchConfig.MACAddress = "6c:bf:b5:05:77:88";
+        matchConfig.Path = "pci-0000:02:00.0";
         linkConfig = {Name = "eth0";};
       };
       "10-rename-enp3s0" = {
-        matchConfig.MACAddress = "6c:bf:b5:05:77:89";
+        matchConfig.Path = "pci-0000:03:00.0";
         linkConfig = {Name = "eth1";};
       };
     };
