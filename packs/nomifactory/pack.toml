@@ -1,0 +1,13 @@
+name = "nomifactory"
+author = "NikodemMarek"
+version = "1.7.7"
+pack-format = "packwiz:1.1.0"
+
+[index]
+file = "index.toml"
+hash-format = "sha256"
+hash = "f5c3160f957166e754d4431473369cadaef8e15beb0c800a50a528390ca365a9"
+
+[versions]
+forge = "14.23.5.2860"
+minecraft = "1.12.2"

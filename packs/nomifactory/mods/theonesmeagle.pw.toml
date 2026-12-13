@@ -1,0 +1,13 @@
+name = "TheOneSmeagle"
+filename = "TheOneSmeagle-1.12-1.1.5.jar"
+side = "both"
+
+[download]
+hash-format = "sha1"
+hash = "4dffa3a8dd9e3bb9d4a97b56e3f4f8ef04c46862"
+mode = "metadata:curseforge"
+
+[update]
+[update.curseforge]
+file-id = 7095096
+project-id = 977883

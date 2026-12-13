@@ -1,0 +1,13 @@
+name = "Nomi Labs"
+filename = "NomiLabs-0.17.14.jar"
+side = "both"
+
+[download]
+hash-format = "sha1"
+hash = "61acd5b7217e626e8843bdea9b7b7ed5825afdf9"
+mode = "metadata:curseforge"
+
+[update]
+[update.curseforge]
+file-id = 7411328
+project-id = 932060

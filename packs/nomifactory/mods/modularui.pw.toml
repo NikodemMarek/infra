@@ -1,0 +1,13 @@
+name = "ModularUI"
+filename = "modularui-3.0.4.jar"
+side = "both"
+
+[download]
+hash-format = "sha1"
+hash = "ecea53ea5ff6b6b4cdd8f89e82ee12adf4aa1923"
+mode = "metadata:curseforge"
+
+[update]
+[update.curseforge]
+file-id = 7202582
+project-id = 624243

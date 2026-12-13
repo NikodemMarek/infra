@@ -71,6 +71,8 @@
       };
     };
   };
+  systemd.tmpfiles.rules = ["d /persist/data/minecraft 0755 maintenance users -"];
+
   time.timeZone = "Europe/Warsaw";
 
   persist = {

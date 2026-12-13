@@ -9,6 +9,7 @@
     name = "idle-suspend";
     runtimeInputs = [
       pkgs.conntrack-tools
+      pkgs.iproute2
       pkgs.systemd
       pkgs.coreutils
     ];
@@ -32,6 +33,17 @@
           break
         fi
       done
+
+      if [[ -z $reason ]]; then
+        rc=0
+        players=$(ss -Htn state established '( sport >= :25565 and sport <= :25574 )' 2>"$errfile") || rc=$?
+        if ((rc != 0)); then
+          reason="probe failed: ss exit $rc"
+          echo "$reason: $(<"$errfile")" >&2
+        elif [[ -n $players ]]; then
+          reason="minecraft player"
+        fi
+      fi
 
       if [[ -z $reason ]]; then
         rc=0
@@ -86,7 +98,7 @@
   };
 in {
   systemd.services.idle-suspend = {
-    description = "Suspend when there is no Moonlight stream or SSH session";
+    description = "Suspend when there is no Moonlight stream, Minecraft player or SSH session";
     serviceConfig = {
       Type = "oneshot";
       ExecStart = lib.getExe idle-suspend;

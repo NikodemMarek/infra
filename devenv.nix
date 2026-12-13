@@ -79,12 +79,15 @@ in {
         "*.png"
         "clusters/*/flux-system/gotk-*.yaml"
         "clusters/*/monitoring/grafana/dashboards/*.json"
+        "packs/**"
       ];
     };
   };
 
   tasks."devenv:treefmt:run".status = "true";
   tasks."devenv:git-hooks:install".status = "true";
+
+  git-hooks.excludes = ["^packs/"];
 
   git-hooks.hooks = {
     treefmt.enable = true;

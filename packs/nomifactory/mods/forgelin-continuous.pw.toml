@@ -1,0 +1,13 @@
+name = "Forgelin-Continuous"
+filename = "Forgelin-Continuous-2.2.21.0.jar"
+side = "both"
+
+[download]
+hash-format = "sha1"
+hash = "73be480f397e8e7393cfebac036079d26c006fab"
+mode = "metadata:curseforge"
+
+[update]
+[update.curseforge]
+file-id = 7182824
+project-id = 456403
