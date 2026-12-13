@@ -2,6 +2,7 @@
   imports = [
     ../features/optional/iwd.nix
     ../features/optional/tailscale.nix
+    ./geralt-link.nix
     ./wireguard.nix
   ];
 

@@ -87,7 +87,7 @@ NixOS:
 
 - Never hibernate (S4): a resumed image oopsed on modprobe and hung sshd until a hard reboot. Idle suspend uses S3.
 - Harmless: the iwd segfault on resume and the Wolf xorg crash loop (status 11).
-- LAN IP `192.168.18.95` (DHCP, so confirm it with `ssh maintenance@regis ip neigh | grep b4:2e:99:a4:86:1c`). Tailnet down: `ssh -o HostKeyAlias=geralt -J maintenance@regis maintenance@192.168.18.95`.
+- Internet over Wi-Fi; `eth0` is a static cable link to `yenn` (`192.168.200.1`, yenn's end `192.168.200.2` on interface `geralt`, matched by the hub NIC's driver and USB ids), which Tailscale prefers when plugged in. Tailnet down: `ssh -o HostKeyAlias=geralt maintenance@192.168.200.1` from `yenn` with the cable in.
 - `/etc/wolf/cfg/config.toml` is owned by Wolf (the original is kept as `.orig`): re-check it after Wolf upgrades. `WOLF_SKIP_WAYLAND_SOCKET_WAIT=TRUE` is required (wolf#462).
 
 `triss`:
