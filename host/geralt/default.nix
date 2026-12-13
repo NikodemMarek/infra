@@ -1,4 +1,8 @@
-{pkgs, ...}: {
+{
+  config,
+  pkgs,
+  ...
+}: {
   imports = [
     ./hardware-configuration.nix
     ./idle-suspend.nix
@@ -24,7 +28,7 @@
 
     firewall.interfaces.eth0 = {
       allowedTCPPorts = [47984 47989 48010];
-      allowedUDPPorts = [47999 48100 48200 5353];
+      allowedUDPPorts = [47999 48100 48200 5353 config.services.tailscale.port];
     };
   };
 
@@ -50,13 +54,10 @@
       };
     };
     networks = {
-      "10-default-dhcp" = {
-        matchConfig.Type = "ether wwan";
-        networkConfig = {
-          DHCP = "yes";
-          IPv6AcceptRA = "yes";
-          IgnoreCarrierLoss = "3s";
-        };
+      "10-yenn-link" = {
+        matchConfig.Name = "eth0";
+        address = ["192.168.200.1/30"];
+        linkConfig.RequiredForOnline = "no";
       };
       "10-wireless-dhcp" = {
         matchConfig.Type = "wlan";
