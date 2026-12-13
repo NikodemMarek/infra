@@ -28,6 +28,7 @@
   };
 
   systemd.network = {
+    wait-online.anyInterface = true;
     links = {
       "10-wired-rename" = {
         matchConfig = {
