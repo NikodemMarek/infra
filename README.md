@@ -153,7 +153,7 @@ Deploy nodes: ssh as `maintenance` (passwordless sudo only for deploy-rs). `tris
 | RAM | 8 GB, 1x Shenzhen Zhongteng 8 GB DDR4-3200 SODIMM (no part number) in Controller0-ChannelA-DIMM0; 1 of 2 slots used, max 64 GB |
 | SSD | Samsung 990 PRO 1 TB NVMe (`rpool`) |
 | HDD | 2x Seagate IronWolf Pro 18 TB (ST18000NE000), ZFS mirror (`tank`); 2 of 4 bays used |
-| Ethernet | 2x onboard Realtek RTL8126 5 GbE (out-of-tree `r8126`; in-kernel `r8169` doesn't drive it), MACs `6c:bf:b5:05:77:88`, `6c:bf:b5:05:77:89` |
+| Ethernet | 2x onboard Realtek RTL8126 5 GbE (out-of-tree `r8126`; in-kernel `r8169` doesn't drive it) |
 
 - `rpool` TPM2 unlock (redo after a TPM clear or a PCR 7 / Secure Boot change), root shell on `regis` in the repo root: `systemd-ask-password -n "rpool passphrase:" | systemd-creds encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=rpool - host/regis/rpool.cred`
 
