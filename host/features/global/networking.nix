@@ -3,6 +3,7 @@
     type = lib.types.attrsOf lib.types.str;
     readOnly = true;
     default = {
+      geralt = "100.125.253.18";
       regis = "100.100.215.91";
       roach = "100.109.230.83";
       triss = "100.97.10.25";
