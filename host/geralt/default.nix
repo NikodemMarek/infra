@@ -11,6 +11,7 @@
     ../features/optional/libvirt.nix
     ../features/optional/wolf.nix
     ../features/optional/maintenance.nix
+    ../features/optional/k3s.nix
   ];
 
   environment.systemPackages = [
@@ -75,5 +76,10 @@
     enable = true;
     deviceService = "dev-nvme0n1p2.device";
     rootPath = "/dev/nvme0n1p2";
+  };
+
+  services.k3s = {
+    role = "agent";
+    extraFlags = ["--node-taint=dedicated=geralt:NoSchedule"];
   };
 }

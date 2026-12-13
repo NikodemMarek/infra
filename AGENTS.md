@@ -81,7 +81,7 @@ NixOS:
 - The `services.nats` module sets `settings.jetstream` itself: disable it with `lib.mkForce false`.
 - nats-server 2.14.7 refuses `lame_duck_duration` under 30s. A leafnode remote has no allow list, only deny lists.
 - Strings joined raw into a unit's `ExecStart` (e.g. `services.k3s.extraFlags`) go through systemd specifier expansion: write a literal `%` as `%%`.
-- `networking.nftables.ruleset` makes `flushRuleset` default to true, so every reload drops the tables other services created (docker, libvirt, kube-proxy, tailscale). Only `k3s.nix` sets `flushRuleset = false`; `tailscale.nix` and `libvirt.nix` declare their tables through `ruleset`, so hosts without k3s (`geralt`, `yenn`) still flush on a switch.
+- `networking.nftables.ruleset` makes `flushRuleset` default to true, so every reload drops the tables other services created (docker, libvirt, kube-proxy, tailscale). Only `k3s.nix` sets `flushRuleset = false`; `tailscale.nix` and `libvirt.nix` declare their tables through `ruleset`, so hosts without k3s (`yenn`) still flush on a switch.
 
 `geralt`:
 

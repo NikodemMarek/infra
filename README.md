@@ -14,7 +14,7 @@ flowchart LR
     alp["alp: installer ISO"]
   end
   subgraph tn["Tailnet"]
-    geralt["geralt: game streaming"]
+    geralt["geralt: game streaming, k3s agent (tainted)"]
     roach["roach: k3s agent"]
     regis["regis: k3s agent, ZFS, Garage"]
     triss["triss: k3s server, Oracle Cloud"]
@@ -104,7 +104,7 @@ tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud
 | Host | Arch | Role | Deploy |
 |------|------|------|--------|
 | `yenn` | x86_64 | laptop (Hyprland), LUKS + btrfs | `host-switch` (not a deploy node) |
-| `geralt` | x86_64 | headless game streaming (Wolf + Moonlight), docker, libvirt; usually off | CI |
+| `geralt` | x86_64 | headless game streaming (Wolf + Moonlight), docker, libvirt, k3s agent (taint `dedicated=geralt:NoSchedule`, AMD GPU as `squat.ai/dri`); usually off | CI |
 | `roach` | x86_64 | k3s agent | `host-deploy` |
 | `regis` | x86_64 | k3s agent, encrypted ZFS (`rpool`, data pool `tank`), NFS server, Garage (S3: Velero, nix cache) | CI |
 | `triss` | aarch64 | k3s server, Oracle Cloud instance (qemu guest) | CI |
@@ -357,7 +357,7 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 
 ## Cluster
 
-- k3s over tailscale: `triss` server, `roach`/`regis` agents; `host/features/optional/k3s.nix`, token `dijkstra/K3S_TOKEN` (project `hosts`).
+- k3s over tailscale: `triss` server, `roach`/`regis`/`geralt` agents; pods on `geralt` need a toleration for `dedicated=geralt:NoSchedule` and `nodeSelector` `kubernetes.io/hostname: geralt`; `host/features/optional/k3s.nix`, token `dijkstra/K3S_TOKEN` (project `hosts`).
 - Flux applies `main` to `./clusters/dijkstra`; variable `DOMAIN`; resources with shell `$` need `kustomize.toolkit.fluxcd.io/substitute: disabled`.
 
 ### Cluster apps
@@ -376,7 +376,7 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 | `omniverse` | git-sync, WebDAV, radicale | |
 | `wireguard` | VPN on `triss`, Mullvad egress | |
 
-Others: `cert-manager`, `cron`, `external-secrets`, `intel-gpu-plugin`, `jellyfin` (with seerr), `keda`, `ollama`, `openebs`, `proxy` (traefik, gateway), `velero`, `webdav`.
+Others: `cert-manager`, `cron`, `external-secrets`, `generic-device-plugin`, `intel-gpu-plugin`, `jellyfin` (with seerr), `keda`, `ollama`, `openebs`, `proxy` (traefik, gateway), `velero`, `webdav`.
 
 Internal service (`<name>.nkmrk.com`, listener `internal`): HTTPRoute with `sectionName: internal` plus an entry in the `dns` Corefile; via KEDA (`bazarr`, `prowlarr`) also its `HTTPScaledObject` host.
 
