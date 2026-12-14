@@ -32,6 +32,7 @@
   plan-review-image = pkgs.callPackage ./plan-review/image.nix {};
   nats-server-image = pkgs.callPackage ./nats-server/image.nix {};
   forge = pkgs.callPackage ./forge {inherit (prev) jujutsu;};
+  review-requests = pkgs.callPackage ./review-requests {};
   jail = pkgs.callPackage ./jail {};
   bitwarden-cli = pkgs.callPackage ./bitwarden-cli {inherit (prev) bitwarden-cli;};
   bws = pkgs.callPackage ./bws {};

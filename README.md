@@ -262,6 +262,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | Package | What it is |
 |---------|------------|
 | `jj-upload`, `forge` | stacked MRs from jj; GitLab/GitHub client |
+| `review-requests` | `review-requests HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`); timer on `yenn` |
 | `jw` | agent workspaces and sessions (`jw --help`); `jw review <MR url>` checks out an MR head in the workspace `r-<number>` |
 | `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS |
 | `event-handlers` | user service running `pkgs/event-handlers/handlers` |
@@ -316,9 +317,10 @@ flowchart LR
 | `events.task.failed` | `notify-normal` | desktop notification |
 | `events.backup.>` | `notify-critical` | critical notification |
 | `events.claude.waiting`, `events.session.result` | `report` | message to the supervisor session |
-| `events.forge.>` | `forge` | message to the MR's session |
+| `events.forge.pipeline_failed`, `events.forge.comment`, `events.forge.merged` | `forge` | message to the MR's session |
 | `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
 | `events.review.requested` | `review-intake` | notification that opens the review |
+| `events.forge.review_requested` | `mr-review` | `jw review` for a merge/pull request whose review is requested (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.reviewHosts`), then `task.new` with a review prompt |
 | `events.review.submitted` | `review` | feedback message to the session |
 | `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |
 

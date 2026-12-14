@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Checks, Comment, FailedJob, Pr};
+use super::{Checks, Comment, FailedJob, Pr, Requested};
 use crate::api::{quote, Api};
 use crate::cmd::Result;
 use crate::target::{Kind, Target};
@@ -162,7 +162,7 @@ pub fn checks(api: &Api, project: &str, number: u64) -> Result<Checks> {
 }
 
 #[derive(Deserialize)]
-struct NoteAuthor {
+struct User {
     username: String,
 }
 
@@ -183,7 +183,7 @@ struct Note {
     system: bool,
     body: Option<String>,
     created_at: String,
-    author: NoteAuthor,
+    author: User,
     position: Option<NotePosition>,
 }
 
@@ -239,4 +239,63 @@ pub fn comments(api: &Api, target: &Target, number: u64) -> Result<Vec<Comment>>
         .collect();
     comments.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     Ok(comments)
+}
+
+#[derive(Deserialize)]
+struct References {
+    full: String,
+}
+
+#[derive(Deserialize)]
+struct RequestedMr {
+    iid: u64,
+    web_url: String,
+    #[serde(default)]
+    draft: bool,
+    title: String,
+    author: User,
+    references: References,
+}
+
+#[derive(Deserialize)]
+struct Reviewer {
+    user: User,
+    state: String,
+}
+
+pub fn requested(api: &Api, host: &str) -> Result<Vec<Requested>> {
+    let me: User = api.get("user")?;
+    let mrs: Vec<RequestedMr> = api.get(&format!(
+        "merge_requests?scope=all&state=opened&reviewer_username={}&per_page=100",
+        quote(&me.username)
+    ))?;
+    let mut waiting = Vec::new();
+    for mr in mrs {
+        let project = mr
+            .references
+            .full
+            .rsplit_once('!')
+            .map(|(project, _)| project.to_string())
+            .ok_or_else(|| format!("unexpected MR reference '{}'", mr.references.full))?;
+        let reviewers: Vec<Reviewer> =
+            api.get(&format!("{}/reviewers", view_path(&project, mr.iid)))?;
+        let pending = reviewers.iter().any(|r| {
+            r.user.username == me.username
+                && matches!(r.state.as_str(), "unreviewed" | "review_started")
+        });
+        if pending {
+            waiting.push(Requested {
+                forge: Kind::GitLab,
+                host: host.to_string(),
+                project,
+                number: mr.iid,
+                reference: format!("!{}", mr.iid),
+                url: mr.web_url,
+                title: mr.title,
+                author: mr.author.username,
+                draft: mr.draft,
+            });
+        }
+    }
+    Ok(waiting)
 }

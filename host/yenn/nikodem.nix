@@ -198,6 +198,7 @@ in {
       ghPackage = gh;
       glabPackage = glab;
       jwPackage = jw;
+      reviewHosts = ["github.com"];
     };
     hypridle.enable = lib.mkForce false;
     syncthing.user = "nikodem";

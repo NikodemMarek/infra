@@ -50,18 +50,28 @@ pub fn resolve(remote: Option<&str>) -> Result<Target> {
             (host.unwrap_or(url_host), project.unwrap_or(url_project))
         }
     };
-    let kind = kind.unwrap_or_else(|| {
-        if host.to_lowercase().contains("github") {
-            Kind::GitHub
-        } else {
-            Kind::GitLab
-        }
-    });
+    let kind = kind.unwrap_or_else(|| kind_of_host(&host));
     Ok(Target {
         kind,
         host,
         project,
     })
+}
+
+pub fn resolve_host(host: &str) -> Target {
+    Target {
+        kind: kind_of_host(host),
+        host: host.to_string(),
+        project: String::new(),
+    }
+}
+
+fn kind_of_host(host: &str) -> Kind {
+    if host.to_lowercase().contains("github") {
+        Kind::GitHub
+    } else {
+        Kind::GitLab
+    }
 }
 
 pub fn resolve_pr(remote: Option<&str>, arg: &str) -> Result<(Target, u64)> {
