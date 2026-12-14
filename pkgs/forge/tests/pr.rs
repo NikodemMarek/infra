@@ -496,6 +496,106 @@ fn list_limit_bounds_are_accepted() {
     }
 }
 
+const GH_SEARCH: &str =
+    "GET search/issues?q=is:pr%20is:open%20user-review-requested:%40me&per_page=100";
+const GL_REQUESTED: &str =
+    "GET merge_requests?scope=all&state=opened&reviewer_username=me&per_page=100";
+
+fn gl_requested_raw(iid: u64) -> Value {
+    json!({
+        "iid": iid, "draft": true, "title": "feat: x",
+        "author": {"username": "bob"},
+        "references": {"short": format!("!{iid}"), "full": format!("g/p!{iid}")},
+        "web_url": format!("https://gitlab.example.com/g/p/-/merge_requests/{iid}")
+    })
+}
+
+#[test]
+fn github_requested_maps_search_results() {
+    let mut e = Env::outside().cred(&["github.com"]);
+    e.route(
+        GH_SEARCH,
+        json!({"total_count": 1, "items": [{
+            "number": 3, "title": "feat: x", "draft": false,
+            "user": {"login": "bob"},
+            "repository_url": "https://api.github.com/repos/o/r",
+            "html_url": GH_URL
+        }]}),
+    );
+    let v = e.forge(&["pr", "requested", "--host", "github.com"]).json();
+    assert_eq!(
+        v,
+        json!([{
+            "forge": "github", "host": "github.com", "project": "o/r", "number": 3,
+            "ref": "#3", "url": GH_URL, "title": "feat: x", "author": "bob", "draft": false
+        }])
+    );
+}
+
+#[test]
+fn gitlab_requested_keeps_only_unreviewed_for_me() {
+    let mut e = Env::outside().cred(&["gitlab.example.com"]);
+    e.route("GET user", json!({"username": "me"}));
+    e.route(
+        GL_REQUESTED,
+        json!([
+            gl_requested_raw(7),
+            gl_requested_raw(8),
+            gl_requested_raw(9)
+        ]),
+    );
+    e.route(
+        "GET projects/g%2Fp/merge_requests/7/reviewers",
+        json!([
+            {"user": {"username": "alice"}, "state": "reviewed"},
+            {"user": {"username": "me"}, "state": "unreviewed"}
+        ]),
+    );
+    e.route(
+        "GET projects/g%2Fp/merge_requests/8/reviewers",
+        json!([{"user": {"username": "me"}, "state": "reviewed"}]),
+    );
+    e.route(
+        "GET projects/g%2Fp/merge_requests/9/reviewers",
+        json!([{"user": {"username": "me"}, "state": "review_started"}]),
+    );
+    let v = e
+        .forge(&["pr", "requested", "--host", "gitlab.example.com"])
+        .json();
+    let a = v.as_array().unwrap();
+    assert_eq!(a.len(), 2);
+    assert_eq!(
+        a[0],
+        json!({
+            "forge": "gitlab", "host": "gitlab.example.com", "project": "g/p", "number": 7,
+            "ref": "!7", "url": GL_URL, "title": "feat: x", "author": "bob", "draft": true
+        })
+    );
+    assert_eq!(a[1]["number"], 9);
+}
+
+#[test]
+fn requested_infers_forge_from_host() {
+    let mut e = Env::outside().cred(&["MyGitHub.corp"]);
+    e.route(GH_SEARCH, json!({"total_count": 0, "items": []}));
+    assert_eq!(
+        e.forge(&["pr", "requested", "--host", "MyGitHub.corp"])
+            .json(),
+        json!([])
+    );
+    assert_eq!(only_call(&e)["tool"], "gh");
+
+    let mut e = Env::outside().cred(&["git.example.com"]);
+    e.route("GET user", json!({"username": "me"}));
+    e.route(GL_REQUESTED, json!([]));
+    assert_eq!(
+        e.forge(&["pr", "requested", "--host", "git.example.com"])
+            .json(),
+        json!([])
+    );
+    assert_eq!(e.api_calls()[0]["tool"], "glab");
+}
+
 #[test]
 fn list_api_error_fails_with_its_text() {
     let mut e = gl_repo();

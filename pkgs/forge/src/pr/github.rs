@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Checks, Comment, FailedJob, Pr};
+use super::{Checks, Comment, FailedJob, Pr, Requested};
 use crate::api::{quote, Api};
 use crate::cmd::Result;
 use crate::target::Kind;
@@ -252,4 +252,47 @@ pub fn comments(api: &Api, project: &str, number: u64) -> Result<Vec<Comment>> {
     }
     comments.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     Ok(comments)
+}
+
+#[derive(Deserialize)]
+struct SearchResults {
+    items: Vec<SearchItem>,
+}
+
+#[derive(Deserialize)]
+struct SearchItem {
+    number: u64,
+    html_url: String,
+    repository_url: String,
+    #[serde(default)]
+    draft: bool,
+    title: String,
+    user: Option<User>,
+}
+
+pub fn requested(api: &Api, host: &str) -> Result<Vec<Requested>> {
+    let query = quote("is:pr is:open user-review-requested:@me");
+    let results: SearchResults = api.get(&format!("search/issues?q={query}&per_page=100"))?;
+    results
+        .items
+        .into_iter()
+        .map(|item| -> Result<Requested> {
+            let project = item
+                .repository_url
+                .split_once("/repos/")
+                .map(|(_, project)| project.to_string())
+                .ok_or_else(|| format!("unexpected repository URL '{}'", item.repository_url))?;
+            Ok(Requested {
+                forge: Kind::GitHub,
+                host: host.to_string(),
+                project,
+                number: item.number,
+                reference: format!("#{}", item.number),
+                url: item.html_url,
+                title: item.title,
+                author: login(item.user),
+                draft: item.draft,
+            })
+        })
+        .collect()
 }

@@ -35,6 +35,7 @@
       text = "exec ${lib.getExe plan-review} intake";
     };
     notify-critical = notify.override {urgency = "critical";};
+    mr-review = callPackage ./mr-review {};
     task = callPackage ./task {};
     tm = callPackage ./tm {};
     usage = callPackage ./usage {};

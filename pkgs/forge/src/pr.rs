@@ -63,6 +63,28 @@ pub struct Comment {
     thread: Option<String>,
 }
 
+#[derive(Serialize)]
+pub struct Requested {
+    forge: Kind,
+    host: String,
+    project: String,
+    number: u64,
+    #[serde(rename = "ref")]
+    reference: String,
+    url: String,
+    title: String,
+    author: String,
+    draft: bool,
+}
+
+pub fn requested(target: &Target) -> Result<Vec<Requested>> {
+    let api = Api::connect(target)?;
+    match target.kind {
+        Kind::GitLab => gitlab::requested(&api, &target.host),
+        Kind::GitHub => github::requested(&api, &target.host),
+    }
+}
+
 pub fn checks(target: &Target, number: u64) -> Result<Checks> {
     let api = Api::connect(target)?;
     match target.kind {

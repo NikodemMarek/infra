@@ -20,12 +20,22 @@
     pkgs.git
     pkgs.openssh
   ];
+
+  reviewRequestsPath = lib.makeBinPath [
+    cfg.ghPackage
+    cfg.glabPackage
+  ];
 in {
   options.services.agents = {
     enable = lib.mkEnableOption "the local NATS server, the event handlers and the idle Claude session reaper";
     jwPackage = lib.mkPackageOption pkgs "jw" {};
     ghPackage = lib.mkPackageOption pkgs "gh" {};
     glabPackage = lib.mkPackageOption pkgs "glab" {};
+    reviewHosts = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [];
+      description = "Forge hosts polled for merge/pull requests waiting for the user's review";
+    };
     user = lib.mkOption {
       type = lib.types.str;
       description = "User whose rootless podman runs the nats-server and plan-review containers";
@@ -103,10 +113,24 @@ in {
             };
             startAt = "*:0/3";
           };
+
+          review-requests = lib.mkIf (cfg.reviewHosts != []) {
+            description = "Publish a review_requested event for merge/pull requests newly waiting for the user's review";
+            environment.PATH = lib.mkForce "${reviewRequestsPath}:/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+            serviceConfig = {
+              Type = "oneshot";
+              ExecStart = "${pkgs.review-requests}/bin/review-requests ${lib.escapeShellArgs cfg.reviewHosts}";
+              StateDirectory = "review-requests";
+            };
+            startAt = "*:0/5";
+          };
         };
 
         timers = {
           jw-reap.timerConfig.Persistent = true;
+          review-requests = lib.mkIf (cfg.reviewHosts != []) {
+            timerConfig.Persistent = true;
+          };
         };
       };
     };

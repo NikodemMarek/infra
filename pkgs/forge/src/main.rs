@@ -51,6 +51,11 @@ enum PrCommand {
         )]
         limit: u8,
     },
+    #[command(about = "List open merge/pull requests on HOST waiting for your review")]
+    Requested {
+        #[arg(long, value_name = "HOST")]
+        host: String,
+    },
     #[command(about = "Show one merge/pull request (number or URL)")]
     View { pr: String },
     #[command(about = "Open a merge/pull request")]
@@ -168,6 +173,9 @@ fn run(cli: Cli) -> Result<String> {
             head.as_deref(),
             limit,
         )?),
+        Command::Pr {
+            command: PrCommand::Requested { host },
+        } => json(&pr::requested(&target::resolve_host(&host))?),
         Command::Pr {
             command: PrCommand::View { pr },
         } => {
