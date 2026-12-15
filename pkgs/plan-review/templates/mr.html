@@ -1,0 +1,4 @@
+<li class="mr">
+<div>{% if let Some(href) = mr.href %}<a href="{{ href }}">{{ mr.label }}</a>{% else %}<span class="ref">{{ mr.label }}</span>{% endif %} {{ mr.title }}</div>
+<div class="pills">{% for p in mr.pills %}<span class="pill {{ p.class }}">{{ p.text }}</span>{% endfor %}</div>
+</li>

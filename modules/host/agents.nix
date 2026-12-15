@@ -25,16 +25,22 @@
     cfg.ghPackage
     cfg.glabPackage
   ];
+
+  dashboardFeedPath = lib.makeBinPath [
+    cfg.jwPackage
+    cfg.ghPackage
+    cfg.glabPackage
+  ];
 in {
   options.services.agents = {
     enable = lib.mkEnableOption "the local NATS server, the event handlers and the idle Claude session reaper";
     jwPackage = lib.mkPackageOption pkgs "jw" {};
     ghPackage = lib.mkPackageOption pkgs "gh" {};
     glabPackage = lib.mkPackageOption pkgs "glab" {};
-    reviewHosts = lib.mkOption {
+    forgeHosts = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
-      description = "Forge hosts polled for merge/pull requests waiting for the user's review";
+      description = "Forge hosts polled for the user's merge/pull requests and the ones waiting for the user's review";
     };
     user = lib.mkOption {
       type = lib.types.str;
@@ -114,21 +120,32 @@ in {
             startAt = "*:0/3";
           };
 
-          review-requests = lib.mkIf (cfg.reviewHosts != []) {
+          review-requests = lib.mkIf (cfg.forgeHosts != []) {
             description = "Publish a review_requested event for merge/pull requests newly waiting for the user's review";
             environment.PATH = lib.mkForce "${reviewRequestsPath}:/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
             serviceConfig = {
               Type = "oneshot";
-              ExecStart = "${pkgs.review-requests}/bin/review-requests ${lib.escapeShellArgs cfg.reviewHosts}";
+              ExecStart = "${pkgs.review-requests}/bin/review-requests ${lib.escapeShellArgs cfg.forgeHosts}";
               StateDirectory = "review-requests";
             };
             startAt = "*:0/5";
+          };
+
+          dashboard-feed = lib.mkIf (cfg.forgeHosts != []) {
+            description = "Post snapshots of sessions, merge requests, to-dos and usage to the plan-review dashboard";
+            wantedBy = ["default.target"];
+            environment.PATH = lib.mkForce "${dashboardFeedPath}:/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+            serviceConfig = {
+              ExecStart = "${pkgs.dashboard-feed}/bin/dashboard-feed ${lib.escapeShellArgs (lib.concatMap (host: ["--host" host]) cfg.forgeHosts)}";
+              Restart = "always";
+              RestartSec = 5;
+            };
           };
         };
 
         timers = {
           jw-reap.timerConfig.Persistent = true;
-          review-requests = lib.mkIf (cfg.reviewHosts != []) {
+          review-requests = lib.mkIf (cfg.forgeHosts != []) {
             timerConfig.Persistent = true;
           };
         };

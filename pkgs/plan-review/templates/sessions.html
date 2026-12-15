@@ -1,0 +1,24 @@
+<h2>Sessions</h2>
+{% if !loaded %}
+<p class="empty">no data yet</p>
+{% else if sessions.is_empty() %}
+<p class="empty">no sessions</p>
+{% else %}
+{% for s in sessions %}
+<article class="card">
+<div class="head"><strong>{{ s.name }}</strong>
+<span class="pill {{ s.status.class }}">{{ s.status.text }}</span>
+<span class="pill {{ s.running.class }}">{{ s.running.text }}</span>
+<span class="meta">{{ s.kind }}</span></div>
+{% if let Some(title) = s.title %}<div>{{ title }}</div>{% endif %}
+{% if let Some(parent) = s.reports_to %}<div class="meta">reports to {{ parent }}</div>{% endif %}
+{% if !s.mrs.is_empty() %}
+<ul class="rows">
+{% for mr in s.mrs %}
+{% include "mr.html" %}
+{% endfor %}
+</ul>
+{% endif %}
+</article>
+{% endfor %}
+{% endif %}

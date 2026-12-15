@@ -1,0 +1,8 @@
+<div class="statusline"><span class="meta">{{ state }}</span>{% if stale %} <span class="pill bad">stale</span>{% endif %}</div>
+{% if !errors.is_empty() %}
+<ul class="errors">
+{% for e in errors %}
+<li><span class="pill bad">error</span> <strong>{{ e.source }}</strong> {{ e.message }}</li>
+{% endfor %}
+</ul>
+{% endif %}

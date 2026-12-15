@@ -268,6 +268,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | `event-handlers` | user service running `pkgs/event-handlers/handlers` |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | `plan-review` | HTML plan reviews in the browser |
+| `dashboard-feed` | user service on `yenn` (when `services.agents.forgeHosts` is set) posting snapshots of sessions, MRs, to-dos and Claude usage to the plan-review dashboard, see `pkgs/dashboard-feed/README.md` |
 | `browser-bridge` | zen extension for desktop actions; its button opens an MR/PR with `jw review` |
 | `matrix-gateway`, `matrix-inbox` | Matrix bridge of the hub; signed `!host` commands on `yenn` |
 
@@ -321,7 +322,7 @@ flowchart LR
 | `events.forge.pipeline_failed`, `events.forge.comment`, `events.forge.merged` | `forge` | message to the MR's session |
 | `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
 | `events.review.requested` | `review-intake` | notification that opens the review |
-| `events.forge.review_requested` | `mr-review` | `jw review` for a merge/pull request whose review is requested (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.reviewHosts`), then `task.new` with a review prompt |
+| `events.forge.review_requested` | `mr-review` | `jw review` for a merge/pull request whose review is requested (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), then `task.new` with a review prompt |
 | `events.review.submitted` | `review` | feedback message to the session |
 | `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |
 

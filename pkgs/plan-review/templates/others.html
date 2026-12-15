@@ -1,0 +1,27 @@
+<h2>Review requests</h2>
+{% if !loaded %}
+<p class="empty">no data yet</p>
+{% else if requests.is_empty() %}
+<p class="empty">no review requests</p>
+{% else %}
+<ul class="rows">
+{% for r in requests %}
+<li class="mr">
+<div>{% if let Some(href) = r.href %}<a href="{{ href }}">{{ r.label }}</a>{% else %}<span class="ref">{{ r.label }}</span>{% endif %} {{ r.title }}</div>
+<div class="pills"><span class="pill neutral">by {{ r.author }}</span>{% if r.draft %}<span class="pill neutral">draft</span>{% endif %}</div>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+<h2>My MRs without a session</h2>
+{% if !loaded %}
+<p class="empty">no data yet</p>
+{% else if unowned.is_empty() %}
+<p class="empty">no MRs without a session</p>
+{% else %}
+<ul class="rows">
+{% for mr in unowned %}
+{% include "mr.html" %}
+{% endfor %}
+</ul>
+{% endif %}

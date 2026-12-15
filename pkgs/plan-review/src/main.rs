@@ -1,5 +1,6 @@
 mod ask;
 mod client;
+mod dashboard;
 mod notice;
 mod render;
 mod server;
@@ -70,7 +71,7 @@ question is required; session (optional) is the session the question is about; o
     )]
     List,
     #[command(
-        about = "serve the review pages and the API on 127.0.0.1:4388 (run by the plan-review container)"
+        about = "serve the review pages, the dashboard and the API on 127.0.0.1:4388 (run by the plan-review container)"
     )]
     #[command(hide = true)]
     Serve,

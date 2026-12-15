@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false}'>
+<title>Dashboard</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f7;--fg:#1c2128;--mut:#5b6573;--card:#fff;--line:#d8dce2;--ok:#1a7f37;--warn:#935f00;--bad:#c9202c;--info:#0b62c4}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1116;--fg:#e6e9ee;--mut:#98a2b0;--card:#161b22;--line:#2b323c;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--info:#58a6ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+a{color:var(--info)}
+h1{font-size:1.25rem;margin:0}
+h2{font-size:1rem;margin:0 0 .5rem}
+h3{font-size:.85rem;margin:.75rem 0 .25rem;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+header{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:center;justify-content:space-between;padding:.75rem 1rem;border-bottom:1px solid var(--line)}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:1rem;padding:1rem;align-items:start}
+section{background:var(--card);border:1px solid var(--line);border-radius:.5rem;padding:.75rem 1rem;min-width:0}
+.rows{list-style:none;margin:0;padding:0}
+.rows>li{padding:.4rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.rows>li:first-child{border-top:0}
+.card{border:1px solid var(--line);border-radius:.4rem;padding:.5rem .75rem;margin-bottom:.6rem;overflow-wrap:anywhere}
+.head{display:flex;flex-wrap:wrap;gap:.35rem .5rem;align-items:center}
+.meta,.empty,.label{color:var(--mut);font-size:.85em}
+.pills{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.2rem}
+.pill{display:inline-block;border:1px solid currentColor;border-radius:99px;padding:0 .55em;font-size:.78em;white-space:nowrap}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.info{color:var(--info)}.neutral{color:var(--mut)}
+.tiles{display:flex;flex-wrap:wrap;gap:.5rem}
+.tile{min-width:7.5rem}
+.big{font-size:1.35rem;font-weight:600;line-height:1.1}
+.bar{height:.4rem;background:var(--line);border-radius:99px;overflow:hidden;margin:.2rem 0}
+.fill{height:100%;background:currentColor}
+.asked{margin:.2rem 0 0;padding-left:1.1rem;color:var(--mut);font-size:.85em}
+.errors{list-style:none;margin:.25rem 0 0;padding:0;font-size:.85em}
+.statusline{text-align:right}
+</style>
+</head>
+<body>
+<div hx-ext="sse" sse-connect="/events">
+<header>
+<h1>Dashboard</h1>
+<div id="usage" sse-swap="usage">{{ sections.usage|safe }}</div>
+<div id="status" sse-swap="status">{{ sections.status|safe }}</div>
+</header>
+<main>
+<section id="waiting" sse-swap="waiting">{{ sections.waiting|safe }}</section>
+<section id="sessions" sse-swap="sessions">{{ sections.sessions|safe }}</section>
+<section id="others" sse-swap="others">{{ sections.others|safe }}</section>
+<section id="todos" sse-swap="todos">{{ sections.todos|safe }}</section>
+</main>
+</div>
+<script src="/assets/htmx.min.js"></script>
+<script src="/assets/htmx-ext-sse.js"></script>
+</body>
+</html>

@@ -1,0 +1,823 @@
+mod common;
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
+
+use common::Env;
+use serde_json::{json, Value};
+
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
+const SECTIONS: [&str; 6] = ["waiting", "sessions", "others", "todos", "usage", "status"];
+const XSS: &str = "<script>alert(1)</script>";
+const XSS_ESCAPED: &str = "&#60;script&#62;alert(1)&#60;/script&#62;";
+
+struct Resp {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Resp {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn request(addr: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Resp {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
+        req += &format!("Host: {addr}\r\n");
+    }
+    for (k, v) in headers {
+        req += &format!("{k}: {v}\r\n");
+    }
+    req += &format!("Content-Length: {}\r\n\r\n{body}", body.len());
+    s.write_all(req.as_bytes()).unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).unwrap();
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let headers = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    Resp {
+        status,
+        headers,
+        body: body.to_string(),
+    }
+}
+
+fn get(addr: &str, path: &str) -> Resp {
+    request(addr, "GET", path, &[], "")
+}
+
+fn post_snapshot(addr: &str, snap: &Value) -> Resp {
+    request(addr, "POST", "/api/dashboard", &[], &snap.to_string())
+}
+
+fn mr(title: &str, url: &str) -> Value {
+    json!({
+        "forge": "gitlab", "host": "gitlab.example.com", "project": "grp/proj", "number": 7,
+        "ref": "grp/proj!7", "url": url, "title": title, "draft": false, "updated_at": 1797339000,
+        "status": {"pipeline": "failed",
+                   "approvals": {"approved": false, "given": 0, "left": 2},
+                   "unresolved_threads": 3, "mergeable": false}
+    })
+}
+
+fn snap() -> Value {
+    let owned = mr(
+        "Owned change title",
+        "https://gitlab.example.com/grp/proj/-/merge_requests/7",
+    );
+    let mut approved = mr(
+        "Approved owned change",
+        "https://gitlab.example.com/grp/proj/-/merge_requests/8",
+    );
+    approved["draft"] = json!(true);
+    approved["status"]["pipeline"] = json!("success");
+    approved["status"]["approvals"] = json!({"approved": true, "given": 2, "left": 0});
+    let unowned = mr(
+        "Nobody owns this change",
+        "https://gitlab.example.com/grp/proj/-/merge_requests/9",
+    );
+    json!({
+        "generated_at": 1797339217,
+        "usage": {"updated_at": 1797339217,
+                  "five_hour": {"used_pct": 61, "resets_at": 4102444800u64},
+                  "seven_day": {"used_pct": 37, "resets_at": 4102531200u64},
+                  "limited": false, "limited_until": null},
+        "sessions": [
+            {"name": "s-1215-104657", "kind": "task", "title": "Dashboard work", "status": "busy",
+             "running": true, "reports_to": "mate-main", "mrs": [owned, approved]},
+            {"name": "s-1215-999999", "kind": "task", "title": null, "status": "idle",
+             "running": false, "reports_to": null, "mrs": []}
+        ],
+        "unowned_mrs": [unowned],
+        "review_requests": [{"forge": "gitlab", "host": "gitlab.example.com", "project": "grp/other",
+                             "number": 4, "ref": "grp/other!4",
+                             "url": "https://gitlab.example.com/grp/other/-/merge_requests/4",
+                             "title": "Please review me", "author": "alice", "draft": false}],
+        "todos": [
+            {"line": 3, "status": "todo", "text": "plain todo item", "due": null},
+            {"line": 15, "status": "doing", "text": "active todo item", "due": "2026-12-20"}
+        ],
+        "errors": [{"source": "forge gitlab.example.com", "message": "boom happened"}],
+        "unknown_extra": {"ignored": true}
+    })
+}
+
+fn publish_api(e: &Env, session: &str, path: &str, title: &str) -> (String, String) {
+    let body = json!({"session": session, "path": path, "title": title, "html": "<html>x</html>"});
+    let r = request(&e.addr, "POST", "/api/publish", &[], &body.to_string());
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let id = v["review"].as_str().unwrap().to_string();
+    let token = e.meta(&id)["token"].as_str().unwrap().to_string();
+    (id, token)
+}
+
+struct Sse {
+    stream: TcpStream,
+    raw: String,
+}
+
+impl Sse {
+    fn connect(addr: &str) -> Sse {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        write!(
+            stream,
+            "GET /events HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\n\r\n"
+        )
+        .unwrap();
+        Sse {
+            stream,
+            raw: String::new(),
+        }
+    }
+
+    fn pump(&mut self, until: Instant, done: &dyn Fn(&Sse) -> bool) {
+        let mut buf = [0u8; 8192];
+        while Instant::now() < until {
+            match self.stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => self.raw.push_str(&String::from_utf8_lossy(&buf[..n])),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => break,
+            }
+            if done(self) {
+                break;
+            }
+        }
+    }
+
+    fn head(&self) -> &str {
+        self.raw.split_once("\r\n\r\n").map_or("", |(h, _)| h)
+    }
+
+    fn body(&self) -> &str {
+        self.raw.split_once("\r\n\r\n").map_or("", |(_, b)| b)
+    }
+
+    fn events(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, Vec<String>)> = vec![];
+        for line in self.body().split('\n') {
+            let line = line.trim_end_matches('\r');
+            if let Some(name) = line.strip_prefix("event:") {
+                out.push((name.trim().to_string(), vec![]));
+            } else if let Some(data) = line.strip_prefix("data:") {
+                if let Some(last) = out.last_mut() {
+                    last.1
+                        .push(data.strip_prefix(' ').unwrap_or(data).to_string());
+                }
+            }
+        }
+        out.into_iter().map(|(n, d)| (n, d.join("\n"))).collect()
+    }
+
+    fn initial(&mut self) -> Vec<(String, String)> {
+        self.pump(Instant::now() + Duration::from_secs(10), &|s| {
+            let ev = s.events();
+            SECTIONS.iter().all(|n| ev.iter().any(|(k, _)| k == n))
+        });
+        self.events()
+    }
+
+    fn wait_for(&mut self, name: &str, secs: u64) -> Option<String> {
+        let before = self.events().len();
+        self.pump(Instant::now() + Duration::from_secs(secs), &|s| {
+            s.events()[before..].iter().any(|(n, _)| n == name)
+        });
+        self.events()[before..]
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, d)| d.clone())
+    }
+
+    fn quiet(&mut self, secs: u64) -> Vec<(String, String)> {
+        let before = self.events().len();
+        self.pump(Instant::now() + Duration::from_secs(secs), &|_| false);
+        self.events()[before..].to_vec()
+    }
+}
+
+fn section<'a>(ev: &'a [(String, String)], name: &str) -> &'a str {
+    ev.iter()
+        .find(|(n, _)| n == name)
+        .unwrap_or_else(|| panic!("no {name} event in {ev:?}"))
+        .1
+        .as_str()
+}
+
+#[test]
+fn get_dashboard_is_404_before_any_snapshot() {
+    let e = Env::new();
+    assert_eq!(get(&e.addr, "/api/dashboard").status, 404);
+}
+
+#[test]
+fn post_dashboard_stores_and_get_returns_it() {
+    let e = Env::new();
+    let r = post_snapshot(&e.addr, &snap());
+    assert_eq!(r.status, 204, "{}", r.body);
+    let g = get(&e.addr, "/api/dashboard");
+    assert_eq!(g.status, 200);
+    let v: Value = serde_json::from_str(&g.body).unwrap();
+    assert_eq!(v["generated_at"], 1797339217);
+    assert_eq!(v["todos"][1]["text"], "active todo item");
+    assert_eq!(v["sessions"][0]["name"], "s-1215-104657");
+    assert_eq!(v["errors"][0]["message"], "boom happened");
+}
+
+#[test]
+fn post_dashboard_replaces_the_previous_snapshot() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let mut s2 = snap();
+    s2["generated_at"] = json!(1797339999u64);
+    assert_eq!(post_snapshot(&e.addr, &s2).status, 204);
+    let v: Value = serde_json::from_str(&get(&e.addr, "/api/dashboard").body).unwrap();
+    assert_eq!(v["generated_at"], 1797339999u64);
+}
+
+#[test]
+fn post_dashboard_invalid_json_is_400() {
+    let e = Env::new();
+    for body in ["not json", "{\"generated_at\":", ""] {
+        let r = request(&e.addr, "POST", "/api/dashboard", &[], body);
+        assert_eq!(r.status, 400, "body {body:?}");
+    }
+    assert_eq!(get(&e.addr, "/api/dashboard").status, 404);
+}
+
+#[test]
+fn post_dashboard_with_origin_header_is_refused() {
+    let e = Env::new();
+    let o = e.origin();
+    let r = request(
+        &e.addr,
+        "POST",
+        "/api/dashboard",
+        &[("Origin", &o)],
+        &snap().to_string(),
+    );
+    assert_eq!(r.status, 403);
+    assert_eq!(get(&e.addr, "/api/dashboard").status, 404);
+}
+
+#[test]
+fn post_dashboard_with_wrong_host_is_refused() {
+    let e = Env::new();
+    let r = request(
+        &e.addr,
+        "POST",
+        "/api/dashboard",
+        &[("Host", "evil.example.com")],
+        &snap().to_string(),
+    );
+    assert_eq!(r.status, 403);
+    assert_eq!(get(&e.addr, "/api/dashboard").status, 404);
+}
+
+#[test]
+fn snapshot_survives_a_server_restart() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let second = e.start_server(&[], &[]);
+    let g = get(&second.addr, "/api/dashboard");
+    assert_eq!(g.status, 200, "{}", g.body);
+    let v: Value = serde_json::from_str(&g.body).unwrap();
+    assert_eq!(v["generated_at"], 1797339217);
+    assert_eq!(v["todos"][0]["text"], "plain todo item");
+    let page = get(&second.addr, "/");
+    assert!(page.body.contains("Dashboard work"), "{}", page.body);
+}
+
+#[test]
+fn page_without_snapshot_has_empty_sections_and_headers() {
+    let e = Env::new();
+    let r = get(&e.addr, "/");
+    assert_eq!(r.status, 200);
+    assert!(r.header("content-type").unwrap().starts_with("text/html"));
+    assert_eq!(r.header("content-security-policy"), Some(CSP));
+    assert!(r.body.contains("no data yet"), "{}", r.body);
+    assert!(r.body.contains("sse-connect=\"/events\""));
+    assert!(r.body.contains("hx-ext=\"sse\""));
+    for s in SECTIONS {
+        assert!(
+            r.body.contains(&format!("sse-swap=\"{s}\"")),
+            "missing section {s}"
+        );
+    }
+    assert!(r.body.contains("/assets/htmx.min.js"));
+    assert!(r.body.contains("/assets/htmx-ext-sse.js"));
+    assert!(r.body.contains("htmx-config"));
+    assert!(r.body.contains("allowEval"));
+}
+
+#[test]
+fn page_with_snapshot_shows_every_section() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let r = get(&e.addr, "/");
+    assert_eq!(r.status, 200);
+    assert_eq!(r.header("content-security-policy"), Some(CSP));
+    let b = &r.body;
+    for s in SECTIONS {
+        assert!(
+            b.contains(&format!("sse-swap=\"{s}\"")),
+            "missing section {s}"
+        );
+    }
+    assert!(b.contains("sse-connect=\"/events\""));
+    assert!(!b.contains("no data yet"), "{b}");
+    for needle in [
+        "s-1215-104657",
+        "Dashboard work",
+        "busy",
+        "idle",
+        "mate-main",
+        "s-1215-999999",
+        "Owned change title",
+        "Approved owned change",
+        "failed",
+        "success",
+        "2 left",
+        "approved",
+        "draft",
+        "Please review me",
+        "alice",
+        "Nobody owns this change",
+        "plain todo item",
+        "active todo item",
+        "61",
+        "37",
+        "boom happened",
+    ] {
+        assert!(b.contains(needle), "missing {needle:?} in {b}");
+    }
+    assert!(b.contains("running"), "{b}");
+    assert!(b.contains("stopped"), "{b}");
+}
+
+#[test]
+fn page_lists_requests_before_unowned_and_doing_todos_first() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let b = get(&e.addr, "/").body;
+    assert!(b.find("Please review me").unwrap() < b.find("Nobody owns this change").unwrap());
+    assert!(b.find("active todo item").unwrap() < b.find("plain todo item").unwrap());
+}
+
+#[test]
+fn page_escapes_user_strings() {
+    let e = Env::new();
+    let mut s = snap();
+    s["sessions"][0]["title"] = json!(XSS);
+    s["sessions"][0]["name"] = json!("<b>name</b>");
+    s["sessions"][0]["mrs"][0]["title"] = json!(XSS);
+    s["unowned_mrs"][0]["title"] = json!(XSS);
+    s["review_requests"][0]["title"] = json!(XSS);
+    s["todos"][0]["text"] = json!(XSS);
+    s["errors"][0]["message"] = json!(XSS);
+    assert_eq!(post_snapshot(&e.addr, &s).status, 204);
+    let b = get(&e.addr, "/").body;
+    assert!(!b.contains(XSS), "unescaped script in {b}");
+    assert!(!b.contains("<b>name</b>"), "unescaped name in {b}");
+    assert!(b.contains(XSS_ESCAPED), "{b}");
+    assert!(b.contains("&#60;b&#62;name&#60;/b&#62;"), "{b}");
+
+    let mut sse = Sse::connect(&e.addr);
+    let ev = sse.initial();
+    for name in ["sessions", "others", "todos", "status"] {
+        let d = section(&ev, name);
+        assert!(!d.contains(XSS), "{name}: {d}");
+        assert!(d.contains(XSS_ESCAPED), "{name}: {d}");
+    }
+}
+
+#[test]
+fn page_shows_open_reviews_of_the_store() {
+    let e = Env::new();
+    e.write_plan("plan.html", "<html>v1</html>");
+    assert_eq!(e.publish("plan.html", "Store review title").code, 0);
+    let id = e.ids().remove(0);
+    let token = e.meta(&id)["token"].as_str().unwrap().to_string();
+    let b = get(&e.addr, "/").body;
+    assert!(b.contains("Store review title"), "{b}");
+    assert!(b.contains(&format!("/r/{id}?t={token}")), "{b}");
+}
+
+#[test]
+fn assets_are_served_as_javascript() {
+    let e = Env::new();
+    for p in ["/assets/htmx.min.js", "/assets/htmx-ext-sse.js"] {
+        let r = get(&e.addr, p);
+        assert_eq!(r.status, 200, "{p}");
+        assert!(
+            r.header("content-type")
+                .unwrap()
+                .starts_with("application/javascript"),
+            "{p}: {:?}",
+            r.header("content-type")
+        );
+        assert!(r.body.len() > 1000, "{p}");
+    }
+}
+
+#[test]
+fn events_stream_sends_every_section_on_connect() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let mut sse = Sse::connect(&e.addr);
+    let ev = sse.initial();
+    assert!(sse.head().starts_with("HTTP/1.1 200"), "{}", sse.head());
+    assert!(
+        sse.head()
+            .to_ascii_lowercase()
+            .contains("content-type: text/event-stream"),
+        "{}",
+        sse.head()
+    );
+    for s in SECTIONS {
+        assert_eq!(ev.iter().filter(|(n, _)| n == s).count(), 1, "{s}: {ev:?}");
+    }
+    assert!(section(&ev, "sessions").contains("s-1215-104657"));
+    assert!(section(&ev, "sessions").contains("Owned change title"));
+    assert!(section(&ev, "sessions").contains("busy"));
+    assert!(section(&ev, "others").contains("Please review me"));
+    assert!(section(&ev, "others").contains("Nobody owns this change"));
+    let todos = section(&ev, "todos");
+    assert!(todos.find("active todo item").unwrap() < todos.find("plain todo item").unwrap());
+    assert!(section(&ev, "usage").contains("61"));
+    assert!(section(&ev, "usage").contains("37"));
+    assert!(section(&ev, "status").contains("boom happened"));
+}
+
+#[test]
+fn events_stream_frames_multiline_data_with_data_prefix() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let mut sse = Sse::connect(&e.addr);
+    sse.initial();
+    for line in sse.body().split('\n') {
+        let line = line.trim_end_matches('\r');
+        let chunk_size = !line.is_empty() && line.chars().all(|c| c.is_ascii_hexdigit());
+        assert!(
+            line.is_empty()
+                || chunk_size
+                || line.starts_with("event:")
+                || line.starts_with("data:")
+                || line.starts_with(':')
+                || line.starts_with("id:")
+                || line.starts_with("retry:"),
+            "unframed line {line:?}"
+        );
+    }
+}
+
+#[test]
+fn events_stream_without_snapshot_still_sends_every_section() {
+    let e = Env::new();
+    let mut sse = Sse::connect(&e.addr);
+    let ev = sse.initial();
+    for s in SECTIONS {
+        assert!(ev.iter().any(|(n, _)| n == s), "missing {s}");
+    }
+}
+
+#[test]
+fn events_changed_snapshot_sends_only_changed_sections() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let mut sse = Sse::connect(&e.addr);
+    sse.initial();
+    let mut s2 = snap();
+    s2["todos"][0]["text"] = json!("renamed todo item");
+    assert_eq!(post_snapshot(&e.addr, &s2).status, 204);
+    let new = sse.quiet(2);
+    let todos = new
+        .iter()
+        .find(|(n, _)| n == "todos")
+        .unwrap_or_else(|| panic!("no todos event: {new:?}"));
+    assert!(todos.1.contains("renamed todo item"));
+    for (n, _) in &new {
+        assert!(
+            n == "todos" || n == "status",
+            "unchanged section {n} was resent: {new:?}"
+        );
+    }
+}
+
+#[test]
+fn events_identical_snapshot_sends_nothing_new() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let mut sse = Sse::connect(&e.addr);
+    sse.initial();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let new = sse.quiet(2);
+    let non_status: Vec<_> = new.iter().filter(|(n, _)| n != "status").collect();
+    assert!(non_status.is_empty(), "{new:?}");
+}
+
+#[test]
+fn events_publish_sends_waiting_listing_the_review() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let mut sse = Sse::connect(&e.addr);
+    let ev = sse.initial();
+    assert!(!section(&ev, "waiting").contains("Fresh plan title"));
+    e.write_plan("plan.html", "<html>v1</html>");
+    assert_eq!(
+        e.publish_as("sess-pub", "plan.html", "Fresh plan title")
+            .code,
+        0
+    );
+    let id = e.ids().remove(0);
+    let token = e.meta(&id)["token"].as_str().unwrap().to_string();
+    let waiting = sse.wait_for("waiting", 10).expect("no waiting event");
+    assert!(waiting.contains("Fresh plan title"), "{waiting}");
+    assert!(waiting.contains("sess-pub"), "{waiting}");
+    assert!(waiting.contains(&format!("/r/{id}?t={token}")), "{waiting}");
+}
+
+fn ask_api(e: &Env, body: &Value) -> Value {
+    let r = request(&e.addr, "POST", "/api/ask", &[], &body.to_string());
+    assert_eq!(r.status, 200, "{}", r.body);
+    serde_json::from_str(&r.body).unwrap()
+}
+
+fn wait_waiting(sse: &mut Sse, done: impl Fn(&str) -> bool) -> String {
+    let mut waiting = String::new();
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end && !done(&waiting) {
+        if let Some(w) = sse.wait_for("waiting", 1) {
+            waiting = w;
+        }
+    }
+    waiting
+}
+
+#[test]
+fn events_waiting_puts_questions_pages_first_and_plans_newest_first() {
+    let e = Env::new();
+    let mut sse = Sse::connect(&e.addr);
+    sse.initial();
+    publish_api(&e, "sess-1", "/work/old-plan.html", "Older plan");
+    std::thread::sleep(Duration::from_millis(1200));
+    publish_api(&e, "sess-1", "/work/new-plan.html", "Newer plan");
+    std::thread::sleep(Duration::from_millis(1200));
+    let asked = ask_api(
+        &e,
+        &json!({"session": "sess-2", "questions": [
+            {"question": "Which database", "session": "s-child", "options": ["pg", "sqlite"]},
+            {"question": "Ship today", "options": ["yes", "no"]}
+        ]}),
+    );
+    let (qid, qtoken) = (
+        asked["review"].as_str().unwrap(),
+        asked["token"].as_str().unwrap(),
+    );
+    let waiting = wait_waiting(&mut sse, |w| w.contains("Which database"));
+    assert!(waiting.contains("Which database"), "{waiting}");
+    assert!(waiting.contains("Ship today"), "{waiting}");
+    assert!(waiting.contains("2 open"), "{waiting}");
+    assert!(waiting.contains("sess-2"), "{waiting}");
+    assert!(
+        waiting.contains(&format!("/r/{qid}?t={qtoken}")),
+        "{waiting}"
+    );
+    assert!(!waiting.contains("sqlite"), "{waiting}");
+    assert_eq!(
+        waiting.matches(&format!("/r/{qid}?")).count(),
+        1,
+        "{waiting}"
+    );
+    let questions = waiting.find("Questions").expect("Questions heading");
+    let plans = waiting.find("Plan reviews").expect("Plan reviews heading");
+    let q = waiting.find("Which database").unwrap();
+    let newer = waiting.find("Newer plan").unwrap();
+    let older = waiting.find("Older plan").unwrap();
+    assert!(questions < q && q < plans, "{waiting}");
+    assert!(plans < newer && newer < older, "{waiting}");
+}
+
+#[test]
+fn events_waiting_drops_a_questions_page_once_its_questions_are_removed() {
+    let e = Env::new();
+    let mut sse = Sse::connect(&e.addr);
+    sse.initial();
+    let asked = ask_api(
+        &e,
+        &json!({"session": "sess-3", "questions": [{"question": "Rename it", "options": ["yes", "no"]}]}),
+    );
+    let waiting = wait_waiting(&mut sse, |w| w.contains("Rename it"));
+    assert!(waiting.contains("1 open"), "{waiting}");
+    ask_api(
+        &e,
+        &json!({"session": "sess-3", "remove": [asked["ids"][0]]}),
+    );
+    let waiting = wait_waiting(&mut sse, |w| !w.is_empty() && !w.contains("Rename it"));
+    assert!(!waiting.contains("Rename it"), "{waiting}");
+    assert!(!waiting.contains("Questions"), "{waiting}");
+    assert!(waiting.contains("nothing is waiting"), "{waiting}");
+    let page = get(&e.addr, "/").body;
+    assert!(!page.contains("Rename it"), "{page}");
+}
+
+const FEED_OUTPUT_NO_KIND: &str = r#"{"generated_at":1797339217,"usage":null,"sessions":[{"name":"s-nokind","title":null,"status":"busy","running":true,"reports_to":null,"mrs":[{"forge":"github","host":"github.com","project":"o/r","number":3,"ref":"o/r#3","url":"https://github.com/o/r/pull/3","title":"Github change","draft":false,"updated_at":1797339000,"status":{"pipeline":null,"approvals":{"approved":false,"given":0,"left":null},"unresolved_threads":0,"mergeable":null}}]}],"unowned_mrs":[],"review_requests":[],"todos":[],"errors":[]}"#;
+
+const FEED_OUTPUT_NULL_KIND: &str = r#"{"generated_at":1797339217,"usage":null,"sessions":[{"name":"s-nullkind","kind":null,"title":null,"status":"idle","running":false,"reports_to":null,"mrs":[]}],"unowned_mrs":[],"review_requests":[],"todos":[],"errors":[]}"#;
+
+#[test]
+fn snapshot_with_explicit_nulls_is_accepted_and_renders() {
+    let e = Env::new();
+    let mut s = snap();
+    s["sessions"][0]["kind"] = Value::Null;
+    s["sessions"][0]["mrs"][0]["title"] = Value::Null;
+    s["sessions"][0]["mrs"][0]["status"]["pipeline"] = Value::Null;
+    s["sessions"][0]["mrs"][0]["status"]["mergeable"] = Value::Null;
+    s["sessions"][0]["mrs"][0]["status"]["unresolved_threads"] = Value::Null;
+    s["sessions"][0]["mrs"][0]["draft"] = Value::Null;
+    s["sessions"][0]["mrs"][1]["status"]["approvals"]["left"] = Value::Null;
+    let r = post_snapshot(&e.addr, &s);
+    assert_eq!(r.status, 204, "{}", r.body);
+    let b = get(&e.addr, "/").body;
+    assert!(b.contains("s-1215-104657"), "{b}");
+    assert!(b.contains("Approved owned change"), "{b}");
+    assert!(b.contains("Please review me"), "{b}");
+}
+
+#[test]
+fn snapshot_as_the_feed_writes_it_without_kind_is_accepted_and_renders() {
+    let e = Env::new();
+    let r = request(&e.addr, "POST", "/api/dashboard", &[], FEED_OUTPUT_NO_KIND);
+    assert_eq!(r.status, 204, "{}", r.body);
+    let b = get(&e.addr, "/").body;
+    assert!(b.contains("s-nokind"), "{b}");
+    assert!(b.contains("Github change"), "{b}");
+}
+
+#[test]
+fn snapshot_with_null_kind_is_accepted_and_renders() {
+    let e = Env::new();
+    let r = request(
+        &e.addr,
+        "POST",
+        "/api/dashboard",
+        &[],
+        FEED_OUTPUT_NULL_KIND,
+    );
+    assert_eq!(r.status, 204, "{}", r.body);
+    assert!(get(&e.addr, "/").body.contains("s-nullkind"));
+}
+
+#[test]
+fn snapshot_with_every_optional_scalar_null_is_accepted() {
+    let e = Env::new();
+    let s = json!({
+        "generated_at": 1797339217,
+        "usage": {"updated_at": null, "five_hour": {"used_pct": null, "resets_at": null},
+                  "seven_day": null, "limited": null, "limited_until": null},
+        "sessions": [{"name": "s-n", "kind": null, "title": null, "status": null,
+                      "running": null, "reports_to": null, "mrs": []}],
+        "unowned_mrs": [],
+        "review_requests": [
+            {"forge": null, "host": null, "project": null, "number": null, "ref": null,
+             "url": "https://gitlab.example.com/g/p/-/merge_requests/5", "title": null,
+             "author": null, "draft": null}],
+        "todos": [{"line": null, "status": null, "text": null, "due": null}],
+        "errors": []
+    });
+    let r = post_snapshot(&e.addr, &s);
+    assert_eq!(r.status, 204, "{}", r.body);
+    assert!(get(&e.addr, "/").body.contains("s-n"));
+}
+
+fn usage_section(e: &Env, usage: Value) -> String {
+    let mut s = snap();
+    s["usage"] = usage;
+    assert_eq!(post_snapshot(&e.addr, &s).status, 204);
+    let mut sse = Sse::connect(&e.addr);
+    let ev = sse.initial();
+    section(&ev, "usage").to_string()
+}
+
+#[test]
+fn usage_window_past_resets_at_shows_as_reset() {
+    let e = Env::new();
+    let past = json!({"updated_at": 1797339217u64,
+        "five_hour": {"used_pct": 73, "resets_at": 1000},
+        "seven_day": {"used_pct": 37, "resets_at": 4102444800u64},
+        "limited": false, "limited_until": null});
+    let d = usage_section(&e, past);
+    assert!(!d.contains("73"), "{d}");
+    assert!(d.contains("reset"), "{d}");
+    assert!(d.contains("37"), "{d}");
+}
+
+#[test]
+fn usage_window_before_resets_at_keeps_its_percentage() {
+    let e = Env::new();
+    let future = json!({"updated_at": 1797339217u64,
+        "five_hour": {"used_pct": 73, "resets_at": 4102444800u64},
+        "seven_day": null, "limited": false, "limited_until": null});
+    let d = usage_section(&e, future);
+    assert!(d.contains("73"), "{d}");
+}
+
+#[test]
+fn usage_limited_is_shown_only_until_limited_until() {
+    let mk = |until: Value| {
+        json!({"updated_at": 1797339217u64,
+        "five_hour": {"used_pct": 100, "resets_at": 4102444800u64},
+        "seven_day": null, "limited": true, "limited_until": until})
+    };
+    let e = Env::new();
+    let d = usage_section(&e, mk(json!(4102444800u64)));
+    assert!(d.to_ascii_lowercase().contains("limited"), "{d}");
+    let e2 = Env::new();
+    let d = usage_section(&e2, mk(json!(1000)));
+    assert!(!d.to_ascii_lowercase().contains("limited"), "{d}");
+    let e3 = Env::new();
+    let d = usage_section(&e3, mk(Value::Null));
+    assert!(d.to_ascii_lowercase().contains("limited"), "{d}");
+}
+
+#[test]
+fn lone_carriage_return_in_a_fragment_does_not_forge_an_sse_field() {
+    let e = Env::new();
+    let mut s = snap();
+    s["sessions"][0]["title"] = json!("before\revent: forged\rdata: forged");
+    assert_eq!(post_snapshot(&e.addr, &s).status, 204);
+    let mut sse = Sse::connect(&e.addr);
+    sse.initial();
+    let names: Vec<&str> = sse
+        .body()
+        .split(['\r', '\n'])
+        .filter_map(|l| l.strip_prefix("event:"))
+        .map(str::trim)
+        .collect();
+    assert!(!names.contains(&"forged"), "{names:?}");
+    assert_eq!(names.len(), SECTIONS.len(), "{names:?}");
+    for line in sse.body().split(['\r', '\n']) {
+        let chunk_size = !line.is_empty() && line.chars().all(|c| c.is_ascii_hexdigit());
+        assert!(
+            line.is_empty()
+                || chunk_size
+                || line.starts_with("event:")
+                || line.starts_with("data:")
+                || line.starts_with(':'),
+            "unframed line {line:?}"
+        );
+    }
+}
+
+#[test]
+fn post_dashboard_over_2_mib_is_413() {
+    let e = Env::new();
+    let mut s = snap();
+    s["pad"] = json!("x".repeat(2 * 1024 * 1024 + 1024));
+    let body = s.to_string();
+    let mut stream = TcpStream::connect(&e.addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let head = format!(
+        "POST /api/dashboard HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+        e.addr,
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
+    let mut buf = Vec::new();
+    let _ = stream.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    assert!(text.starts_with("HTTP/1.1 413"), "{text:.100}");
+    assert_eq!(get(&e.addr, "/api/dashboard").status, 404);
+}

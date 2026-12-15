@@ -188,7 +188,10 @@ in {
       "d /home/nikodem/.ssh 0700 nikodem users -"
       "L+ /home/nikodem/.ssh/id_ed25519.pub 0400 nikodem users - ${./user_nikodem_ssh_id_ed25519.pub}"
     ];
-    user.services.event-handlers.environment.TM_FILE = agentTasks;
+    user.services = {
+      event-handlers.environment.TM_FILE = agentTasks;
+      dashboard-feed.environment.TM_FILE = agentTasks;
+    };
   };
 
   services = {
@@ -198,7 +201,7 @@ in {
       ghPackage = gh;
       glabPackage = glab;
       jwPackage = jw;
-      reviewHosts = ["github.com"];
+      forgeHosts = ["github.com"];
     };
     hypridle.enable = lib.mkForce false;
     syncthing.user = "nikodem";

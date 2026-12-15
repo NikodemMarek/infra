@@ -3,13 +3,15 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ask::{self, AskRequest, Open, Question};
+use crate::dashboard::{self, Event, Snapshot, Waiting};
 use crate::render::render;
 use crate::store::{
     addr, clean_title, event_pub, now, origin, valid_id, valid_session, write_private, Meta,
@@ -18,15 +20,21 @@ use crate::store::{
 
 const PANEL: &str = include_str!("../assets/panel.html");
 const OVERLAY: &str = include_str!("../assets/overlay.js");
+const HTMX: &str = include_str!("../assets/htmx.min.js");
+const HTMX_SSE: &str = include_str!("../assets/htmx-ext-sse.js");
 
 const MAX_BODY: usize = 1_048_576;
 const MAX_PUBLISH_BODY: usize = 8_388_608;
+const MAX_DASHBOARD_BODY: usize = 2_097_152;
 const MAX_STREAMS: usize = 32;
 const PING_EVERY: Duration = Duration::from_secs(15);
+const KEEP_ALIVE: Duration = Duration::from_secs(30);
+const TICK: Duration = Duration::from_secs(30);
 const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\n\r\n";
 
 const PANEL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'";
 const ARTIFACT_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+const DASHBOARD_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
 
 pub struct Request {
     pub method: String,
@@ -187,12 +195,20 @@ pub fn handle(
     req: &Request,
     publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
 ) -> Outcome {
-    if req.host.as_deref() != Some(addr().as_str()) {
+    if !host_ok(req) {
         return error(403, "forbidden").into();
     }
     let (path, query) = req.url.split_once('?').unwrap_or((&req.url, ""));
     if let Some(api) = path.strip_prefix("/api/") {
         return handle_api(store, req, api, publish).into();
+    }
+    if req.method == "GET" {
+        match path {
+            "/" => return dashboard_page(store).into(),
+            "/assets/htmx.min.js" => return script(HTMX).into(),
+            "/assets/htmx-ext-sse.js" => return script(HTMX_SSE).into(),
+            _ => {}
+        }
     }
     let Some(route) = Route::parse(&req.method, path) else {
         return not_found().into();
@@ -243,6 +259,8 @@ fn handle_api(
     match (req.method.as_str(), parts.as_slice()) {
         ("POST", &["publish"]) => publish_review(store, &req.body, publish),
         ("POST", &["ask"]) => ask_questions(store, &req.body, publish),
+        ("POST", &["dashboard"]) => post_dashboard(store, &req.body),
+        ("GET", &["dashboard"]) => get_dashboard(store),
         ("GET", &["reviews"]) => reviews(store),
         ("GET", &["feedback", id, n]) => feedback(store, id, n),
         _ => not_found(),
@@ -285,6 +303,7 @@ fn publish_review(
         Ok(requested) => requested,
         Err(e) => return error(500, &e),
     };
+    refresh(store);
     if let Err(e) = request_review(&requested, publish) {
         return error(
             502,
@@ -333,6 +352,7 @@ fn ask_questions(
         Ok(updated) => updated,
         Err(e) => return error(500, &e),
     };
+    refresh(store);
     if added {
         if let Err(e) = request_review(&requested, publish) {
             return error(
@@ -351,6 +371,62 @@ fn ask_questions(
         "questions": open.iter().map(Open::from).collect::<Vec<_>>(),
     });
     Response::new(200, "application/json", answer.to_string())
+}
+
+fn post_dashboard(store: &Store, body: &[u8]) -> Response {
+    if body.len() > MAX_DASHBOARD_BODY {
+        return error(413, "the snapshot is too large");
+    }
+    let Ok(snapshot) = serde_json::from_slice::<Snapshot>(body) else {
+        return error(400, "the snapshot is malformed");
+    };
+    if let Err(e) = store.store_dashboard(snapshot, body) {
+        return error(500, &e);
+    }
+    refresh(store);
+    Response::new(204, "application/json", "")
+}
+
+fn get_dashboard(store: &Store) -> Response {
+    match store.dashboard.raw() {
+        Some(raw) => Response::new(200, "application/json", raw),
+        None => not_found(),
+    }
+}
+
+fn waiting(store: &Store) -> Vec<Waiting> {
+    store
+        .open()
+        .unwrap_or_else(|e| {
+            eprintln!("plan-review: warning: {e}");
+            vec![]
+        })
+        .iter()
+        .filter_map(|(id, meta)| {
+            if !ask::is_ask(&meta.path) {
+                return Some(Waiting::new(id, meta, None));
+            }
+            let questions = ask::open_questions(store, id)
+                .map_err(|e| eprintln!("plan-review: warning: {e}"))
+                .ok()
+                .filter(|questions| !questions.is_empty())?;
+            let texts = questions.into_iter().map(|q| q.question).collect();
+            Some(Waiting::new(id, meta, Some(texts)))
+        })
+        .collect()
+}
+
+fn refresh(store: &Store) {
+    store.dashboard.refresh(&waiting(store), now());
+}
+
+fn dashboard_page(store: &Store) -> Response {
+    let sections = store.dashboard.sections(&waiting(store), now());
+    Response::new(200, "text/html; charset=utf-8", dashboard::page(&sections)).csp(DASHBOARD_CSP)
+}
+
+fn script(source: &'static str) -> Response {
+    Response::new(200, "application/javascript", source)
 }
 
 fn reviews(store: &Store) -> Response {
@@ -447,6 +523,7 @@ fn submit(
             eprintln!("plan-review: warning: cannot close the answered questions of {id}: {e}");
         }
     }
+    refresh(store);
     Response::new(200, "application/json", json!({"ok": true}).to_string())
 }
 
@@ -556,62 +633,112 @@ impl Drop for StreamSlot<'_> {
     }
 }
 
+fn host_ok(req: &Request) -> bool {
+    req.host.as_deref() == Some(addr().as_str())
+}
+
+fn is_events(req: &Request) -> bool {
+    req.method == "GET" && req.url.split('?').next() == Some("/events")
+}
+
+fn dashboard_stream(request: tiny_http::Request, events: Receiver<Event>) {
+    let mut writer = request.into_writer();
+    let mut send = |chunk: &str| {
+        writer
+            .write_all(chunk.as_bytes())
+            .and_then(|()| writer.flush())
+    };
+    if send(EVENTS_HEAD).is_err() {
+        return;
+    }
+    loop {
+        let chunk = match events.recv_timeout(KEEP_ALIVE) {
+            Ok((name, html)) => dashboard::frame(name, &html),
+            Err(RecvTimeoutError::Timeout) => ": keep-alive\n\n".to_string(),
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if send(&chunk).is_err() {
+            return;
+        }
+    }
+}
+
+fn answer<'scope, 'env>(
+    store: &'env Store,
+    mut request: tiny_http::Request,
+    scope: &'scope thread::Scope<'scope, 'env>,
+    streams: &'env AtomicUsize,
+) {
+    let header = |name: &'static str| {
+        request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv(name))
+            .map(|h| h.value.as_str().to_string())
+    };
+    let mut req = Request {
+        method: request.method().as_str().to_string(),
+        url: request.url().to_string(),
+        host: header("Host"),
+        origin: header("Origin"),
+        body: Vec::new(),
+    };
+    if is_events(&req) && host_ok(&req) {
+        let events = store.dashboard.hub.subscribe();
+        thread::spawn(move || dashboard_stream(request, events));
+        return;
+    }
+    let read = request
+        .as_reader()
+        .take(MAX_PUBLISH_BODY as u64 + 1)
+        .read_to_end(&mut req.body);
+    let outcome = match read {
+        Ok(_) => handle(store, &req, &mut event_pub),
+        Err(_) => error(400, "the request body could not be read").into(),
+    };
+    let response = match outcome {
+        Outcome::Response(response) => response,
+        Outcome::Events(_) if streams.load(Ordering::SeqCst) >= MAX_STREAMS => {
+            error(503, "too many open event streams")
+        }
+        Outcome::Events(review) => {
+            let slot = StreamSlot::take(streams);
+            scope.spawn(move || {
+                let _slot = slot;
+                let _ = stream(store, &review, request.into_writer());
+            });
+            return;
+        }
+    };
+    let mut reply = tiny_http::Response::from_data(response.body).with_status_code(response.status);
+    for (name, value) in response.headers {
+        if let Ok(header) = tiny_http::Header::from_bytes(name, value) {
+            reply.add_header(header);
+        }
+    }
+    if let Err(e) = request.respond(reply) {
+        eprintln!("plan-review: warning: cannot respond: {e}");
+    }
+}
+
 pub fn serve(store: &Store) -> Result<(), String> {
     let addr = addr();
     let server = tiny_http::Server::http(&addr).map_err(|e| format!("cannot bind {addr}: {e}"))?;
     eprintln!("plan-review: listening on {addr}");
     let streams = &AtomicUsize::new(0);
-    thread::scope(|scope| {
-        for mut request in server.incoming_requests() {
-            let header = |name: &'static str| {
-                request
-                    .headers()
-                    .iter()
-                    .find(|h| h.field.equiv(name))
-                    .map(|h| h.value.as_str().to_string())
-            };
-            let mut req = Request {
-                method: request.method().as_str().to_string(),
-                url: request.url().to_string(),
-                host: header("Host"),
-                origin: header("Origin"),
-                body: Vec::new(),
-            };
-            let read = request
-                .as_reader()
-                .take(MAX_PUBLISH_BODY as u64 + 1)
-                .read_to_end(&mut req.body);
-            let outcome = match read {
-                Ok(_) => handle(store, &req, &mut event_pub),
-                Err(_) => error(400, "the request body could not be read").into(),
-            };
-            let response = match outcome {
-                Outcome::Response(response) => response,
-                Outcome::Events(_) if streams.load(Ordering::SeqCst) >= MAX_STREAMS => {
-                    error(503, "too many open event streams")
-                }
-                Outcome::Events(review) => {
-                    let slot = StreamSlot::take(streams);
-                    scope.spawn(move || {
-                        let _slot = slot;
-                        let _ = stream(store, &review, request.into_writer());
-                    });
-                    continue;
-                }
-            };
-            let mut reply =
-                tiny_http::Response::from_data(response.body).with_status_code(response.status);
-            for (name, value) in response.headers {
-                if let Ok(header) = tiny_http::Header::from_bytes(name, value) {
-                    reply.add_header(header);
-                }
-            }
-            if let Err(e) = request.respond(reply) {
-                eprintln!("plan-review: warning: cannot respond: {e}");
-            }
+    refresh(store);
+    let mut refreshed = Instant::now();
+    thread::scope(|scope| loop {
+        if refreshed.elapsed() >= TICK {
+            refresh(store);
+            refreshed = Instant::now();
         }
-    });
-    Ok(())
+        match server.recv_timeout(TICK) {
+            Ok(Some(request)) => answer(store, request, scope, streams),
+            Ok(None) => {}
+            Err(e) => return Err(format!("cannot accept requests: {e}")),
+        }
+    })
 }
 
 #[cfg(test)]

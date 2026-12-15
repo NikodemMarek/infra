@@ -132,7 +132,7 @@ impl From<&Question> for Open {
     }
 }
 
-fn open_questions(store: &Store, review: &str) -> Result<Vec<Question>, String> {
+pub fn open_questions(store: &Store, review: &str) -> Result<Vec<Question>, String> {
     let path = store.questions_path(review);
     match fs::read(&path) {
         Ok(data) => serde_json::from_slice(&data)
