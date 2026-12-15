@@ -5,6 +5,10 @@ use crate::cmd::output_timeout;
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 
+pub fn is_commit_id(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub struct Jj {
     dir: Option<String>,
     repo: Option<String>,
@@ -140,9 +144,29 @@ impl Jj {
         .map(|_| ())
     }
 
-    pub fn git_clone(&self, url: &str, dir: &str) -> Result<(), String> {
-        self.run(&["git", "clone", "--colocate", url, dir])
-            .map(|_| ())
+    pub fn git_root(&self) -> Result<String, String> {
+        let out = self.query(&["--ignore-working-copy", "git", "root"])?;
+        Ok(out.trim().to_string())
+    }
+
+    pub fn trunk_alias(&self) -> Option<String> {
+        self.query(&[
+            "--ignore-working-copy",
+            "config",
+            "get",
+            r#"revset-aliases."trunk()""#,
+        ])
+        .ok()
+        .map(|alias| alias.trim().to_string())
+        .filter(|alias| !alias.is_empty())
+    }
+
+    pub fn origin_url(&self) -> Option<String> {
+        let remotes = self.remotes().ok()?;
+        remotes
+            .lines()
+            .find_map(|l| l.strip_prefix("origin "))
+            .map(|url| url.trim().to_string())
     }
 
     pub fn commits(&self, revision: &str, snapshot: bool) -> Result<Vec<String>, String> {
@@ -187,28 +211,6 @@ impl Jj {
         Ok(!out.trim().is_empty())
     }
 
-    pub fn workspace_add(&self, name: &str, commit: &str, dir: &str) -> Result<(), String> {
-        self.run(&["workspace", "add", "--name", name, "-r", commit, dir])
-            .map(|_| ())
-    }
-
-    pub fn workspace_names(&self) -> Result<Vec<String>, String> {
-        let out = self.run(&[
-            "--ignore-working-copy",
-            "workspace",
-            "list",
-            "-T",
-            r#"name ++ "\n""#,
-        ])?;
-        Ok(out.split_whitespace().map(str::to_string).collect())
-    }
-
-    pub fn workspace_forget(&self, name: Option<&str>) -> Result<(), String> {
-        let mut args = vec!["--ignore-working-copy", "workspace", "forget"];
-        args.extend(name);
-        self.query(&args).map(|_| ())
-    }
-
     pub fn status(&self) -> Result<(), String> {
         self.query(&["status"]).map(|_| ())
     }
@@ -237,26 +239,19 @@ impl Jj {
         ])
     }
 
-    pub fn heads_outside(&self) -> Result<Vec<String>, String> {
-        let out = self.run(&[
-            "--ignore-working-copy",
-            "log",
-            "--no-graph",
-            "-r",
-            "heads(trunk().. ~ ::(working_copies() | remote_bookmarks()))",
-            "-T",
-            r#"change_id.shortest() ++ " " ++ description.first_line() ++ "\n""#,
-        ])?;
-        Ok(out.lines().map(str::to_string).collect())
-    }
-
-    pub fn unpushed(&self) -> Result<Vec<String>, String> {
+    pub fn unpushed(&self, outside_stack: bool) -> Result<Vec<String>, String> {
+        let all = r#"(trunk()..visible_heads() ~ ::remote_bookmarks()) ~ (empty() & description(exact:""))"#;
+        let revset = if outside_stack {
+            format!("({all}) ~ (trunk()..@)")
+        } else {
+            all.to_string()
+        };
         let out = self.query(&[
             "--ignore-working-copy",
             "log",
             "--no-graph",
             "-r",
-            r#"(trunk()..((@ ~ ::trunk())::) ~ (empty() & description(exact:""))) ~ ::(remote_bookmarks() | (working_copies() ~ @))"#,
+            &revset,
             "-T",
             r#"change_id.shortest() ++ " " ++ description.first_line() ++ "\n""#,
         ])?;
@@ -304,7 +299,7 @@ impl Jj {
                 "-r",
                 "(trunk()..(@::) ~ ((working_copies() ~ @) & empty())) | @",
                 "-T",
-                r#"if(current_working_copy, change_id.shortest(), "-") ++ if(self.contained_in("trunk()..@"), "\ty", "\tn") ++ if(current_working_copy, "\t" ++ working_copies.map(|w| w.name() ++ "=" ++ w.root()).join("\t")) ++ "\n""#,
+                r#"if(current_working_copy, change_id.shortest(), "-") ++ if(self.contained_in("trunk()..@"), "\ty", "\tn") ++ "\n""#,
             ])
             .stderr(Stdio::null())
             .output()

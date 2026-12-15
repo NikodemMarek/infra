@@ -23,7 +23,7 @@
   settings ? null,
   extraPackages ? [],
   dataDir ? "$HOME/.local/share/claude",
-  projectsDir ? "$HOME/projects",
+  sessionsDir ? "$HOME/sessions",
   memoryDir ? "$HOME/.local/share/claude/memory",
   knowledgeFile ? null,
   headlessTokenFile ? "$HOME/.local/share/claude/headless-token",
@@ -65,7 +65,7 @@
     "settings"
     "extraPackages"
     "dataDir"
-    "projectsDir"
+    "sessionsDir"
     "memoryDir"
     "knowledgeFile"
     "headlessTokenFile"
@@ -79,7 +79,7 @@
       settings,
       extraPackages,
       dataDir,
-      projectsDir,
+      sessionsDir,
       memoryDir,
       knowledgeFile,
       headlessTokenFile,
@@ -96,10 +96,10 @@
         if lib.hasPrefix "$HOME/" resolvedKnowledgeFile
         then "~" + lib.removePrefix "$HOME" resolvedKnowledgeFile
         else throw "claude: knowledgeFile must start with $HOME/ (got ${resolvedKnowledgeFile})";
-      prettyProjectsDir =
-        if lib.hasPrefix "$HOME/" projectsDir
-        then "~" + lib.removePrefix "$HOME" projectsDir
-        else assert lib.assertMsg (lib.hasPrefix "/" projectsDir) "claude: projectsDir must start with $HOME/ or / (got ${projectsDir})"; projectsDir;
+      prettySessionsDir =
+        if lib.hasPrefix "$HOME/" sessionsDir
+        then "~" + lib.removePrefix "$HOME" sessionsDir
+        else assert lib.assertMsg (lib.hasPrefix "/" sessionsDir) "claude: sessionsDir must start with $HOME/ or / (got ${sessionsDir})"; sessionsDir;
 
       settingsFile = writeText "claude-settings.json" (builtins.toJSON settings);
 
@@ -107,7 +107,7 @@
         find "$out" -type f \( -name '*.md' -o -name 'settings.json' \) -exec sed -i \
           -e ${lib.escapeShellArg "s|@dataDir@|${prettyDataDir}|g"} \
           -e ${lib.escapeShellArg "s|@memoryDir@|${prettyMemoryDir}|g"} \
-          -e ${lib.escapeShellArg "s|@projectsDir@|${prettyProjectsDir}|g"} \
+          -e ${lib.escapeShellArg "s|@sessionsDir@|${prettySessionsDir}|g"} \
           -e ${lib.escapeShellArg "s|@knowledgeFile@|${prettyKnowledgeFile}|g"} \
           {} +
       '';
@@ -246,16 +246,15 @@
           __claude_setup() {
             export CLAUDE_CONFIG_DIR="${configDir}"
             export CLAUDE_MEMORY_DIR="${memoryDir}"
-            export CLAUDE_PROJECTS_DIR="${projectsDir}"
             ${coreutils}/bin/mkdir -p "$CLAUDE_CONFIG_DIR/agents" "$CLAUDE_CONFIG_DIR/skills"
             ${prepare}
             __claude_adopt_settings
-            ${seedState} "$(${jq}/bin/jq -nc --arg p "${projectsDir}" \
+            ${seedState} "$(${jq}/bin/jq -nc --arg p "${sessionsDir}" \
               '{hasCompletedOnboarding: true, hasSeenAutoDefaultNotice: true, projects: {($p): {hasTrustDialogAccepted: true}}}')"
             local top
-            top="$(${git}/bin/git rev-parse --show-toplevel 2>/dev/null)" || top=""
+            top="$(${jujutsu}/bin/jj --ignore-working-copy workspace root 2>/dev/null)" || top=""
             case "$top" in
-              "${projectsDir}/"*) ${seedState} "$(${jq}/bin/jq -nc --arg p "$top" '{projects: {($p): {hasTrustDialogAccepted: true}}}')" ;;
+              "${sessionsDir}/"*) ${seedState} "$(${jq}/bin/jq -nc --arg p "$top" '{projects: {($p): {hasTrustDialogAccepted: true}}}')" ;;
             esac
             ${lib.concatMapStringsSep "\n" (
               e: ''__claude_link ${lib.escapeShellArg e} "${store}/${e}"''
@@ -318,13 +317,10 @@
         __claude_root="$(jj --ignore-working-copy workspace root 2>/dev/null)" || true
         __claude_project() {
           [ -z "''${CLAUDE_CODE_PROJECT_DIR_NAME:-}" ] && [ -n "$__claude_root" ] || return 0
-          local main="$__claude_root" key sum
-          case "$(${coreutils}/bin/dirname "$main")" in
-            ?*.agents) main="$(${coreutils}/bin/dirname "$main")"; main="''${main%.agents}" ;;
-          esac
-          key="''${main//[^A-Za-z0-9]/-}"
+          local key sum
+          key="''${__claude_root//[^A-Za-z0-9]/-}"
           if [ "''${#key}" -gt 64 ]; then
-            sum="$(printf %s "$main" | ${coreutils}/bin/cksum)"
+            sum="$(printf %s "$__claude_root" | ${coreutils}/bin/cksum)"
             key="''${key: -50}-''${sum%% *}"
           fi
           export CLAUDE_CODE_PROJECT_DIR_NAME="$key"
@@ -348,7 +344,7 @@
               ;;
           esac
           case "$main" in
-            "${projectsDir}/"*)
+            "${sessionsDir}/"*)
               ${seedState} "$(${jq}/bin/jq -nc --arg p "$main" '{projects: {($p): {hasTrustDialogAccepted: true}}}')"
               ;;
           esac
@@ -417,7 +413,7 @@
               build {
                 instructions = cfg.instructions or instructions;
                 dataDir = cfg.dataDir or dataDir;
-                projectsDir = cfg.projectsDir or projectsDir;
+                sessionsDir = cfg.sessionsDir or sessionsDir;
                 memoryDir = cfg.memoryDir or memoryDir;
                 knowledgeFile = cfg.knowledgeFile or knowledgeFile;
                 headlessTokenFile = cfg.headlessTokenFile or headlessTokenFile;
@@ -453,5 +449,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir projectsDir memoryDir knowledgeFile headlessTokenFile;
+    inherit extraPackages dataDir sessionsDir memoryDir knowledgeFile headlessTokenFile;
   }

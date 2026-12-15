@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent::session_repo;
+use crate::agent::session_workspace;
 use crate::cmd::event_pub;
 use crate::kv::nats_url;
 use crate::record::{now, Queued, Record, Records, ResultKind};
@@ -464,7 +464,7 @@ fn run_claude(
 }
 
 fn prepare(records: &Records, name: &str) -> Result<(String, Option<String>), String> {
-    let (_, workspace) = session_repo(name)?;
+    let workspace = session_workspace(name)?;
     let resume = records.read(name)?.and_then(|r| r.claude_session);
     Ok((workspace, resume))
 }

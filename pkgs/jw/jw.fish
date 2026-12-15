@@ -1,6 +1,6 @@
-function jw --description 'jj workspaces at <repo>.agents/<name>'
+function jw --description 'Claude sessions in their own jj clones'
     switch "$argv[1]"
-        case new n cd c rm clone review
+        case cd c review
             set -l dir (command jw $argv)
             or return
             if test (count $dir) -eq 1 -a -d "$dir"

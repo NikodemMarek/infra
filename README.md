@@ -264,7 +264,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 |---------|------------|
 | `jj-upload`, `forge` | stacked MRs from jj; GitLab/GitHub client (`forge pr list --mine --host HOST...` lists your open MRs with pipeline, approvals, unresolved threads and mergeability) |
 | `review-requests` | `review-requests [--exclude PROJECT]... HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`), skipping the excluded projects (e.g. ones a bot approves); timer wherever `services.agents.forgeHosts` is set (`yenn`, and the work laptop through `homeModules.agents`) |
-| `jw` | agent workspaces and sessions (`jw --help`); `jw review <MR url>` checks out an MR head in the workspace `r-<number>` |
+| `jw` | agent sessions, one clone each (`jw --help`); `jw review <MR url>` makes a clone at the MR head, `r-<repo>-<number>` in the sessions root |
 | `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS |
 | `event-handlers` | user service (defined in `modules/agents/units.nix`) running `pkgs/event-handlers/handlers` |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
@@ -275,7 +275,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 
 #### Browser bridge
 
-`browser-bridge` is a zen extension plus a native messaging host (`browser-bridge-host`) that runs desktop actions for it; a message names its action, and the host keeps one function per action. Its one action so far, `review`, is a button in the zen address bar on GitLab MR and GitHub PR pages. A click runs `jw review <url>` and then `nvim` in the printed workspace (with an empty `DIRENV_CONFIG`, so the direnv allow-list does not run the MR's `.envrc`) in a new alacritty window through the host (which takes `uwsm-app` from the browser's PATH and starts the window through it, so the window gets the session environment, not the browser's). The extension is unsigned, so zen needs `xpinstall.signatures.required=false` (zen honours it). The workspace stays after nvim exits and the next click reuses it; `jw rm r-<number>` removes it. On `yenn` `host/yenn/nikodem.nix` passes the host, the force-install policy and the pref to `pkgs.zen-browser`.
+`browser-bridge` is a zen extension plus a native messaging host (`browser-bridge-host`) that runs desktop actions for it; a message names its action, and the host keeps one function per action. Its one action so far, `review`, is a button in the zen address bar on GitLab MR and GitHub PR pages. A click runs `jw review <url>` and then `nvim` in the printed clone (with an empty `DIRENV_CONFIG`, so the direnv allow-list does not run the MR's `.envrc`) in a new alacritty window through the host (which takes `uwsm-app` from the browser's PATH and starts the window through it, so the window gets the session environment, not the browser's). The extension is unsigned, so zen needs `xpinstall.signatures.required=false` (zen honours it). The clone stays after nvim exits and the next click reuses it; delete its directory to remove it. On `yenn` `host/yenn/nikodem.nix` passes the host, the force-install policy and the pref to `pkgs.zen-browser`.
 
 A zen outside Nix:
 
@@ -316,7 +316,7 @@ flowchart LR
 
 | Subject | Handler | Does |
 |---------|---------|------|
-| `events.task.new` | `task` | `jw agent -d`, then `task.started` or `task.failed` |
+| `events.task.new` | `task` | `jw agent -d` for `repo` (a registered name or a clone URL) at `revision` (optional), then `task.started` or `task.failed` |
 | `events.mate.task` | `mate-task` | message to the first mate with the task text and image paths (published by `agent-task`, the Super+C popup); a desktop notification when there is no or more than one mate |
 | `events.task.failed` | `notify-normal` | desktop notification |
 | `events.backup.>` | `notify-critical` | critical notification |
@@ -324,7 +324,7 @@ flowchart LR
 | `events.forge.pipeline_failed`, `events.forge.comment`, `events.forge.merged` | `forge` | message to the MR's session |
 | `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
 | `events.review.requested` | `review-intake` | notification that opens the review |
-| `events.forge.review_requested` | `mr-review` | `jw review` for a merge/pull request whose review is requested (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), then `task.new` with a review prompt |
+| `events.forge.review_requested` | `mr-review` | `task.new` for the clone URL at the head commit (`forge pr view`) of a merge/pull request whose review is requested (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), with a review prompt |
 | `events.review.submitted` | `review` | feedback message to the session |
 | `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |
 

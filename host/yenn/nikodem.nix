@@ -5,11 +5,12 @@
   ...
 }: let
   projects = "/persist/data/home/nikodem/projects";
+  sessions = "/persist/data/home/nikodem/sessions";
   generated = "/persist/generated/home/nikodem";
   bitwarden = "${generated}/bitwarden";
   gh = pkgs.gh.override {dataDir = "${generated}/gh";};
   glab = pkgs.glab.override {dataDir = "${generated}/glab";};
-  jw = pkgs.jw.override {projectsRoot = projects;};
+  jw = pkgs.jw.override {sessionsRoot = sessions;};
   agentTasks = "/home/nikodem/omniverse/tasks/ai-tasks.md";
 
   wake-geralt = pkgs.writeShellApplication {
@@ -34,7 +35,7 @@ in {
       wake-geralt
 
       (pkgs.claude.extend {
-        projectsDir = projects;
+        sessionsDir = sessions;
         knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
         headlessTokenFile = config.secrets.claude_code_oauth_token.path;
         settings.env.TM_FILE = agentTasks;
@@ -137,7 +138,7 @@ in {
       enableBashIntegration = true;
       enableFishIntegration = true;
       nix-direnv.enable = true;
-      settings.whitelist.prefix = [projects];
+      settings.whitelist.prefix = [projects sessions];
     };
     zoxide = {
       enable = true;
@@ -184,6 +185,7 @@ in {
   systemd = {
     tmpfiles.rules = [
       "d ${projects} 0755 nikodem users -"
+      "d ${sessions} 0755 nikodem users -"
       "d ${bitwarden} 0700 nikodem users -"
       "d /home/nikodem/.ssh 0700 nikodem users -"
       "L+ /home/nikodem/.ssh/id_ed25519.pub 0400 nikodem users - ${./user_nikodem_ssh_id_ed25519.pub}"

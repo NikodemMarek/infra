@@ -1,4 +1,5 @@
 mod agent;
+mod clone;
 mod cmd;
 mod forge;
 mod hook;
@@ -10,6 +11,7 @@ mod procs;
 mod reap;
 mod record;
 mod report;
+mod repos;
 mod review;
 mod session;
 mod shpool;
@@ -25,14 +27,14 @@ use clap::{Args, Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "jw")]
 #[command(
-    about = "jw: quick jj workspaces for the repos under one root (~/projects unless the package sets another), at <repo>.agents/<name> (the layout the claude wrapper uses too).",
-    long_about = "jw: quick jj workspaces for the repos under one root (~/projects unless the package sets another), at <repo>.agents/<name> (the layout the claude wrapper uses too).
+    about = "jw: Claude sessions, each in its own jj clone under one sessions root (JW_SESSIONS_ROOT, set by the package), started from a registry of repo names.",
+    long_about = "jw: Claude sessions, each in its own jj clone under one sessions root (JW_SESSIONS_ROOT, set by the package), started from a registry of repo names.
 
-new, cd, rm and clone print the directory to go to on stdout; the `jw` fish function cds there.
+cd and review print the directory to go to on stdout; the `jw` fish function cds there.
 Everything else goes to stderr.
 
-agent always starts Claude in a new workspace (s-*, like `jw new`) in a shpool session of the same name.
-resume continues one of the repo's earlier Claude sessions the same way, in the workspace it ran in; resume --session NAME
+agent always starts Claude in a new clone (s-*) in a shpool session of the same name.
+resume continues an earlier Claude session in its clone (cloned again on trunk if it is gone); resume --session NAME
 continues the last Claude session of the agent session NAME under that name."
 )]
 struct Cli {
@@ -42,22 +44,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(about = "create a workspace in a repo and go there")]
-    #[command(visible_alias = "n")]
-    New(NewArgs),
-    #[command(about = "go to a workspace (default: pick one, this repo's first)")]
+    #[command(about = "go to a session clone (default: pick one)")]
     #[command(visible_alias = "c")]
     Cd(CdArgs),
-    #[command(about = "forget a workspace and delete its directory (its work stays)")]
-    Rm(RmArgs),
-    #[command(about = "clone a repo into the projects root and go there")]
-    Clone(CloneArgs),
     #[command(
-        about = "remove the workspaces in all repos whose work is safe (on trunk or a pushed bookmark, merged, or none; build output goes along) and broken ones, and the idle detached Claude shpool sessions in them (killing a session kills its background jobs); local-only work and other untracked or ignored files are kept, and so is a live session's workspace until its MR is merged"
+        about = "remove the clones whose work is safe (on trunk or a pushed bookmark, merged, or none; build output goes along) and broken ones, and the idle detached Claude shpool sessions in them (killing a session kills its background jobs); local-only commits and other untracked or ignored files are kept, and so is a live session's clone until its MR is merged"
     )]
     Prune(PruneArgs),
     #[command(
-        about = "stop the finished sessions (jw done) once idle and detached, and remove their workspaces unless local-only work would be lost; remove the workspaces of stopped MR sessions not done once merged (after jw done also the worktrees the session created, unless they hold work); remove the workspaces without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their workspaces stay; resume with jw resume --session NAME); delete the session records untouched for 7 days"
+        about = "stop the finished sessions (jw done) once idle and detached, and remove their clones unless local-only work would be lost; remove the clones of stopped MR sessions not done once merged (after jw done also the worktrees the session created, unless they hold work); remove the clones without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their clones stay; resume with jw resume --session NAME); delete the session records untouched for 7 days"
     )]
     Reap(ReapArgs),
     #[command(
@@ -74,20 +69,20 @@ enum Command {
     )]
     #[command(hide = true)]
     ReportNotice,
-    #[command(about = "print the jj workspace and stack of the current directory as JSON")]
+    #[command(about = "print the jj clone and stack of the current directory as JSON")]
     Info,
     #[command(
-        about = "run Claude in a new workspace of a repo (default: this one; outside a repo the one the prompt starts with, else pick one): in a shpool session, or with --reports-to as a headless worker that needs a prompt"
+        about = "run Claude in a new clone of a repo (a registered name or a clone URL; default: this one; outside a repo the one the prompt starts with, else pick one): in a shpool session, or with --reports-to as a headless worker that needs a prompt"
     )]
     #[command(visible_alias = "a")]
     Agent(AgentArgs),
     #[command(
-        about = "resume a Claude session of a repo (any of its workspaces; default: this one) in a shpool session, in its workspace (recreated on trunk() if it is gone)"
+        about = "resume a Claude session of a repo (default: this one, else any) in a shpool session, in its clone (cloned again on trunk() if it is gone)"
     )]
     #[command(visible_alias = "r")]
     Resume(ResumeArgs),
     #[command(
-        about = "check out an MR/PR head in the workspace <repo>.agents/r-<number> (reused on a rerun) and print its directory"
+        about = "check out an MR/PR head in the clone r-<repo>-<number> (reused on a rerun) and print its directory"
     )]
     Review(ReviewArgs),
     #[command(
@@ -95,7 +90,7 @@ enum Command {
     )]
     Mate,
     #[command(
-        about = "attach to a Claude shpool session (default: pick one, this repo's first); a unique prefix of the name is enough"
+        about = "attach to a Claude shpool session (default: pick one); a unique prefix of the name is enough"
     )]
     Attach(AttachArgs),
     #[command(
@@ -165,30 +160,7 @@ enum HookAction {
 }
 
 #[derive(Args)]
-struct NewArgs {
-    #[arg(help = "repo under the projects root (default: pick one, the current one first)")]
-    repo: Option<String>,
-    #[arg(
-        help = "revision, bookmark or bookmark@origin to start from (default: trunk()); when given in this repo, it is resolved in the current workspace"
-    )]
-    #[arg(short, long)]
-    revision: Option<String>,
-}
-
-#[derive(Args)]
 struct CdArgs {
-    name: Option<String>,
-}
-
-#[derive(Args)]
-struct RmArgs {
-    name: Option<String>,
-}
-
-#[derive(Args)]
-struct CloneArgs {
-    url: String,
-    #[arg(help = "directory name under the projects root (default: from the url)")]
     name: Option<String>,
 }
 
@@ -202,7 +174,7 @@ struct PruneArgs {
 #[derive(Args)]
 struct ReapArgs {
     #[arg(
-        help = "snapshot and fetch, print `would remove` for the workspaces that would go; stop, remove and write nothing"
+        help = "snapshot and fetch, print `would remove` for the clones that would go; stop, remove and write nothing"
     )]
     #[arg(long)]
     dry_run: bool,
@@ -215,7 +187,7 @@ struct AgentArgs {
     #[arg(short, long)]
     detach: bool,
     #[arg(
-        help = "revision, bookmark or bookmark@origin to start the new workspace from (default: trunk()); when given in this repo, it is resolved in the current workspace"
+        help = "revision, bookmark or bookmark@origin to start the new clone from (default: trunk()); when run in a clone of the same repo, it is resolved there and copied from it, else resolved in the new clone"
     )]
     #[arg(short, long)]
     revision: Option<String>,
@@ -238,7 +210,7 @@ struct AgentArgs {
     #[arg(long)]
     ask_permissions: bool,
     #[arg(
-        help = "[repo under the projects root] [prompt...]; after a leading -- everything is the prompt"
+        help = "[repo name or clone URL] [prompt...]; after a leading -- everything is the prompt"
     )]
     #[arg(allow_hyphen_values = true)]
     args: Vec<String>,
@@ -254,7 +226,7 @@ struct ResumeArgs {
     )]
     #[arg(long, value_name = "NAME")]
     session: Option<String>,
-    #[arg(help = "repo under the projects root (default: this one, else pick one)")]
+    #[arg(help = "repo name or clone URL (default: this one, else any)")]
     repo: Option<String>,
 }
 
@@ -368,11 +340,8 @@ struct SessionStatusArgs {
 
 fn main() {
     let cli = Cli::parse();
-    let result = workspace::init_root().and_then(|()| match cli.command {
-        Command::New(a) => workspace::cmd_new(a),
+    let result = match cli.command {
         Command::Cd(a) => workspace::cmd_cd(a),
-        Command::Rm(a) => workspace::cmd_rm(a),
-        Command::Clone(a) => workspace::cmd_clone(a),
         Command::Prune(a) => reap::cmd_prune(a),
         Command::Reap(a) => reap::cmd_reap(a),
         Command::Poll => poll::cmd_poll(),
@@ -399,7 +368,7 @@ fn main() {
             WorkerAction::Turn { name, compact } => worker::cmd_worker_turn(&name, compact),
             WorkerAction::Compact { name, seq } => worker::cmd_worker_compact(&name, seq),
         },
-    });
+    };
     if let Err(e) = result {
         if !e.is_empty() {
             eprintln!("jw: {e}");

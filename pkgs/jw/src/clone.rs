@@ -1,0 +1,164 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use crate::cmd::output_timeout;
+use crate::jj::{is_commit_id, Jj};
+
+const START_BOOKMARK: &str = "jw-start";
+const CLONE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const REMOTE_REFS: [&str; 2] = ["refs/remotes/origin/", "refs/jj/remote-bookmarks/origin/"];
+
+pub fn create(dir: &Path, url: &str, from: Option<(&str, &str)>) -> Result<(), String> {
+    let (parent, name) = match (dir.parent(), dir.file_name().and_then(|n| n.to_str())) {
+        (Some(parent), Some(name)) if dir.is_absolute() => (parent, name),
+        _ => return Err(format!("{}: not an absolute UTF-8 path", dir.display())),
+    };
+    match fs::symlink_metadata(dir) {
+        Ok(m) if m.is_dir() && is_empty_dir(dir) => {}
+        Ok(_) => return Err(format!("{} already exists", dir.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    }
+    let parent = parent
+        .to_str()
+        .ok_or_else(|| format!("{}: not a UTF-8 path", dir.display()))?;
+    let made = match from {
+        None => clone(parent, name, url),
+        Some((git_dir, sha)) => copy(parent, name, url, git_dir, sha),
+    };
+    if made.is_err() {
+        let _ = fs::remove_dir_all(dir);
+    }
+    made
+}
+
+pub fn set_trunk(dir: &str, alias: &str) -> Result<(), String> {
+    Jj::in_dir(dir)
+        .query(&[
+            "config",
+            "set",
+            "--repo",
+            r#"revset-aliases."trunk()""#,
+            alias,
+        ])
+        .map(|_| ())
+}
+
+fn is_empty_dir(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+fn run(cmd: &mut Command, what: &str, input: Option<String>) -> Result<String, String> {
+    cmd.stderr(Stdio::piped()).process_group(0);
+    match output_timeout(cmd, input, CLONE_TIMEOUT) {
+        Ok(Some(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into()),
+        Ok(Some(out)) => Err(format!(
+            "`{what}`: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Ok(None) => Err(format!("`{what}` timed out")),
+        Err(e) => Err(format!("`{what}`: {e}")),
+    }
+}
+
+// Non-colocated: nix ignores untracked files in colocated repos, and a `.git` in the
+// workspace is a git dir the sandbox would have to place.
+fn clone(parent: &str, name: &str, url: &str) -> Result<(), String> {
+    let mut cmd = Command::new("jj");
+    cmd.current_dir(parent)
+        .args(["--no-pager", "git", "clone", "--no-colocate", url, name]);
+    run(&mut cmd, &format!("jj git clone {url}"), None)?;
+    Jj::in_dir(&format!("{parent}/{name}"))
+        .query(&["new", "trunk()"])
+        .map(|_| ())
+}
+
+// Pinned to the destination's fresh git dir, so the repo config of jw's cwd (insteadOf,
+// protocol.ext.allow) never applies.
+fn git(git_dir: &str) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(git_dir).arg("--git-dir").arg(git_dir);
+    cmd
+}
+
+// jj keeps remote bookmarks under refs/jj/remote-bookmarks; older versions, and exports,
+// leave them under refs/remotes.
+fn remote_bookmarks(git_dir: &str, source: &str) -> Result<BTreeMap<String, String>, String> {
+    let listed = run(
+        git(git_dir).args(["ls-remote", source]),
+        &format!("git ls-remote {source}"),
+        None,
+    )?;
+    let mut found = BTreeMap::new();
+    for prefix in REMOTE_REFS {
+        for (sha, name) in listed.lines().filter_map(|l| {
+            let (sha, reference) = l.split_once('\t')?;
+            Some((sha, reference.strip_prefix(prefix)?))
+        }) {
+            if name != "HEAD" && is_commit_id(sha) {
+                found.insert(name.to_string(), sha.to_string());
+            }
+        }
+    }
+    Ok(found)
+}
+
+// A fetch into a fresh repo, not `git clone <path>`: that hardlinks the objects, and a
+// sandbox running as the same uid could rewrite a shared inode in place. Only upload-pack
+// runs in the source, so none of the source's git config (fsmonitor, hooks) runs here.
+fn copy(parent: &str, name: &str, url: &str, source: &str, sha: &str) -> Result<(), String> {
+    if !is_commit_id(sha) {
+        return Err(format!("not a commit id: {sha}"));
+    }
+    if !source.starts_with('/') {
+        return Err(format!("not an absolute git dir: {source}"));
+    }
+    Jj::in_dir(parent).query(&["git", "init", "--no-colocate", name])?;
+    let dir = format!("{parent}/{name}");
+    let git_dir = format!("{dir}/.jj/repo/store/git");
+    let bookmarks = remote_bookmarks(&git_dir, source)?;
+    let jj = Jj::in_dir(&dir);
+    jj.query(&["git", "remote", "add", "origin", url])?;
+    let start_ref = format!("refs/heads/{START_BOOKMARK}");
+    let mut refspecs = format!("+{sha}:{start_ref}\n");
+    for (bookmark, target) in &bookmarks {
+        refspecs.push_str(&format!("+{target}:refs/remotes/origin/{bookmark}\n"));
+    }
+    run(
+        git(&git_dir).args([
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--stdin",
+            "--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack",
+            source,
+        ]),
+        &format!("git fetch from {source}"),
+        Some(refspecs),
+    )?;
+    jj.query(&["git", "import"])?;
+    jj.query(&["new", sha])?;
+    run(
+        git(&git_dir).args(["update-ref", "-d", &start_ref]),
+        "git update-ref",
+        None,
+    )?;
+    jj.query(&[
+        "--config",
+        "git.abandon-unreachable-commits=false",
+        "git",
+        "import",
+    ])
+    .map(|_| ())
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/clone.rs"]
+mod unit_tests;

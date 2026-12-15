@@ -1,23 +1,32 @@
 # jw
 
-jw starts, tracks and retires Claude sessions, each in its own jj workspace. The code is the reference for commands and formats (`jw --help`, `src/`); this file explains the design.
+jw starts, tracks and retires Claude sessions, each in its own jj clone. The code is the reference for commands and formats (`jw --help`, `src/`); this file explains the design.
 
 ## What jw owns
 
-- Workspaces of the repos under the projects root: creating them, finding them, removing the ones whose work is safe (pushed, merged or none).
-- The session record: one entry per session, keyed by its name. The name is the identity: the session's environment, the record, the workspace and (for interactive sessions) the shpool session all carry it. A session resumed by hand runs in the older workspace it was started in, so its name is that workspace's, not a new one.
+- The session clones under the sessions root (`sessionsRoot` of the package, `JW_SESSIONS_ROOT`): creating them, finding them, removing the ones whose work is safe (pushed, merged or none).
+- The repo registry, `$XDG_STATE_HOME/jw/repos.json`: a map from a short repo name to a clone URL. The first URL you give `jw agent` registers its last path segment as the name, so briefs and handlers can use names. A URL whose name is already taken by another repo is still cloned under that name, but not registered (the name keeps pointing to the first repo).
+- The session record: one entry per session, keyed by its name. The name is the identity: the session's environment, the record, the clone (`<root>/<name>`) and (for interactive sessions) the shpool session all carry it.
 - Starting Claude (interactive in shpool, or as a headless worker), messaging it, and ending it.
 - Claude Code hooks that keep the record's status current and run subagent worktrees as jj workspaces.
 
-jw does not own the event bus, the handlers that route events, or forge access (`forge`, `jj upload`); it publishes to the bus and calls those tools.
+jw does not own the event bus, the handlers that route events, or forge access (`forge`, `jj upload`); it publishes to the bus and calls those tools. It does not read or write your own checkouts, except that `jw agent -r` run inside one reads that revision from it.
 
 ## Starting a session
 
-`jw agent` always creates a fresh workspace on `trunk()` (or the given revision) and starts Claude in it, so sessions never share a checkout. It writes the record, then a one-shot script that sets the session environment and starts Claude inside the repo's dev shell. Everything starts through jw: that is what gives every session a record, and the record is what the rest of the system keys on.
+`jw agent` always makes a fresh jj clone of the repo (a registered name or a clone URL) at `<root>/<name>` and starts Claude in it, so sessions never share a checkout or a store. The clone is made by the host jw before the session starts, with the host's git credentials; the record keeps the repo URL. The clones are not colocated: nix ignores untracked files in colocated repos, and there is no `.git` for a sandbox to place.
 
-Resuming continues a Claude transcript in its workspace. A session that jw stopped (reap, idle kill) is brought back the same way.
+There is no shared store: a session can only damage its own clone, and what moves between sessions is decided by jw, not by a common directory.
 
-`jw mate` starts the first mate, a supervisor; there is one at a time, and `jw mate` refuses while a mate record exists that is not done or reaped (attach to it with `jw attach NAME` if it is running, else resume it with `jw resume --session NAME`). It is an ordinary session of record kind `mate` in its own repo. A mate does no project work; it dispatches sessions that report to it. It is exempt from the idle kill, reaping and record pruning until it runs `jw done`.
+With `-r REV` run from a clone of the same repo, jw resolves REV there (after a snapshot) and copies that commit into the new clone with a local fetch: only `git upload-pack` runs in the source, so none of the source's git config (fsmonitor, hooks) runs during the copy, and the objects are copied, not hardlinked. Resolving REV does run jj in the source (with a snapshot), on the host. The new clone starts on a new change on top of it, and the record keeps the commit as `start`. Anywhere else REV is resolved in the fresh clone.
+
+jw writes the record, then a one-shot script that sets the session environment and starts Claude inside the repo's dev shell. Everything starts through jw: that is what gives every session a record, and the record is what the rest of the system keys on.
+
+Resuming continues a Claude transcript in its clone, picking among the records that are not running. A clone that is gone is made again on trunk. A session that jw stopped (reap, idle kill) is brought back the same way.
+
+`jw review URL` makes a clone `r-<repo>-<number>` of the repo of a merge request, with its head checked out, for you to look at. A rerun reuses it.
+
+`jw mate` starts the first mate, a supervisor; there is one at a time, and `jw mate` refuses while a mate record exists that is not done or reaped (attach to it with `jw attach NAME` if it is running, else resume it with `jw resume --session NAME`). It is an ordinary session of record kind `mate`, running in `<root>/mate`, a repo of its own with no remote. A mate does no project work; it dispatches sessions that report to it. It is exempt from the idle kill, reaping and record pruning until it runs `jw done`.
 
 ## Interactive sessions and headless workers
 
@@ -62,15 +71,16 @@ A worker that has open MRs and sits idle with a large context is compacted a cou
 
 ## Reap, prune, done
 
-`jw done` marks a session finished. `jw reap` then stops it once it is idle and detached and removes its workspace, and the worktrees it created if they hold no work. A workspace is removed only when nothing in it would be lost: its work is on trunk or in a pushed remote bookmark, its MR is merged (`jj stack status`, which catches squash merges whose branch is gone), or it holds none. Work of the workspace's stack (trunk to `@` and its descendants) that exists only locally is kept and reported (`kept ...: unpushed work: ...`), as is anything unclear (a working copy jj cannot snapshot or refuses files of, a stack it cannot check, a repo whose fetch failed: the pushed state is read after a fetch). Commits elsewhere in the repo that no workspace shows are not checked; only logged. Build output (`target`, `node_modules`, `.devenv`, ... directories, and symlinks) goes with the directory, but any other untracked or ignored file (a host key, a local env file) keeps the workspace, as it exists nowhere else. `jw prune` is the same removal over every workspace, by hand. A live session's workspace (not done, not reaped) is the exception: it goes only once its MR is merged, since pushed work there may still be under review, and only once no Claude runs in it: merged MRs don't finish a session, only `jw done` does.
+`jw done` marks a session finished. `jw reap` then stops it once it is idle and detached and removes its clone (the directory is deleted), and the worktrees it created if they hold no work. A clone is removed only when nothing in it would be lost: its work is on trunk or in a pushed remote bookmark, its MR is merged (`jj stack status`, which catches squash merges whose branch is gone), or it holds none. Because deleting the clone deletes its whole store, every local commit counts, not only the working copy's stack: any commit that is not on trunk or in a remote bookmark and is not an empty undescribed change keeps the clone, reported as `kept ...: unpushed work: ...`. So does anything unclear (a working copy jj cannot snapshot or refuses files of, a stack it cannot check, a clone whose fetch failed: the pushed state is read after a fetch, and each clone fetches its own). Build output (`target`, `node_modules`, `.devenv`, ... directories, and symlinks) goes with the directory, but any other untracked or ignored file (a host key, a local env file) keeps the clone, as it exists nowhere else. `jw prune` is the same removal over every clone, by hand. A live session's clone (not done, not reaped) is the exception: it goes only once its MR is merged, since pushed work there may still be under review, and only once no Claude runs in it: merged MRs don't finish a session, only `jw done` does.
 
-Reap also removes the workspaces that no live session record points to (the session is done or reaped, or its record is gone) once they are untouched for 7 days, by the same rule, at most once a day; a workspace kept for unpushed work goes once the work is pushed. The isolated agents' workspaces (`jw hook create`, `a-*`) are dropped through the hook registry instead, which keeps those holding changes; a dry run leaves them out. `jw reap --dry-run` snapshots and fetches, prints `would remove ...` for what either pass would remove, and stops, removes and writes nothing.
+The candidates are only the directories jw names itself directly under the sessions root: sessions (`s-MMDD-HHMMSS[-n]`) and review clones (`r-<repo>-<n>`), real directories, never symlinks. The mate, dotfiles, `<name>.agents` worktree directories and any checkout of your own there are never touched. A clone whose `@` stack is merged still keeps any other local commit (`unpushed work`); a live session's clone goes through the same unpushed and untracked checks. Reap also removes the clones that no live session record points to (the session is done or reaped, or its record is gone) once they are untouched for 7 days, by the same rule, at most once a day; a clone kept for unpushed work goes once the work is pushed. The isolated agents' worktrees are dropped through the hook registry instead, which keeps those holding changes. `jw reap --dry-run` snapshots and fetches, prints `would remove ...` for what either pass would remove, and stops, removes and writes nothing.
 
-Reap also stops detached sessions idle (or stuck on a permission prompt, which holds up later events) for hours, but keeps their workspaces: they come back by resuming. Mates and live headless workers are never stopped or pruned between turns, so a worker's workspace outlives its idle periods. Session records untouched for a week are deleted with their results and queue.
+Reap also stops detached sessions idle (or stuck on a permission prompt, which holds up later events) for hours, but keeps their clones: they come back by resuming. Mates and live headless workers are never stopped or pruned between turns, so a worker's clone outlives its idle periods. Session records untouched for a week are deleted with their results and queue.
 
 ## Invariants
 
 - Everything starts through jw; there is no other launcher.
 - Sessions run in bypass mode unless started with the opt-out; then a headless turn denies what needs a prompt and reports it.
 - jw never deletes work it cannot account for: reap and prune ask jj. What jj cannot read is kept, unless a person confirms its deletion in an interactive prune.
+- A name is reserved by creating its empty directory under the naming lock; the clone runs outside the lock and its directory is removed on failure or timeout (the clone's whole process group is killed). If jw itself is killed mid-clone, the reserved directory stays behind (empty or partial); `jw agent` skips that name, and it is left for you to delete.
 - One mechanism per concern: one record for status, one result path for turn ends and deaths, one wake path for supervisors.

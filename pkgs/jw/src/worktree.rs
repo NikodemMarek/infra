@@ -15,7 +15,7 @@ use crate::jj::Jj;
 use crate::procs::claude_dir;
 use crate::record::{now, valid_name, Records};
 use crate::session::track_worktree;
-use crate::workspace::{basename, dirname, has_agents_suffix, is_dir, layout, realpath};
+use crate::workspace::{basename, dirname, is_dir, is_session_name, realpath};
 
 const LOCK_WAIT: Duration = Duration::from_secs(120);
 const NAME_MAX: usize = 100;
@@ -155,6 +155,19 @@ impl Registry {
     }
 }
 
+pub fn has_agents_suffix(path: &str) -> bool {
+    path.len() > ".agents".len() && path.ends_with(".agents")
+}
+
+fn agents_dir(root: &str) -> String {
+    let parent = dirname(root);
+    if has_agents_suffix(parent) {
+        parent.to_string()
+    } else {
+        format!("{root}.agents")
+    }
+}
+
 fn mcp_defaults(dir: &str) {
     if let Err(e) = Command::new("claude-mcp-defaults")
         .arg(dir)
@@ -288,7 +301,7 @@ fn create_locked(reg: &Registry, root: &str, name: &str) -> Result<(String, bool
             "a jj workspace named '{wsname}' already exists and isn't managed by this hook"
         ));
     }
-    let agents = format!("{}.agents", layout(root).2);
+    let agents = agents_dir(root);
     let dir = format!("{agents}/{wsname}");
     if fs::symlink_metadata(&dir).is_ok() {
         return Err(format!("{dir} already exists"));
@@ -683,10 +696,6 @@ pub fn drop(dir: &str) -> Option<String> {
     }
 }
 
-pub fn is_agent(dir: &str) -> bool {
-    Registry::find_dir(dir).is_some_and(|(_, entry)| entry.kind == "agent")
-}
-
 fn last_activity(entry: &Entry) -> f64 {
     let transcript = format!("subagents/{}.jsonl", entry.name);
     fs::read_dir(Path::new(&claude_dir()).join("projects"))
@@ -765,14 +774,6 @@ pub fn slug(title: &str) -> String {
     }
     let out = out.trim_matches('-');
     out[..out.len().min(40)].trim_end_matches('-').to_string()
-}
-
-fn is_session_name(name: &str) -> bool {
-    let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    matches!(
-        name.split('-').collect::<Vec<_>>()[..],
-        ["s", a, b, n] if a.len() == 4 && b.len() == 6 && all_digits(a) && all_digits(b) && all_digits(n)
-    )
 }
 
 pub fn title(session_name: &str, dir: &str) {

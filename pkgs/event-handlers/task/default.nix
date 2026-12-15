@@ -17,6 +17,7 @@ writeShellApplication {
     export PATH="$PATH:${jw}/bin"
 
     repo=$(jq -r '(.repo | strings) // ""' <<<"$event")
+    revision=$(jq -r '(.revision | strings) // ""' <<<"$event")
     text=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "")' <<<"$event")
 
     title=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "") | split("\n") | map(select(test("\\S"))) | (.[0] // "") | .[0:200]' <<<"$event")
@@ -36,7 +37,7 @@ writeShellApplication {
     failed() {
       local body
       body=$(jq -c --arg title "$title" --arg reason "$1" '
-        ((.repo | strings) // "") as $repo
+        ((.repo | strings) // "" | sub("/+$"; "") | split("/") | last // "" | split(":") | last // "" | sub("\\.git$"; "")) as $repo
         | {type: "task.failed", project: (if $repo != "" then $repo else "task" end), title: $title, reason: $reason}
       ' <<<"$event")
       post task.failed "$body"
@@ -47,8 +48,12 @@ writeShellApplication {
       failed "empty task"
     fi
 
-    if [[ -n "$repo" && ! "$repo" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*$ ]]; then
+    if [[ -n "$repo" && ! "$repo" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.:/@~-]*$ ]]; then
       failed "invalid repo"
+    fi
+
+    if [[ -n "$revision" && ! "$revision" =~ ^[A-Za-z0-9_@.][A-Za-z0-9_@.:/-]*$ ]]; then
+      failed "invalid revision"
     fi
 
     if (($(printf %s "$text" | wc -c) > 100000)); then
@@ -56,6 +61,9 @@ writeShellApplication {
     fi
 
     args=(agent -d)
+    if [[ -n "$revision" ]]; then
+      args+=(-r "$revision")
+    fi
     if [[ -n "$repo" ]]; then
       args+=("$repo" --)
     elif [[ -n "$text" ]]; then

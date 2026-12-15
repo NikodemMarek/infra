@@ -32,6 +32,10 @@ pub fn output_timeout(
             break status;
         }
         if Instant::now() >= deadline {
+            let pid = child.id() as libc::pid_t;
+            if unsafe { libc::getpgid(pid) } == pid {
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
             let _ = child.kill();
             let _ = child.wait();
             return Ok(None);

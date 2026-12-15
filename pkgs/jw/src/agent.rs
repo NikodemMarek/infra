@@ -11,16 +11,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use chrono::{DateTime, Local};
 use serde_json::{Map, Value};
 
+use crate::clone;
 use crate::cmd::{output_with_input, stdin_is_tty};
 use crate::jj::Jj;
 use crate::procs::{claude_dir, live_claudes};
 use crate::record::{now, valid_name, write_error, Record, Records, MATE_KIND};
+use crate::repos::{self, Repo};
 use crate::session::session_name;
 use crate::shpool::Shpool;
 use crate::worker;
 use crate::workspace::{
-    add_workspace, agent_workspace, basename, dirname, fetch_or_continue, is_dir, layout, locate,
-    pick, realpath, repo_home, repos, resolve_dir, root,
+    basename, dirname, is_dir, pick, repo_name, session_dir, session_path, sessions_root,
 };
 use crate::{AgentArgs, AttachArgs, ResumeArgs};
 
@@ -57,24 +58,42 @@ pub fn runtime_dir() -> String {
         .unwrap_or_else(|| format!("/run/user/{}", unsafe { libc::getuid() }))
 }
 
-fn task_record(
-    prompt: &str,
-    workspace: &str,
-    reports_to: Option<&str>,
-    task: Option<&str>,
-) -> Record {
+fn task_record(prompt: &str, made: Record, reports_to: Option<&str>, task: Option<&str>) -> Record {
     let mut record = Record {
         kind: Some("task".to_string()),
-        workspace: Some(workspace.to_string()),
         reports_to: reports_to.map(str::to_string),
         task: task.map(str::to_string),
-        ..Record::default()
+        ..made
     };
     if let Some(first) = prompt.lines().map(str::trim).find(|l| !l.is_empty()) {
         record.title = Some(first.chars().take(200).collect());
         record.description = Some(prompt.chars().take(8000).collect());
     }
     record
+}
+
+fn cwd_clone() -> Option<(String, String)> {
+    let root = Jj::here().workspace_root().ok()?;
+    let origin = Jj::in_dir(&root).origin_url()?;
+    Some((root, origin))
+}
+
+fn default_repo(task: &str) -> Result<Repo, String> {
+    if let Some((_, origin)) = cwd_clone() {
+        return repos::resolve(&origin, repos::registers());
+    }
+    let named = task
+        .split_whitespace()
+        .next()
+        .and_then(|word| repos::resolve(word, false).ok());
+    if let Some(repo) = named {
+        return Ok(repo);
+    }
+    if !stdin_is_tty() {
+        return Err("no repo: pass one or start the task with its name".to_string());
+    }
+    let picked = pick(&repos::names()?, "", "no repos known yet: pass a clone URL")?;
+    repos::resolve(&picked, false)
 }
 
 pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
@@ -97,8 +116,15 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
         .is_some_and(|i| argv.len() - i - 1 == a.args.len());
     let args = a.args.as_slice();
     let first = args.first().filter(|f| !literal && !f.is_empty());
-    let (home, prompt) = match first {
-        Some(first) if repos().contains(first) => {
+    let named = match first {
+        Some(first) if repos::parse(first).is_some() || args.get(1).is_some_and(|s| s == "--") => {
+            Some(repos::resolve(first, repos::registers())?)
+        }
+        Some(first) => repos::resolve(first, false).ok(),
+        None => None,
+    };
+    let (repo, prompt) = match named {
+        Some(repo) => {
             let mut prompt = &args[1..];
             match prompt.first().map(String::as_str) {
                 Some("--") => prompt = &prompt[1..],
@@ -120,27 +146,13 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
                 }
                 _ => {}
             }
-            (format!("{}/{first}", root()), prompt)
+            (repo, prompt)
         }
-        _ => {
-            if let Some(first) = first {
-                if args.get(1).is_some_and(|s| s == "--") {
-                    return Err(format!("{first}: not a repo"));
-                }
-                if Path::new(&format!("{}/{first}", root())).exists() {
-                    return Err(format!("{first}: not a jj repo"));
-                }
-            }
-            let home = match locate() {
-                Ok((_, home)) => home,
-                Err(_) => pick_for(&args.join(" "))?,
-            };
-            (home, args)
-        }
+        None => (default_repo(&args.join(" "))?, args),
     };
     match reports_to.as_deref().filter(|_| !interactive) {
         Some(supervisor) => start_headless(
-            &home,
+            repo,
             a.revision,
             prompt,
             supervisor,
@@ -148,20 +160,105 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
             ask_permissions,
         ),
         None => start_agent(
-            &home,
+            repo,
             a.detach,
             a.revision,
             prompt,
             reports_to.as_deref(),
             a.task.as_deref(),
-            false,
             ask_permissions,
         ),
     }
 }
 
+struct Plan {
+    repo: Repo,
+    revision: Option<String>,
+    start: Option<String>,
+    from: Option<(String, String)>,
+    trunk: Option<String>,
+}
+
+fn single_commit(jj: &Jj, revision: &str, snapshot: bool) -> Result<String, String> {
+    let commits = jj.commits(revision, snapshot)?;
+    let [commit] = commits.as_slice() else {
+        return Err(format!(
+            "'{revision}' must be exactly one commit, not {}",
+            commits.len()
+        ));
+    };
+    if commit == "root" {
+        return Err(format!("{revision} resolves to the root commit"));
+    }
+    Ok(commit.clone())
+}
+
+fn make_plan(repo: Repo, revision: Option<String>) -> Result<Plan, String> {
+    let revision = revision.filter(|r| !r.is_empty());
+    let mut start = None;
+    let mut from = None;
+    let mut trunk = None;
+    if let Some(revision) = &revision {
+        let here = cwd_clone().filter(|(_, origin)| repos::same(origin, &repo.url));
+        if let Some((root, _)) = here {
+            let jj = Jj::in_dir(&root);
+            let sha = single_commit(&jj, revision, true)?;
+            from = Some((jj.git_root()?, sha.clone()));
+            start = Some(sha);
+            trunk = jj.trunk_alias();
+        }
+    }
+    Ok(Plan {
+        repo,
+        revision,
+        start,
+        from,
+        trunk,
+    })
+}
+
+fn checkout(dir: &str, revision: &str) -> Result<String, String> {
+    let jj = Jj::in_dir(dir);
+    let commit = single_commit(&jj, revision, false)?;
+    jj.query(&["new", &commit])?;
+    Ok(commit)
+}
+
+fn reserve(dir: &Path) -> Result<(), String> {
+    if let Some(parent) = dir.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    fs::create_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+fn make_clone(plan: &Plan, path: &Path) -> Result<Record, String> {
+    let from = plan
+        .from
+        .as_ref()
+        .map(|(git_dir, sha)| (git_dir.as_str(), sha.as_str()));
+    clone::create(path, &plan.repo.url, from)?;
+    let dir = path.to_string_lossy().into_owned();
+    let finish = || -> Result<Option<String>, String> {
+        if let Some(alias) = &plan.trunk {
+            clone::set_trunk(&dir, alias)?;
+        }
+        match (&plan.from, &plan.revision) {
+            (None, Some(revision)) => checkout(&dir, revision).map(Some),
+            _ => Ok(plan.start.clone()),
+        }
+    };
+    let start = finish().inspect_err(|_| {
+        let _ = fs::remove_dir_all(&dir);
+    })?;
+    Ok(Record {
+        repo: Some(plan.repo.url.clone()),
+        start,
+        ..Record::default()
+    })
+}
+
 fn start_headless(
-    home: &str,
+    repo: Repo,
     revision: Option<String>,
     prompt: &[String],
     reports_to: &str,
@@ -172,26 +269,29 @@ fn start_headless(
     if text.trim().is_empty() {
         return Err("a headless session needs a prompt".to_string());
     }
-    let revision = revision.filter(|r| !r.is_empty());
-    let resolve_in = revision.as_ref().and_then(|_| resolve_dir(home));
-    fetch_or_continue(home);
+    let plan = make_plan(repo, revision)?;
     let records = Records::open()?;
+    let root = sessions_root()?;
     let name = {
         let _lock = naming_lock(&runtime_dir())?;
-        let name = fresh_name(home, |name| Ok(records.read(name)?.is_some()))?;
-        let revision = revision.as_deref().unwrap_or("trunk()");
-        let dir = add_workspace(home, revision, &name, resolve_in.as_deref())?;
-        records
-            .update(&name, |r| {
-                r.merge(task_record(&text, &dir, Some(reports_to), task));
-                r.clear_marks();
-                r.headless = true;
-                r.ask_permissions = ask_permissions;
-                true
-            })
-            .map_err(|e| write_error(&e))?;
+        let name = fresh_name(|name| Ok(records.read(name)?.is_some()))?;
+        reserve(&root.join(&name))?;
         name
     };
+    let path = root.join(&name);
+    let made = Record {
+        workspace: Some(path.to_string_lossy().into_owned()),
+        ..make_clone(&plan, &path)?
+    };
+    records
+        .update(&name, |r| {
+            r.merge(task_record(&text, made.clone(), Some(reports_to), task));
+            r.clear_marks();
+            r.headless = true;
+            r.ask_permissions = ask_permissions;
+            true
+        })
+        .map_err(|e| write_error(&e))?;
     if let Err(e) = worker::deliver(&name, &text) {
         let marked = records.update(&name, |r| {
             r.status = Some("done".to_string());
@@ -204,24 +304,20 @@ fn start_headless(
             Err(m) => format!("{e}; record {name} not marked done: {m}"),
         });
     }
-    eprintln!("jw: started {name} in {}", basename(home));
+    eprintln!("jw: started {name} in {}", plan.repo.name);
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn start_agent(
-    home: &str,
+    repo: Repo,
     detach: bool,
     revision: Option<String>,
     prompt: &[String],
     reports_to: Option<&str>,
     task: Option<&str>,
-    mate: bool,
     ask_permissions: bool,
 ) -> Result<(), String> {
-    let revision = revision.filter(|r| !r.is_empty());
-    let resolve_in = revision.as_ref().and_then(|_| resolve_dir(home));
-    fetch_or_continue(home);
+    let plan = make_plan(repo, revision)?;
     let text = prompt.join(" ");
     let args: Vec<&str> = if prompt.is_empty() {
         vec![]
@@ -229,34 +325,23 @@ fn start_agent(
         vec!["--", &text]
     };
     launch(
-        home,
+        &plan.repo.name,
         detach,
         &args,
         &text,
         reports_to,
         task,
-        |name| {
-            let revision = revision.as_deref().unwrap_or("trunk()");
-            add_workspace(home, revision, name, resolve_in.as_deref())
-        },
+        Place::Clone(&plan),
         Naming::New,
-        mate,
+        false,
         ask_permissions,
     )
 }
 
-fn pick_for(task: &str) -> Result<String, String> {
-    let named = task
-        .split_whitespace()
-        .next()
-        .filter(|word| repos().iter().any(|r| r == word));
-    if let Some(name) = named {
-        return Ok(format!("{}/{name}", root()));
-    }
-    if !stdin_is_tty() {
-        return Err("no repo: pass one or start the task with its name".to_string());
-    }
-    repo_home(None)
+enum Place<'a> {
+    Existing(String),
+    Clone(&'a Plan),
+    Reclone { dir: String, url: String },
 }
 
 #[derive(Clone, Copy)]
@@ -277,11 +362,12 @@ fn naming_lock(rundir: &str) -> Result<fs::File, String> {
     Ok(lock)
 }
 
-fn fresh_name(home: &str, in_use: impl Fn(&str) -> Result<bool, String>) -> Result<String, String> {
+fn fresh_name(in_use: impl Fn(&str) -> Result<bool, String>) -> Result<String, String> {
+    let root = sessions_root()?;
     let base = Local::now().format("s-%m%d-%H%M%S").to_string();
     let mut name = base.clone();
     let mut i = 2;
-    while in_use(&name)? || Path::new(&format!("{home}.agents/{name}")).exists() {
+    while in_use(&name)? || fs::symlink_metadata(root.join(&name)).is_ok() {
         name = format!("{base}-{i}");
         i += 1;
     }
@@ -302,38 +388,69 @@ fn claude_argv(mate: bool, ask_permissions: bool, args: &[&str]) -> Vec<String> 
 
 #[allow(clippy::too_many_arguments)]
 fn launch(
-    home: &str,
+    place: &str,
     detach: bool,
     args: &[&str],
     text: &str,
     reports_to: Option<&str>,
     task: Option<&str>,
-    make_dir: impl FnOnce(&str) -> Result<String, String>,
+    place_dir: Place,
     naming: Naming,
     mate: bool,
     ask_permissions: bool,
 ) -> Result<(), String> {
     let rundir = runtime_dir();
-    let name = {
+    let records = Records::open()?;
+    let (name, dir) = {
         let _lock = naming_lock(&rundir)?;
         let taken = Shpool.list()?;
-        let records = Records::open()?;
         let name = match naming {
-            Naming::Resume(name) if valid_name(name) && !taken.contains_key(name) => {
-                name.to_string()
+            Naming::Resume(name) if !valid_name(name) => {
+                return Err(format!("invalid session name: '{name}'"))
             }
-            _ => fresh_name(home, |name| {
-                Ok(taken.contains_key(name) || records.read(name)?.is_some())
-            })?,
+            Naming::Resume(name) if taken.contains_key(name) => {
+                return Err(format!("session {name} is running"))
+            }
+            Naming::Resume(name) => name.to_string(),
+            Naming::New => {
+                fresh_name(|name| Ok(taken.contains_key(name) || records.read(name)?.is_some()))?
+            }
         };
+        let dir = match &place_dir {
+            Place::Existing(dir) => dir.clone(),
+            Place::Clone(_) => sessions_root()?.join(&name).to_string_lossy().into_owned(),
+            Place::Reclone { dir, .. } => dir.clone(),
+        };
+        if !matches!(place_dir, Place::Existing(_)) {
+            reserve(Path::new(&dir))?;
+        }
+        (name, dir)
+    };
+    let made = match place_dir {
+        Place::Existing(_) => Record::default(),
+        Place::Clone(plan) => make_clone(plan, Path::new(&dir))?,
+        Place::Reclone { url, .. } => {
+            clone::create(Path::new(&dir), &url, None)?;
+            eprintln!("jw: {dir} was gone, recreated it on trunk");
+            Record::default()
+        }
+    };
+    let made = Record {
+        workspace: Some(dir.clone()),
+        ..made
+    };
+    let name = {
+        let _lock = naming_lock(&rundir)?;
+        if matches!(naming, Naming::Resume(_)) && Shpool.list()?.contains_key(&name) {
+            return Err(format!("session {name} is running"));
+        }
         let existing = records.read(&name)?.is_some();
-        let dir = make_dir(&name)?;
         let mut fields = match naming {
             Naming::Resume(_) if existing => Record {
                 workspace: Some(dir.clone()),
                 ..Record::default()
             },
-            _ => task_record(text, &dir, reports_to, task),
+            _ => task_record(text, made, reports_to, task),
         };
         if mate {
             fields.kind = Some(MATE_KIND.to_string());
@@ -377,7 +494,7 @@ fn launch(
         name
     };
     if detach {
-        eprintln!("jw: started {name} in {}", basename(home));
+        eprintln!("jw: started {name} in {place}");
         eprintln!("jw attach {name}");
         return Ok(());
     }
@@ -433,8 +550,8 @@ fn write_job(rundir: &str, name: &str, dir: &str, argv: &[String]) -> Result<Str
     Ok(path)
 }
 
-fn project_key(home: &str) -> Result<String, String> {
-    let key: String = home
+fn project_key(dir: &str) -> Result<String, String> {
+    let key: String = dir
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
@@ -442,7 +559,7 @@ fn project_key(home: &str) -> Result<String, String> {
         return Ok(key);
     }
     let out =
-        output_with_input(&mut Command::new("cksum"), home).map_err(|e| format!("cksum: {e}"))?;
+        output_with_input(&mut Command::new("cksum"), dir).map_err(|e| format!("cksum: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let crc = stdout.split_whitespace().next().ok_or("cksum failed")?;
     Ok(format!("{}-{crc}", &key[key.len() - 50..]))
@@ -461,18 +578,9 @@ fn user_text(entry: &Map<String, Value>) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn workspace_root(cwd: &str, home: &str) -> Option<String> {
-    let agents = format!("{home}.agents/");
-    if let Some(rest) = cwd.strip_prefix(&agents) {
-        let name = rest.split('/').next().unwrap_or("");
-        return (!name.is_empty()).then(|| format!("{agents}{name}"));
-    }
-    (cwd == home || cwd.starts_with(&format!("{home}/"))).then(|| home.to_string())
-}
-
-fn transcript(path: &str, home: &str) -> Option<(String, String)> {
+fn transcript_title(path: &str) -> Option<String> {
     let data = fs::read(path).ok()?;
-    let (mut root, mut ai, mut custom) = (None, None, None);
+    let (mut ai, mut custom) = (None, None);
     let mut first = String::new();
     for line in String::from_utf8_lossy(&data).lines() {
         let Ok(Value::Object(entry)) = serde_json::from_str::<Value>(line) else {
@@ -485,9 +593,6 @@ fn transcript(path: &str, home: &str) -> Option<(String, String)> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
         };
-        if let Some(cwd) = entry.get("cwd").and_then(Value::as_str) {
-            root = workspace_root(cwd, home).or(root);
-        }
         let meta = entry.get("isMeta").and_then(Value::as_bool) == Some(true);
         match entry.get("type").and_then(Value::as_str) {
             Some("ai-title") => ai = text("aiTitle").or(ai),
@@ -501,26 +606,26 @@ fn transcript(path: &str, home: &str) -> Option<(String, String)> {
     }
     let title = custom.or(ai).unwrap_or(first);
     let title: String = title.chars().take(100).collect();
-    Some((
-        root?,
-        title.split_whitespace().collect::<Vec<_>>().join(" "),
-    ))
+    Some(title.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 struct Row {
-    label: String,
+    name: String,
     id: String,
-    root: String,
+    mtime: SystemTime,
     title: String,
 }
 
-fn resume_rows(
-    home: &str,
-    newest_only: bool,
-    workspace: Option<&str>,
-    skip_live: bool,
-) -> Result<Vec<Row>, String> {
-    let base = format!("{}/projects/{}", claude_dir(), project_key(home)?);
+impl Row {
+    fn label(&self) -> String {
+        let when = DateTime::<Local>::from(self.mtime).format("%m-%d %H:%M");
+        let short: String = self.id.chars().take(8).collect();
+        format!("{when}\t{}\t{}\t{short}", self.name, self.title)
+    }
+}
+
+fn newest_transcript(name: &str, dir: &str, skip_live: bool) -> Result<Option<Row>, String> {
+    let base = format!("{}/projects/{}", claude_dir(), project_key(dir)?);
     let mut files: Vec<(SystemTime, String)> = fs::read_dir(&base)
         .into_iter()
         .flatten()
@@ -545,58 +650,41 @@ fn resume_rows(
     } else {
         HashSet::new()
     };
-    let mut rows = vec![];
     for (mtime, id) in files {
         if live.contains(&id) {
             continue;
         }
-        let Some((root, title)) = transcript(&format!("{base}/{id}.jsonl"), home) else {
+        let Some(title) = transcript_title(&format!("{base}/{id}.jsonl")) else {
             continue;
         };
-        if workspace.is_some_and(|w| w != root) {
-            continue;
-        }
-        let when = DateTime::<Local>::from(mtime).format("%m-%d %H:%M");
-        let short: String = id.chars().take(8).collect();
-        rows.push(Row {
-            label: format!("{when}\t{}\t{title}\t{short}", basename(&root)),
+        return Ok(Some(Row {
+            name: name.to_string(),
             id,
-            root,
+            mtime,
             title,
-        });
-        if newest_only {
-            break;
-        }
+        }));
     }
-    Ok(rows)
+    Ok(None)
 }
 
-pub(crate) fn session_repo(name: &str) -> Result<(String, String), String> {
+fn mate_path() -> Result<String, String> {
+    Ok(sessions_root()?.join("mate").to_string_lossy().into_owned())
+}
+
+fn existing_dir(name: &str, record: &Record) -> Option<String> {
+    session_dir(name, record).or_else(|| {
+        let mate = mate_path().ok()?;
+        let is_mate = record.kind.as_deref() == Some(MATE_KIND)
+            && record.workspace.as_deref() == Some(mate.as_str());
+        (is_mate && is_dir(&format!("{mate}/.jj"))).then_some(mate)
+    })
+}
+
+pub(crate) fn session_workspace(name: &str) -> Result<String, String> {
     let record = Records::open()?
         .read(name)?
         .ok_or_else(|| format!("no session record {name}"))?;
-    let ws = record.workspace.as_deref();
-    if let Some((home, _, path)) = agent_workspace(ws) {
-        return Ok((home, path));
-    }
-    if let Some(ws) = ws.filter(|w| !w.contains('\0') && Path::new(w).is_absolute()) {
-        let parent = dirname(ws);
-        let agents = basename(parent);
-        let repo = agents.strip_suffix(".agents").unwrap_or(agents);
-        let wname = basename(ws);
-        if realpath(dirname(parent)) == realpath(root())
-            && agents.ends_with(".agents")
-            && !repo.is_empty()
-            && valid_name(wname)
-            && is_dir(&format!("{}/{repo}/.jj", root()))
-        {
-            return Ok((
-                format!("{}/{repo}", root()),
-                format!("{}/{agents}/{wname}", root()),
-            ));
-        }
-    }
-    Err(format!("no repo for session {name}"))
+    existing_dir(name, &record).ok_or_else(|| format!("no workspace for session {name}"))
 }
 
 fn not_headless(name: &str) -> Result<(), String> {
@@ -612,17 +700,19 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
     if session.is_some() && repo.is_some() {
         return Err("--session takes no repo".to_string());
     }
-    let (home, row, name) = if let Some(session) = session {
+    let (row, dir) = if let Some(session) = session {
         let name = session_name(Some(&session))?;
         not_headless(&name)?;
-        let (home, workspace) = session_repo(&name)?;
+        let record = Records::open()?
+            .read(&name)?
+            .ok_or_else(|| format!("no session record {name}"))?;
+        let dir = existing_dir(&name, &record)
+            .or_else(|| session_path(&name, &record))
+            .ok_or_else(|| format!("no workspace for session {name}"))?;
         if Shpool.list()?.contains_key(&name) {
             return Err(format!("session {name} is running"));
         }
-        let Some(row) = resume_rows(&home, true, Some(&workspace), false)?
-            .into_iter()
-            .next()
-        else {
+        let Some(row) = newest_transcript(&name, &dir, false)? else {
             return Err(format!("no sessions to resume for {name}"));
         };
         if live_claudes()
@@ -631,55 +721,68 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         {
             return Err(format!("session {name} is running"));
         }
-        (home, row, name)
+        (row, dir)
     } else {
-        let home = match &repo {
-            None => locate().ok().map(|(_, home)| home),
-            Some(_) => None,
+        let url = match &repo {
+            Some(repo) => Some(repos::resolve(repo, false)?.url),
+            None => cwd_clone().map(|(_, origin)| origin),
         };
-        let home = match home {
-            Some(home) => home,
-            None => repo_home(repo.as_deref())?,
-        };
-        let rows = resume_rows(&home, false, None, true)?;
-        if rows.is_empty() {
-            return Err(format!("no sessions to resume in {}", basename(&home)));
+        let running = Shpool.list()?;
+        let mut rows = vec![];
+        for (name, record) in Records::open()?.load_all()? {
+            let wanted = url.as_deref().is_none_or(|url| {
+                record
+                    .repo
+                    .as_deref()
+                    .is_some_and(|repo| repos::same(repo, url))
+            });
+            if running.contains_key(&name) || !wanted {
+                continue;
+            }
+            let Some(dir) = existing_dir(&name, &record) else {
+                continue;
+            };
+            if let Some(row) = newest_transcript(&name, &dir, true)? {
+                rows.push((row, dir));
+            }
         }
-        let labels: Vec<String> = rows.iter().map(|r| r.label.clone()).collect();
-        let label = pick(&labels, "", None)?;
-        let row = rows
+        rows.sort_by_key(|row| std::cmp::Reverse(row.0.mtime));
+        let labels: Vec<String> = rows.iter().map(|(row, _)| row.label()).collect();
+        let label = pick(&labels, "", "no sessions to resume")?;
+        let picked = rows
             .into_iter()
-            .find(|r| r.label == label)
+            .find(|(row, _)| row.label() == label)
             .ok_or("no such session")?;
-        let name = basename(&row.root).to_string();
-        not_headless(&name)?;
-        (home, row, name)
+        not_headless(&picked.0.name)?;
+        picked
     };
     let Row {
-        id, root, title, ..
+        name, id, title, ..
     } = row;
-    let make_dir = |name: &str| -> Result<String, String> {
-        if is_dir(&root) {
-            return Ok(root.clone());
-        }
-        fetch_or_continue(&home);
-        let dir = add_workspace(&home, "trunk()", name, None)?;
-        eprintln!("jw: {root} is gone, recreated it as {dir} on trunk");
-        Ok(dir)
-    };
     let record = Records::open()?.read(&name)?;
     let mate = record
         .as_ref()
         .is_some_and(|r| r.kind.as_deref() == Some(MATE_KIND));
-    let ask_permissions = record.is_some_and(|r| r.ask_permissions);
+    let ask_permissions = record.as_ref().is_some_and(|r| r.ask_permissions);
+    let url = record.and_then(|r| r.repo);
+    let place = url
+        .as_deref()
+        .and_then(repo_name)
+        .unwrap_or_else(|| basename(&dir).to_string());
+    let place_dir = if fs::symlink_metadata(&dir).is_ok() {
+        Place::Existing(dir)
+    } else {
+        let url = url.ok_or_else(|| format!("{dir} is gone and its record names no repo"))?;
+        Place::Reclone { dir, url }
+    };
     launch(
-        &home,
+        &place,
         a.detach,
         &["--resume", id.as_str()],
         &title,
         None,
         None,
-        make_dir,
+        place_dir,
         Naming::Resume(&name),
         mate,
         ask_permissions,
@@ -705,14 +808,25 @@ pub fn cmd_mate() -> Result<(), String> {
         };
         return Err(format!("a first mate already exists: {name}; {hint}"));
     }
-    let home = format!("{}/mate", root());
-    let jj = Jj::in_dir(&home);
-    if !is_dir(&format!("{home}/.jj")) {
-        fs::create_dir_all(&home).map_err(|e| format!("{home}: {e}"))?;
+    let dir = mate_path()?;
+    let jj = Jj::in_dir(&dir);
+    if !is_dir(&format!("{dir}/.jj")) {
+        fs::create_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
         jj.git_init()?;
     }
     jj.ensure_main()?;
-    start_agent(&home, false, None, &[], None, None, true, false)
+    launch(
+        "mate",
+        false,
+        &[],
+        "",
+        None,
+        None,
+        Place::Existing(dir),
+        Naming::New,
+        true,
+        false,
+    )
 }
 
 fn match_session(names: &[&String], prefix: &str) -> Result<String, String> {
@@ -739,11 +853,7 @@ fn match_session(names: &[&String], prefix: &str) -> Result<String, String> {
     }
 }
 
-fn session_rows(
-    found: &BTreeMap<String, String>,
-    state: &HashMap<String, String>,
-    current: Option<&str>,
-) -> Vec<String> {
+fn session_rows(found: &BTreeMap<String, String>, state: &HashMap<String, String>) -> Vec<String> {
     let mut rows = vec![];
     for (name, cwd) in found {
         let Some(shpool_state) = state.get(name) else {
@@ -753,18 +863,14 @@ fn session_rows(
         while d != "/" && !d.is_empty() && !is_dir(&format!("{d}/.jj")) {
             d = dirname(d);
         }
-        let (repo, where_) = if is_dir(&format!("{d}/.jj")) {
-            let (repo, workspace, _) = layout(d);
-            let where_ = format!("{repo}/{workspace}");
-            (Some(repo), where_)
+        let where_ = if is_dir(&format!("{d}/.jj")) {
+            basename(d)
         } else {
-            (None, cwd.clone())
+            cwd.as_str()
         };
-        let other = current.is_none() || repo.as_deref() != current;
-        rows.push((other, format!("{name}\t{where_}\t{shpool_state}")));
+        rows.push(format!("{name}\t{where_}\t{shpool_state}"));
     }
-    rows.sort_by_key(|(other, _)| *other);
-    rows.into_iter().map(|(_, line)| line).collect()
+    rows
 }
 
 pub fn cmd_attach(a: AttachArgs) -> Result<(), String> {
@@ -781,8 +887,7 @@ pub fn cmd_attach(a: AttachArgs) -> Result<(), String> {
         let names: Vec<&String> = found.keys().filter(|n| state.contains_key(*n)).collect();
         return Err(Shpool.attach(&match_session(&names, name)?));
     }
-    let current = locate().ok().map(|(root, _)| layout(&root).0);
-    let rows = session_rows(&found, &state, current.as_deref());
-    let picked = pick(&rows, "", Some("no Claude shpool sessions"))?;
+    let rows = session_rows(&found, &state);
+    let picked = pick(&rows, "", "no Claude shpool sessions")?;
     Err(Shpool.attach(picked.split('\t').next().unwrap_or("")))
 }

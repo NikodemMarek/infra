@@ -26,6 +26,7 @@ pub struct Env {
     pub dir: PathBuf,
     pub home: PathBuf,
     pub root: PathBuf,
+    pub sessions: PathBuf,
     pub state: PathBuf,
     pub runtime: PathBuf,
     pub logs: PathBuf,
@@ -54,6 +55,7 @@ impl Env {
             kv,
             home: dir.join("home"),
             root: dir.join("home/projects"),
+            sessions: dir.join("sessions"),
             state: dir.join("state"),
             runtime: dir.join("runtime"),
             logs: dir.join("logs"),
@@ -61,7 +63,7 @@ impl Env {
             jj_config: dir.join("jj-config.toml"),
             dir,
         };
-        for d in [&e.root, &e.state, &e.runtime, &e.logs] {
+        for d in [&e.root, &e.sessions, &e.state, &e.runtime, &e.logs] {
             fs::create_dir_all(d).unwrap();
         }
         fs::create_dir_all(e.dir.join("config")).unwrap();
@@ -70,7 +72,7 @@ impl Env {
             &e.jj_config,
             format!(
                 "[user]\nname = \"Test\"\nemail = \"test@example.com\"\n\n\
-                 [revset-aliases]\n\"trunk()\" = \"main\"\n\n\
+                 [revset-aliases]\n\"trunk()\" = \"coalesce(present(main@origin), present(main))\"\n\n\
                  [aliases]\nstack = [\"util\", \"exec\", \"--\", \"sh\", \"{}\"]\n",
                 e.bin.join("jj-stack").display()
             ),
@@ -90,7 +92,7 @@ impl Env {
             .env_clear()
             .env("PATH", path)
             .env("HOME", &self.home)
-            .env("JW_PROJECTS_ROOT", &self.root)
+            .env("JW_SESSIONS_ROOT", &self.sessions)
             .env("XDG_STATE_HOME", &self.state)
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_CONFIG_HOME", self.dir.join("config"))
@@ -163,9 +165,20 @@ impl Env {
         String::from_utf8_lossy(&o.stdout).into_owned()
     }
 
+    pub fn forge_url(&self) -> String {
+        self.root.join("repo/.git").to_str().unwrap().to_string()
+    }
+
     pub fn repo(&self) -> PathBuf {
         let home = self.root.join("repo");
-        self.jj(&self.root, &["git", "init", "repo"]);
+        self.jj(&self.root, &["git", "init", "--colocate", "repo"]);
+        let registry = self.state.join("jw");
+        fs::create_dir_all(&registry).unwrap();
+        fs::write(
+            registry.join("repos.json"),
+            serde_json::json!({ "repo": self.forge_url() }).to_string(),
+        )
+        .unwrap();
         fs::write(home.join("file"), "content\n").unwrap();
         self.jj(&home, &["commit", "-m", "init"]);
         self.jj(&home, &["bookmark", "create", "main", "-r", "@-"]);
@@ -194,6 +207,21 @@ impl Env {
                 name,
                 "-r",
                 "main",
+                d.to_str().unwrap(),
+            ],
+        );
+        d
+    }
+
+    pub fn session(&self, name: &str) -> PathBuf {
+        let d = self.sessions.join(name);
+        self.jj(
+            &self.dir,
+            &[
+                "git",
+                "clone",
+                "--no-colocate",
+                &self.forge_url(),
                 d.to_str().unwrap(),
             ],
         );

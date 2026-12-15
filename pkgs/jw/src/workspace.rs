@@ -5,7 +5,6 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
@@ -13,26 +12,98 @@ use serde::Serialize;
 use crate::cmd::output_with_input;
 use crate::jj::Jj;
 use crate::procs::home;
-use crate::record::valid_name;
-use crate::{CdArgs, CloneArgs, NewArgs, RmArgs};
+use crate::record::{valid_name, Record};
+use crate::repos;
+use crate::CdArgs;
 
-static ROOT: OnceLock<String> = OnceLock::new();
-
-pub fn init_root() -> Result<(), String> {
-    let root = env::var("JW_PROJECTS_ROOT")
+pub fn sessions_root() -> Result<PathBuf, String> {
+    let root = env::var("JW_SESSIONS_ROOT")
         .ok()
         .filter(|root| !root.is_empty())
-        .ok_or("JW_PROJECTS_ROOT is not set")?;
-    let root = match root.strip_prefix("~/") {
-        Some(rest) => format!("{}/{rest}", home()),
-        None => root,
-    };
-    let _ = ROOT.set(root);
-    Ok(())
+        .ok_or("JW_SESSIONS_ROOT is not set")?;
+    Ok(match root.strip_prefix("~/") {
+        Some(rest) => Path::new(&home()).join(rest),
+        None => PathBuf::from(root),
+    })
 }
 
-pub fn root() -> &'static str {
-    ROOT.get().map_or("", String::as_str)
+pub fn session_path(name: &str, record: &Record) -> Option<String> {
+    session_path_in(&sessions_root().ok()?, name, record)
+}
+
+fn session_path_in(root: &Path, name: &str, record: &Record) -> Option<String> {
+    let workspace = record
+        .workspace
+        .as_deref()
+        .filter(|w| !w.contains('\0') && Path::new(w).is_absolute())?;
+    let workspace = Path::new(workspace);
+    if !valid_name(name)
+        || workspace.file_name().and_then(|n| n.to_str()) != Some(name)
+        || realpath(workspace.parent()?) != realpath(root)
+    {
+        return None;
+    }
+    Some(root.join(name).to_string_lossy().into_owned())
+}
+
+pub fn session_dir(name: &str, record: &Record) -> Option<String> {
+    session_dir_in(&sessions_root().ok()?, name, record)
+}
+
+pub fn session_dir_in(root: &Path, name: &str, record: &Record) -> Option<String> {
+    let dir = session_path_in(root, name, record)?;
+    is_clone(Path::new(&dir)).then_some(dir)
+}
+
+fn is_clone(dir: &Path) -> bool {
+    fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) && dir.join(".jj").is_dir()
+}
+
+fn digits(s: &str, len: Option<usize>) -> bool {
+    !s.is_empty() && len.is_none_or(|n| s.len() == n) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn is_session_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("s-") else {
+        return false;
+    };
+    let mut parts = rest.split('-');
+    parts.next().is_some_and(|d| digits(d, Some(4)))
+        && parts.next().is_some_and(|t| digits(t, Some(6)))
+        && parts.next().is_none_or(|n| digits(n, None))
+        && parts.next().is_none()
+}
+
+pub fn review_name(repo: &str, number: u64) -> String {
+    format!("r-{repo}-{number}")
+}
+
+fn is_review_name(name: &str) -> bool {
+    name.strip_prefix("r-")
+        .and_then(|rest| rest.rsplit_once('-'))
+        .is_some_and(|(repo, n)| valid_name(repo) && digits(n, None))
+}
+
+// Only directories jw named itself: the root may also hold the mate, dotfiles or the
+// user's own checkouts, which reap and prune must never remove.
+pub fn owned_name(name: &str) -> bool {
+    is_session_name(name) || is_review_name(name)
+}
+
+pub fn clone_names() -> Vec<String> {
+    let Ok(root) = sessions_root() else {
+        return vec![];
+    };
+    let Ok(entries) = fs::read_dir(&root) else {
+        return vec![];
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| owned_name(n) && is_clone(&root.join(n)))
+        .collect();
+    names.sort();
+    names
 }
 
 pub fn basename(path: &str) -> &str {
@@ -64,94 +135,11 @@ pub fn is_dir(path: &str) -> bool {
     Path::new(path).is_dir()
 }
 
-pub fn has_agents_suffix(path: &str) -> bool {
-    path.len() > ".agents".len() && path.ends_with(".agents")
-}
-
-pub fn agent_workspace(ws: Option<&str>) -> Option<(String, String, String)> {
-    let ws = ws.filter(|w| !w.contains('\0') && Path::new(w).is_absolute())?;
-    let real = realpath(ws);
-    let parent = real.parent()?;
-    let name = real.file_name()?.to_str()?;
-    let agents = parent.file_name()?.to_str()?;
-    let repo = agents.strip_suffix(".agents")?;
-    if parent.parent()? != realpath(root())
-        || !has_agents_suffix(agents)
-        || !is_dir(&format!("{}/{repo}/.jj", root()))
-        || !valid_name(name)
-        || !is_dir(&format!("{}/{agents}/{name}/.jj", root()))
-    {
-        return None;
-    }
-    Some((
-        format!("{}/{repo}", root()),
-        name.to_string(),
-        format!("{}/{agents}/{name}", root()),
-    ))
-}
-
-pub fn layout(root: &str) -> (String, String, String) {
-    let parent = dirname(root);
-    if has_agents_suffix(parent) {
-        let home = parent.strip_suffix(".agents").unwrap_or(parent);
-        return (
-            basename(home).to_string(),
-            basename(root).to_string(),
-            home.to_string(),
-        );
-    }
-    (
-        basename(root).to_string(),
-        "default".to_string(),
-        root.to_string(),
-    )
-}
-
-pub fn locate() -> Result<(String, String), String> {
-    let root = Jj::here().workspace_root()?;
-    let home = layout(&root).2;
-    Ok((root, home))
-}
-
-pub fn repos() -> Vec<String> {
-    let Ok(entries) = fs::read_dir(root()) else {
-        return vec![];
-    };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| {
-            !n.starts_with('.') && !n.ends_with(".agents") && is_dir(&format!("{}/{n}/.jj", root()))
-        })
-        .collect();
-    names.sort();
-    names
-}
-
-pub fn workspaces(first: Option<&str>) -> Vec<String> {
-    let mut items = vec![];
-    for repo in repos() {
-        let agents = format!("{}/{repo}.agents", root());
-        let Ok(entries) = fs::read_dir(&agents) else {
-            continue;
-        };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| is_dir(&format!("{agents}/{n}/.jj")))
-            .collect();
-        names.sort();
-        items.extend(names.into_iter().map(|n| format!("{repo}/{n}")));
-    }
-    items.sort_by_key(|i| i.split('/').next() != first);
-    items
-}
-
 extern "C" fn ignore_sigint(_: libc::c_int) {}
 
-pub fn pick(items: &[String], query: &str, empty: Option<&str>) -> Result<String, String> {
+pub fn pick(items: &[String], query: &str, empty: &str) -> Result<String, String> {
     if items.is_empty() {
-        return Err(empty.map_or_else(|| format!("no jj repos under {}", root()), str::to_string));
+        return Err(empty.to_string());
     }
     unsafe {
         libc::signal(
@@ -178,133 +166,29 @@ pub fn pick(items: &[String], query: &str, empty: Option<&str>) -> Result<String
     }
 }
 
-pub fn repo_home(arg: Option<&str>) -> Result<String, String> {
-    if let Some(arg) = arg.filter(|a| !a.is_empty()) {
-        if is_dir(&format!("{}/{arg}/.jj", root())) {
-            return Ok(format!("{}/{arg}", root()));
-        }
-    }
-    let mut items = repos();
-    if let Ok((_, home)) = locate() {
-        let current = Path::new(&home)
-            .strip_prefix(root())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if let Some(i) = items.iter().position(|r| *r == current) {
-            let repo = items.remove(i);
-            items.insert(0, repo);
-        }
-    }
-    Ok(format!(
-        "{}/{}",
-        root(),
-        pick(&items, arg.unwrap_or(""), None)?
-    ))
-}
-
-pub fn fetch(home: &str) -> bool {
-    let jj = Jj::in_dir(home);
+pub fn fetch(dir: &str) -> bool {
+    let jj = Jj::in_dir(dir);
     jj.has_remotes() == Ok(false) || jj.fetch().is_ok()
 }
 
-pub fn fetch_or_continue(home: &str) {
-    if !fetch(home) {
+pub fn fetch_or_continue(dir: &str) {
+    if !fetch(dir) {
         eprintln!("jw: fetch failed, continuing");
     }
 }
 
-pub fn add_workspace(
-    home: &str,
-    revision: &str,
-    name: &str,
-    resolve_in: Option<&str>,
-) -> Result<String, String> {
-    let commits = match resolve_in {
-        Some(dir) => Jj::in_dir(dir).commits(revision, true)?,
-        None => Jj::in_dir(home).commits(revision, false)?,
-    };
-    let [commit] = commits.as_slice() else {
-        return Err(format!(
-            "'{revision}' must be exactly one commit, not {}",
-            commits.len()
-        ));
-    };
-    if commit == "root" {
-        return Err(format!("{revision} resolves to the root commit; pass -r"));
-    }
-    let dir = format!("{home}.agents/{name}");
-    fs::create_dir_all(dirname(&dir)).map_err(|e| e.to_string())?;
-    Jj::in_dir(home).workspace_add(name, commit, &dir)?;
-    Ok(dir)
-}
-
-pub fn resolve_dir(home: &str) -> Option<String> {
-    let (root, current_home) = locate().ok()?;
-    (realpath(&current_home) == realpath(home)).then_some(root)
-}
-
-pub fn cmd_new(a: NewArgs) -> Result<(), String> {
-    let home = repo_home(a.repo.as_deref())?;
-    fetch_or_continue(&home);
-    let revision = a.revision.filter(|r| !r.is_empty());
-    let resolve_in = revision.as_ref().and_then(|_| resolve_dir(&home));
-    let name = chrono::Local::now().format("w-%m%d-%H%M%S").to_string();
-    let dir = add_workspace(
-        &home,
-        revision.as_deref().unwrap_or("trunk()"),
-        &name,
-        resolve_in.as_deref(),
-    )?;
-    println!("{dir}");
-    Ok(())
-}
-
 pub fn cmd_cd(a: CdArgs) -> Result<(), String> {
+    let root = sessions_root()?;
     let name = a.name.filter(|n| !n.is_empty());
-    let mut current = None;
-    if let Ok((root, home)) = locate() {
-        if let Some(name) = &name {
-            let dir = format!("{home}.agents/{name}");
-            if is_dir(&dir) {
-                println!("{dir}");
-                return Ok(());
-            }
+    if let Some(name) = name.as_deref().filter(|n| owned_name(n)) {
+        let dir = root.join(name);
+        if is_clone(&dir) {
+            println!("{}", dir.display());
+            return Ok(());
         }
-        current = Some(layout(&root).0);
     }
-    let picked = pick(
-        &workspaces(current.as_deref()),
-        name.as_deref().unwrap_or(""),
-        Some("no workspaces"),
-    )?;
-    let (repo, name) = picked.split_once('/').ok_or("bad workspace label")?;
-    println!("{}/{repo}.agents/{name}", root());
-    Ok(())
-}
-
-pub fn cmd_clone(a: CloneArgs) -> Result<(), String> {
-    let name = match a.name.filter(|n| !n.is_empty()) {
-        Some(name) => name,
-        None => {
-            let last = a
-                .url
-                .trim_end_matches('/')
-                .rsplit(['/', ':'])
-                .next()
-                .unwrap_or("");
-            last.strip_suffix(".git").unwrap_or(last).to_string()
-        }
-    };
-    if !valid_name(&name) || name.ends_with(".agents") {
-        return Err(format!("invalid name '{name}'"));
-    }
-    let dir = format!("{}/{name}", root());
-    if fs::symlink_metadata(&dir).is_ok() {
-        return Err(format!("{dir} already exists"));
-    }
-    fs::create_dir_all(root()).map_err(|e| e.to_string())?;
-    Jj::here().git_clone(&a.url, &dir)?;
-    println!("{dir}");
+    let picked = pick(&clone_names(), name.as_deref().unwrap_or(""), "no sessions")?;
+    println!("{}", root.join(picked).display());
     Ok(())
 }
 
@@ -391,10 +275,6 @@ pub fn confirm(question: &str, yes: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn rmdir_agents(home: &str) {
-    let _ = fs::remove_dir(format!("{home}.agents"));
-}
-
 fn collapse(paths: &[String]) -> Vec<String> {
     fn top(path: &str) -> &str {
         path.split('/').next().unwrap_or(path)
@@ -450,25 +330,6 @@ pub fn ask_lost(
     Ok(lost)
 }
 
-pub fn remove(home: &str, name: &str) -> Result<(), String> {
-    let dir = format!("{home}.agents/{name}");
-    Jj::in_dir(&dir).workspace_forget(None)?;
-    fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-    rmdir_agents(home);
-    Ok(())
-}
-
-pub fn remove_broken(home: &str, name: &str, known: &[String]) -> Result<(), String> {
-    if known.iter().any(|k| k == name) {
-        let _ = Jj::in_dir(home).workspace_forget(Some(name));
-    } else {
-        eprintln!("jw: the jj workspace for {name} may remain; see 'jj workspace list' / 'jj workspace forget <name>'");
-    }
-    fs::remove_dir_all(format!("{home}.agents/{name}")).map_err(|e| e.to_string())?;
-    rmdir_agents(home);
-    Ok(())
-}
-
 pub fn recent(d: &str, age: Duration) -> bool {
     [d.to_string(), format!("{d}/.jj/working_copy/tree_state")]
         .iter()
@@ -479,28 +340,6 @@ pub fn recent(d: &str, age: Duration) -> bool {
                 .duration_since(t)
                 .map_or(true, |since| since < age)
         })
-}
-
-pub fn cmd_rm(a: RmArgs) -> Result<(), String> {
-    let (root, home) = locate()?;
-    let name = match a.name.filter(|n| !n.is_empty()) {
-        Some(name) => name,
-        None if root != home => basename(&root).to_string(),
-        None => return Err("give a workspace name (this is the main one)".to_string()),
-    };
-    let dir = format!("{home}.agents/{name}");
-    if name == "default" || !valid_name(&name) || !is_dir(&format!("{dir}/.jj")) {
-        return Err(format!("no workspace at {dir}"));
-    }
-    let inside = env::current_dir()
-        .map(|cwd| realpath(cwd).starts_with(realpath(&dir)))
-        .unwrap_or(false);
-    ask_lost(&dir, false, true, &[])?;
-    remove(&home, &name)?;
-    if inside {
-        println!("{home}");
-    }
-    Ok(())
 }
 
 #[derive(Serialize)]
@@ -519,6 +358,16 @@ struct Info {
     stack: Option<Stack>,
 }
 
+pub fn repo_name(url: &str) -> Option<String> {
+    repos::resolve(url, false)
+        .map(|repo| repo.name)
+        .ok()
+        .or_else(|| {
+            let (_, path) = repos::parse(url)?;
+            path.rsplit('/').next().map(str::to_string)
+        })
+}
+
 pub fn cmd_info() -> Result<(), String> {
     let cwd = env::current_dir()
         .map_err(|e| e.to_string())?
@@ -531,38 +380,25 @@ pub fn cmd_info() -> Result<(), String> {
         }
         root = dirname(root);
     }
-    let (repo, workspace, _) = layout(root);
+    let jj = Jj::in_dir(root);
     let mut info = Info {
-        repo,
-        workspace,
+        repo: jj
+            .origin_url()
+            .and_then(|url| repo_name(&url))
+            .unwrap_or_else(|| basename(root).to_string()),
+        workspace: basename(root).to_string(),
         root: root.to_string(),
         subdir: cwd[root.len()..].trim_start_matches('/').to_string(),
         change: None,
         stack: None,
     };
-    if let Some(out) = Jj::in_dir(root).stack_rows() {
+    if let Some(out) = jj.stack_rows() {
         let rows: Vec<Vec<&str>> = out.lines().map(|l| l.split('\t').collect()).collect();
         info.change = rows.iter().find(|r| r[0] != "-").map(|r| r[0].to_string());
         info.stack = Some(Stack {
             index: rows.iter().filter(|r| r.get(1) == Some(&"y")).count(),
             size: rows.len(),
         });
-        let mut mine: Vec<(&str, &str)> = rows
-            .iter()
-            .filter(|r| r[0] != "-")
-            .flat_map(|r| r.iter().skip(2).copied())
-            .filter(|w| !w.is_empty())
-            .map(|w| w.split_once('=').unwrap_or((w, "")))
-            .collect();
-        if mine.len() > 1 {
-            let here = realpath(root);
-            mine.retain(|(_, r)| !r.is_empty() && realpath(r) == here);
-        }
-        if let [(name, _)] = mine.as_slice() {
-            if !name.is_empty() {
-                info.workspace = name.to_string();
-            }
-        }
     }
     println!(
         "{}",
