@@ -37,6 +37,7 @@ in {
     jwPackage = lib.mkPackageOption pkgs "jw" {};
     ghPackage = lib.mkPackageOption pkgs "gh" {};
     glabPackage = lib.mkPackageOption pkgs "glab" {};
+    reviewRequestsPackage = lib.mkPackageOption pkgs "review-requests" {};
     forgeHosts = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [];
@@ -125,7 +126,7 @@ in {
             environment.PATH = lib.mkForce "${reviewRequestsPath}:/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
             serviceConfig = {
               Type = "oneshot";
-              ExecStart = "${pkgs.review-requests}/bin/review-requests ${lib.escapeShellArgs cfg.forgeHosts}";
+              ExecStart = "${cfg.reviewRequestsPackage}/bin/review-requests ${lib.escapeShellArgs cfg.forgeHosts}";
               StateDirectory = "review-requests";
             };
             startAt = "*:0/5";
