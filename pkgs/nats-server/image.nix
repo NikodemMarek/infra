@@ -3,9 +3,10 @@
   dockerTools,
   runCommand,
   nats-server,
+  withLeafnode ? false,
 }: let
   conf = runCommand "nats.conf" {} ''
-    cp ${./nats.conf} $out
+    cat ${./nats.conf} ${lib.optionalString withLeafnode ./leafnodes.conf} > $out
     ${lib.getExe nats-server} -c $out -t
   '';
 in

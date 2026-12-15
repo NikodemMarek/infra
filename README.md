@@ -92,7 +92,8 @@ secretspec.toml        inventory of secrets: a profile per host, plus dijkstra, 
 host/<name>/           per-host config, hardware, ssh_host_ed25519_key.pub
 host/features/         default.nix, global/ (always on), optional/ (k3s, tailscale, docker, wolf, ...), disko/
 modules/host/          own NixOS modules: persist, secrets, eso-bws-token, agents, battery-notifier
-modules/home/          home-manager modules for non-NixOS machines (dotfiles): build-caches
+modules/home/          home-manager modules for non-NixOS machines (dotfiles): build-caches, agents
+modules/agents/        the agent user units and `services.agents` options, shared by modules/host/agents.nix and modules/home/agents.nix
 pkgs/                  wrapped packages and own tools
 clusters/dijkstra/     Kubernetes manifests, reconciled by Flux
 tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud
@@ -262,13 +263,13 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | Package | What it is |
 |---------|------------|
 | `jj-upload`, `forge` | stacked MRs from jj; GitLab/GitHub client (`forge pr list --mine --host HOST...` lists your open MRs with pipeline, approvals, unresolved threads and mergeability) |
-| `review-requests` | `review-requests [--exclude PROJECT]... HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`), skipping the excluded projects (e.g. ones a bot approves); timer on `yenn` |
+| `review-requests` | `review-requests [--exclude PROJECT]... HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`), skipping the excluded projects (e.g. ones a bot approves); timer wherever `services.agents.forgeHosts` is set (`yenn`, and the work laptop through `homeModules.agents`) |
 | `jw` | agent workspaces and sessions (`jw --help`); `jw review <MR url>` checks out an MR head in the workspace `r-<number>` |
 | `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS |
-| `event-handlers` | user service running `pkgs/event-handlers/handlers` |
+| `event-handlers` | user service (defined in `modules/agents/units.nix`) running `pkgs/event-handlers/handlers` |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | `plan-review` | HTML plan reviews in the browser |
-| `dashboard-feed` | user service on `yenn` (when `services.agents.forgeHosts` is set) posting snapshots of sessions, MRs, to-dos and Claude usage to the plan-review dashboard, see `pkgs/dashboard-feed/README.md` |
+| `dashboard-feed` | user service wherever `services.agents.forgeHosts` is set (`yenn`, and the work laptop through `homeModules.agents`) posting snapshots of sessions, MRs, to-dos and Claude usage to the plan-review dashboard, see `pkgs/dashboard-feed/README.md` |
 | `browser-bridge` | zen extension for desktop actions; its button opens an MR/PR with `jw review` |
 | `matrix-gateway`, `matrix-inbox` | Matrix bridge of the hub; signed `!host` commands on `yenn` |
 
@@ -309,7 +310,8 @@ flowchart LR
   gw -->|"post"| syn
 ```
 
-- Leaf link (`pkgs/nats-server/nats.conf`) denies `events.>`, `$SYS.>`, `$JS.>`, `$KV.>`, `$O.>`, `_INBOX.>`: events stay on `yenn`.
+- The agent units (shpool, event-handlers, jw-reap, review-requests, dashboard-feed) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`).
+- Leaf link (`pkgs/nats-server/leafnodes.conf`, only with `services.agents.natsLeafnode`, on in `yenn`) denies `events.>`, `$SYS.>`, `$JS.>`, `$KV.>`, `$O.>`, `_INBOX.>`: events stay on `yenn`.
 - `matrix-inbox` is a second `event-handlers` instance (`matrix.command.yenn`), verifies `pkgs/matrix-inbox/gateway.pub`.
 
 | Subject | Handler | Does |

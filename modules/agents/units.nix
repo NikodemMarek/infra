@@ -1,0 +1,144 @@
+{
+  pkgs,
+  lib,
+  cfg,
+  hostPath,
+}: let
+  shpoolConfig = pkgs.writeText "shpool.toml" ''
+    prompt_prefix = ""
+  '';
+
+  hasForge = cfg.forgeHosts != [];
+
+  pathEnv = bin: "${lib.makeBinPath bin}:${hostPath}";
+in {
+  imageRef = image: "${image.imageName}:${image.imageTag}";
+
+  images = {
+    nats = pkgs.nats-server-image.override {withLeafnode = cfg.natsLeafnode;};
+    plan-review = pkgs.plan-review-image;
+  };
+
+  packages = [pkgs.shpool pkgs.natscli pkgs.plan-review];
+
+  sockets.shpool = {
+    Unit = {
+      Description = "Shpool session daemon socket";
+      X-SwitchMethod = "keep-old";
+    };
+    Socket = {
+      ListenStream = "%t/shpool/shpool.socket";
+      SocketMode = "0600";
+    };
+    Install.WantedBy = ["sockets.target"];
+  };
+
+  services =
+    {
+      shpool = {
+        Unit = {
+          Description = "Shpool session daemon";
+          Requires = ["shpool.socket"];
+          # A restart kills every pooled session
+          X-SwitchMethod = "keep-old";
+        };
+        Service = {
+          ExecStart = "${pkgs.shpool}/bin/shpool --config-file ${shpoolConfig} daemon";
+          KillMode = "mixed";
+          TimeoutStopSec = "2s";
+          SendSIGHUP = true;
+        };
+      };
+
+      event-handlers = {
+        Unit = {
+          Description = "Event handlers (NATS subscribers)";
+          After = ["graphical-session.target"];
+          StartLimitIntervalSec = 0;
+        };
+        Service = {
+          Environment = {
+            PATH = hostPath;
+            SSH_AUTH_SOCK = cfg.sshAuthSock;
+          };
+          ExecStart = lib.getExe pkgs.event-handlers;
+          Restart = "always";
+          RestartSec = 2;
+          KillMode = "process";
+        };
+        Install.WantedBy = ["default.target"];
+      };
+
+      jw-reap = {
+        Unit.Description = "Publish MR activity of agent sessions, stop finished or long-idle ones and remove the workspaces whose work is safe";
+        Service = {
+          Type = "oneshot";
+          Environment = {
+            PATH = pathEnv [
+              cfg.jwPackage
+              cfg.ghPackage
+              cfg.glabPackage
+              pkgs.jujutsu
+              pkgs.git
+              pkgs.openssh
+            ];
+            SSH_AUTH_SOCK = cfg.sshAuthSock;
+          };
+          ExecStart = [
+            "-${cfg.jwPackage}/bin/jw poll"
+            "${cfg.jwPackage}/bin/jw reap"
+          ];
+          TimeoutStartSec = "20min";
+        };
+      };
+    }
+    // lib.optionalAttrs hasForge {
+      review-requests = {
+        Unit.Description = "Publish a review_requested event for merge/pull requests newly waiting for the user's review";
+        Service = {
+          Type = "oneshot";
+          Environment.PATH = pathEnv [
+            cfg.ghPackage
+            cfg.glabPackage
+          ];
+          ExecStart = "${cfg.reviewRequestsPackage}/bin/review-requests ${lib.escapeShellArgs cfg.reviewRequestsArgs}";
+          StateDirectory = "review-requests";
+        };
+      };
+
+      dashboard-feed = {
+        Unit.Description = "Post snapshots of sessions, merge requests, to-dos and usage to the plan-review dashboard";
+        Service = {
+          Environment.PATH = pathEnv [
+            cfg.jwPackage
+            cfg.ghPackage
+            cfg.glabPackage
+          ];
+          ExecStart = "${pkgs.dashboard-feed}/bin/dashboard-feed ${lib.escapeShellArgs (lib.concatMap (host: ["--host" host]) cfg.forgeHosts)}";
+          Restart = "always";
+          RestartSec = 5;
+        };
+        Install.WantedBy = ["default.target"];
+      };
+    };
+
+  timers =
+    {
+      jw-reap = {
+        Timer = {
+          OnCalendar = "*:0/3";
+          Persistent = true;
+        };
+        Install.WantedBy = ["timers.target"];
+      };
+    }
+    // lib.optionalAttrs hasForge {
+      review-requests = {
+        Timer = {
+          OnCalendar = "*:0/5";
+          Persistent = true;
+        };
+        Install.WantedBy = ["timers.target"];
+      };
+    };
+}
