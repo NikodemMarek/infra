@@ -57,7 +57,7 @@ enum Command {
     )]
     Prune(PruneArgs),
     #[command(
-        about = "stop the finished sessions (jw done, or merged MRs) once idle and detached, and remove their workspaces unless local-only work would be lost (for MR sessions not done: only once merged) (after jw done also the worktrees the session created, unless they hold work); remove the workspaces without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their workspaces stay; resume with jw resume --session NAME); delete the session records untouched for 7 days"
+        about = "stop the finished sessions (jw done) once idle and detached, and remove their workspaces unless local-only work would be lost; remove the workspaces of stopped MR sessions not done once merged (after jw done also the worktrees the session created, unless they hold work); remove the workspaces without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their workspaces stay; resume with jw resume --session NAME); delete the session records untouched for 7 days"
     )]
     Reap(ReapArgs),
     #[command(

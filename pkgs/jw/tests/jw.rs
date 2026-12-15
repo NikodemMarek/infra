@@ -777,6 +777,59 @@ fn r3_reap_merged_branch_leaves_worktrees() {
 }
 
 #[test]
+fn r11_reap_keeps_live_session_after_merge_until_done() {
+    let e = Env::new();
+    e.repo();
+    let m = e.workspace("s-m");
+    e.write_record(
+        "s-m",
+        &json!({"workspace": dir_str(&m), "mrs": ["https://x/1"], "notified": 1}).to_string(),
+    );
+    let mut sleeper = e
+        .command("sleep", &m)
+        .arg("60")
+        .env("AGENT_SESSION", "s-m")
+        .spawn()
+        .expect("spawn sleep");
+    let pid = sleeper.id();
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let start = stat
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(19)
+        .unwrap()
+        .to_string();
+    let updated = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 700)
+        * 1000;
+    let sessions = e.dir.join("claude/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(
+        sessions.join(format!("{pid}.json")),
+        json!({"pid": pid, "procStart": start, "status": "idle", "statusUpdatedAt": updated, "sessionId": "x"}).to_string(),
+    )
+    .unwrap();
+    fs::write(e.dir.join("shpool-state"), "s-m disconnected\n").unwrap();
+    let out = e.jw(&e.root, &["reap"]);
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    out.ok();
+    assert!(m.join(".jj").is_dir(), "workspace removed: {}", out.stdout);
+    assert!(e.record("s-m").get("reaped").is_none());
+    let state = fs::read_to_string(e.dir.join("shpool-state")).unwrap();
+    assert!(
+        state.contains("s-m"),
+        "shpool session killed: {}",
+        out.stdout
+    );
+}
+
+#[test]
 fn r4_reap_keeps_hook_workspace_with_work() {
     let e = Env::new();
     e.repo();
