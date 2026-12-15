@@ -108,9 +108,16 @@ enum PrCommand {
         about = "List your unpublished drafts and their digest (number or URL)",
         long_about = "List your unpublished drafts and their digest (number or URL)
 
-Prints {\"digest\": ..., \"drafts\": [...]}; pass the digest to `review --drafts`."
+Prints {\"digest\": ..., \"drafts\": [...]}; pass the digest to `review --drafts`. A draft
+with \"own\": true was created by forge and not edited since: only those can be changed
+with `forge pr draft edit|delete`."
     )]
     Drafts { pr: String },
+    #[command(about = "Edit or delete a draft that forge created")]
+    Draft {
+        #[command(subcommand)]
+        command: DraftCommand,
+    },
     #[command(
         about = "Create draft review comments from JSON on stdin (number or URL); the user publishes them",
         long_about = "Create draft review comments from JSON on stdin (number or URL); the user publishes them
@@ -118,9 +125,12 @@ Prints {\"digest\": ..., \"drafts\": [...]}; pass the digest to `review --drafts
 Creates drafts only (GitLab draft notes, a GitHub pending review) and never publishes:
 the user publishes or deletes them in the web UI. When you already have drafts, read
 them first with `forge pr drafts` and pass its digest as --drafts (refused if they
-changed since); new drafts are added next to them, existing ones are never edited or
-deleted. On GitHub they go into your pending review, which must be on the reviewed
-commit (--commit, else the head), and a summary only if it has none yet.
+changed since); new drafts are added next to them. Drafts forge created can be changed
+with `forge pr draft edit|delete`; the user's own drafts and ones the user edited since
+are never touched. On GitHub they go into your pending review, which must be on the
+reviewed commit (--commit, else the head), and a summary only if it has none yet.
+Deleting the summary there clears the review body; the pending review itself (possibly
+empty) stays until the user deletes or publishes it in the web UI.
 
 Input on stdin (unknown fields are rejected; at least one of summary, comments, replies):
   {
@@ -149,6 +159,22 @@ already created."
         #[arg(long, value_name = "DIGEST")]
         drafts: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum DraftCommand {
+    #[command(
+        about = "Replace the body of a draft forge created with the text on stdin (number or URL; id from `drafts`)"
+    )]
+    Edit { pr: String, id: String },
+    #[command(
+        about = "Delete a draft forge created (number or URL; id from `drafts`)",
+        long_about = "Delete a draft forge created (number or URL; id from `drafts`)
+
+On GitHub, deleting the summary clears the review body; the pending review itself
+(possibly empty) stays until you delete or publish it in the web UI."
+    )]
+    Delete { pr: String, id: String },
 }
 
 fn main() -> ExitCode {
@@ -254,6 +280,26 @@ fn run(cli: Cli) -> Result<String> {
         } => {
             let (target, number) = target::resolve_pr(remote, &pr)?;
             json(&review::drafts(&target, number)?)
+        }
+        Command::Pr {
+            command:
+                PrCommand::Draft {
+                    command: DraftCommand::Edit { pr, id },
+                },
+        } => {
+            let (target, number) = target::resolve_pr(remote, &pr)?;
+            let body = std::io::read_to_string(std::io::stdin())
+                .map_err(|e| format!("cannot read stdin: {e}"))?;
+            json(&review::edit_draft(&target, number, &id, &body)?)
+        }
+        Command::Pr {
+            command:
+                PrCommand::Draft {
+                    command: DraftCommand::Delete { pr, id },
+                },
+        } => {
+            let (target, number) = target::resolve_pr(remote, &pr)?;
+            json(&review::delete_draft(&target, number, &id)?)
         }
         Command::Pr {
             command: PrCommand::Review { pr, commit, drafts },
