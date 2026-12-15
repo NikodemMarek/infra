@@ -333,7 +333,7 @@ flowchart LR
   nats["local NATS"]
   eh["event-handlers"]
   u(["user: browser"])
-  s -->|"publish, list: HTTP"| srv
+  s -->|"publish, ask, list: HTTP"| srv
   srv -->|"review.requested"| nats --> eh
   eh -->|"notification, Open"| u
   u -->|"annotations, message"| srv
@@ -341,8 +341,8 @@ flowchart LR
   eh -->|"notice: GET feedback, jw msg"| s
 ```
 
-- `plan-review publish <file> "<title>"` (session `$AGENT_SESSION`); `plan-review list` shows reviews.
-- Server: `podman-plan-review.service`, `127.0.0.1:4388`, volume `plan-review`; API `POST /api/publish`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`. It must run, else `cannot reach the plan-review server`.
+- `plan-review publish <file> "<title>"` (session `$AGENT_SESSION`); `plan-review list` shows reviews. `plan-review ask` adds questions (JSON on stdin: `questions` with `question`, `session`, `options`, `free_text`) to the session's one standing questions page and prints its URL (the same every time) and every open question with its id and options; the answers come back as the page's feedback and answered questions leave the page. `plan-review ask --remove <id>...` withdraws questions, `plan-review ask --list` prints the open ones.
+- Server: `podman-plan-review.service`, `127.0.0.1:4388`, volume `plan-review`; API `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`; the questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events). It must run, else `cannot reach the plan-review server`.
 - Full feedback: `curl -s http://127.0.0.1:4388/api/feedback/<review>/<revision> | jq -r .text`.
 
 ## External infrastructure

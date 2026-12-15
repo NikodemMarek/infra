@@ -65,6 +65,7 @@ Answers are collected from form controls marked `data-question="<key>"` (key: 1-
 - Always one radio group `data-question="decision"`: `approve`, one value per option, `revise`. Mark the recommended one in its label, but never preselect.
 - Other open points: radio, checkbox, select, text input or textarea with their own `data-question="<key>"`, each with a visible label. Several checkboxes of one key are sent comma-joined.
 - Only controls the user changed are reported, from real user input (trusted events); untouched controls, preselected values and changes made by a page script are not sent. So never preselect a value you want back: a default the user leaves alone is not an answer.
+- `data-label="<text>"` on a question's control or on a container around it sends that text with the answer, so the answer is readable without the page.
 - No `<form>` element, no submit button, no links to external pages: the review panel sends the answers.
 
 ## Publish

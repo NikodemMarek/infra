@@ -34,6 +34,7 @@
       "Bash(jw:*)"
       "Bash(tm:*)"
       "Bash(plan-review list:*)"
+      "Bash(plan-review ask:*)"
 
       "Bash(jj log:*)"
       "Bash(jj status:*)"

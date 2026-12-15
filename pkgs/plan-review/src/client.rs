@@ -7,8 +7,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::ask::{self, Open, Question};
 use crate::store::{addr, oneline, origin, valid_id, valid_token, Requested, MAX_HTML};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -73,6 +75,50 @@ pub fn publish(file: &Path, title: &str) -> Result<(), String> {
     } else {
         Err(api_error(status, &answer))
     }
+}
+
+#[derive(Deserialize)]
+struct Asked {
+    review: String,
+    token: String,
+    questions: Vec<Open>,
+}
+
+pub fn ask(input: &str) -> Result<(), String> {
+    show(&post_ask(&ask::parse(input)?, &[])?);
+    Ok(())
+}
+
+pub fn remove(ids: &[String]) -> Result<(), String> {
+    show(&post_ask(&[], ids)?);
+    Ok(())
+}
+
+pub fn open() -> Result<(), String> {
+    show(&post_ask(&[], &[])?);
+    Ok(())
+}
+
+fn show(asked: &Asked) {
+    println!("{}", page_url(asked));
+    for question in &asked.questions {
+        println!("{}", question.line());
+    }
+}
+
+fn post_ask(questions: &[Question], remove: &[String]) -> Result<Asked, String> {
+    let session = env::var("AGENT_SESSION").unwrap_or_default();
+    let body = json!({"session": session, "questions": questions, "remove": remove});
+    let (status, answer) = request("POST", "/api/ask", body.to_string().as_bytes())?;
+    if status != 200 {
+        return Err(api_error(status, &answer));
+    }
+    serde_json::from_slice(&answer)
+        .map_err(|_| "the plan-review server sent a malformed answer".to_string())
+}
+
+fn page_url(asked: &Asked) -> String {
+    format!("{}/r/{}?t={}", origin(), asked.review, asked.token)
 }
 
 pub fn list() -> Result<(), String> {

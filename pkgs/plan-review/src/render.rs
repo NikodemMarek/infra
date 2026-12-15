@@ -1,15 +1,29 @@
+use crate::ask;
 use crate::server::{Cell, Note, Submission};
 use crate::store::{oneline, Meta};
 
 pub fn render(origin: &str, id: &str, revision: u64, meta: &Meta, feedback: &Submission) -> String {
     let path = oneline(&meta.path);
+    let (location, next) = if ask::is_ask(&meta.path) {
+        (
+            format!("r{revision}, questions page"),
+            "These are answers to questions you asked with plan-review ask (key <id>, or <id>.text for typed text); answered questions left the page, the rest stay open. Withdraw a question answered elsewhere with plan-review ask --remove <id>.".to_string(),
+        )
+    } else {
+        (
+            format!("r{revision} of {path}"),
+            format!(
+                "Revise, then edit {path} and run plan-review publish again for the next revision."
+            ),
+        )
+    };
     let mut lines = vec![
         format!(
-            "Feedback from the user on plan review \"{}\" (r{revision} of {path}), sent from the plan-review page.",
+            "Feedback from the user on plan review \"{}\" ({location}), sent from the plan-review page.",
             oneline(&meta.title)
         ),
         format!("Full feedback: curl -s {origin}/api/feedback/{id}/{revision} | jq -r .text"),
-        format!("Revise, then edit {path} and run plan-review publish again for the next revision."),
+        next,
     ];
     if !feedback.notes.is_empty() {
         lines.push("Notes:".to_string());
@@ -24,7 +38,10 @@ pub fn render(origin: &str, id: &str, revision: u64, meta: &Meta, feedback: &Sub
         let answers: Vec<String> = feedback
             .answers
             .iter()
-            .map(|(key, value)| format!("{}={}", oneline(key), oneline(value)))
+            .map(|(key, value)| match feedback.labels.get(key) {
+                Some(label) => format!("{} ({})={}", oneline(key), oneline(label), oneline(value)),
+                None => format!("{}={}", oneline(key), oneline(value)),
+            })
             .collect();
         lines.push(format!(
             "Page answers (chosen by the user): {}",

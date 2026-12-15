@@ -1,15 +1,19 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::ask::{self, AskRequest, Open, Question};
 use crate::render::render;
 use crate::store::{
-    addr, clean_title, event_pub, now, origin, valid_id, valid_session, write_private, Meta, Store,
-    MAX_HTML,
+    addr, clean_title, event_pub, now, origin, valid_id, valid_session, write_private, Meta,
+    Requested, Store, MAX_HTML,
 };
 
 const PANEL: &str = include_str!("../assets/panel.html");
@@ -17,8 +21,11 @@ const OVERLAY: &str = include_str!("../assets/overlay.js");
 
 const MAX_BODY: usize = 1_048_576;
 const MAX_PUBLISH_BODY: usize = 8_388_608;
+const MAX_STREAMS: usize = 32;
+const PING_EVERY: Duration = Duration::from_secs(15);
+const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\n\r\n";
 
-const PANEL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'";
+const PANEL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'";
 const ARTIFACT_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 
 pub struct Request {
@@ -69,8 +76,20 @@ fn not_found() -> Response {
     error(404, "not found")
 }
 
+pub enum Outcome {
+    Response(Response),
+    Events(String),
+}
+
+impl From<Response> for Outcome {
+    fn from(response: Response) -> Outcome {
+        Outcome::Response(response)
+    }
+}
+
 enum Route<'a> {
     Panel(&'a str),
+    Events(&'a str),
     Artifact(&'a str, u64),
     Submit(&'a str, &'a str),
 }
@@ -80,6 +99,7 @@ impl<'a> Route<'a> {
         let parts: Vec<&str> = path.strip_prefix("/r/")?.split('/').collect();
         match (method, parts.as_slice()) {
             ("GET", &[id]) => Some(Route::Panel(id)),
+            ("GET", &[id, "events"]) => Some(Route::Events(id)),
             ("GET", &[id, n]) => Some(Route::Artifact(id, revision(n)?)),
             ("POST", &[id, n, "submit"]) => Some(Route::Submit(id, n)),
             _ => None,
@@ -126,6 +146,8 @@ pub(crate) struct Note {
 pub(crate) struct Submission {
     pub(crate) notes: Vec<Note>,
     pub(crate) answers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) labels: BTreeMap<String, String>,
     pub(crate) message: String,
 }
 
@@ -133,6 +155,7 @@ impl Submission {
     fn valid(&self) -> bool {
         self.notes.iter().all(|n| !n.text.trim().is_empty())
             && self.answers.keys().all(|k| valid_answer_key(k))
+            && self.labels.keys().all(|k| valid_answer_key(k))
     }
 
     fn is_empty(&self) -> bool {
@@ -163,31 +186,34 @@ pub fn handle(
     store: &Store,
     req: &Request,
     publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
-) -> Response {
+) -> Outcome {
     if req.host.as_deref() != Some(addr().as_str()) {
-        return error(403, "forbidden");
+        return error(403, "forbidden").into();
     }
     let (path, query) = req.url.split_once('?').unwrap_or((&req.url, ""));
     if let Some(api) = path.strip_prefix("/api/") {
-        return handle_api(store, req, api, publish);
+        return handle_api(store, req, api, publish).into();
     }
     let Some(route) = Route::parse(&req.method, path) else {
-        return not_found();
+        return not_found().into();
     };
     if matches!(route, Route::Submit(..)) && req.origin.as_deref() != Some(origin().as_str()) {
-        return error(403, "forbidden");
+        return error(403, "forbidden").into();
     }
-    let (Route::Panel(id) | Route::Artifact(id, _) | Route::Submit(id, _)) = route;
+    let (Route::Panel(id) | Route::Events(id) | Route::Artifact(id, _) | Route::Submit(id, _)) =
+        route;
     let Some(meta) = valid_id(id)
         .then(|| store.read_meta(id))
         .flatten()
         .filter(|m| query_token(query).is_some_and(|t| same_token(t, &m.token)))
     else {
-        return not_found();
+        return not_found().into();
     };
     let dir = store.root.join(id);
-    match route {
+    let response = match route {
         Route::Panel(_) => panel(store, id, &meta),
+        Route::Events(_) if ask::is_ask(&meta.path) => return Outcome::Events(id.to_string()),
+        Route::Events(_) => not_found(),
         Route::Artifact(_, n) => match fs::read(dir.join(format!("r{n}.html"))) {
             Ok(html) => {
                 Response::new(200, "text/html; charset=utf-8", inject(&html)).csp(ARTIFACT_CSP)
@@ -195,15 +221,13 @@ pub fn handle(
             Err(_) => not_found(),
         },
         Route::Submit(_, n) => {
-            let Some(n) = revision(n) else {
-                return not_found();
-            };
-            if !dir.join(format!("r{n}.html")).exists() {
-                return not_found();
+            match revision(n).filter(|n| dir.join(format!("r{n}.html")).exists()) {
+                Some(n) => submit(store, id, n, &req.body, publish),
+                None => not_found(),
             }
-            submit(store, id, n, &req.body, publish)
         }
-    }
+    };
+    response.into()
 }
 
 fn handle_api(
@@ -218,6 +242,7 @@ fn handle_api(
     let parts: Vec<&str> = api.split('/').collect();
     match (req.method.as_str(), parts.as_slice()) {
         ("POST", &["publish"]) => publish_review(store, &req.body, publish),
+        ("POST", &["ask"]) => ask_questions(store, &req.body, publish),
         ("GET", &["reviews"]) => reviews(store),
         ("GET", &["feedback", id, n]) => feedback(store, id, n),
         _ => not_found(),
@@ -260,10 +285,7 @@ fn publish_review(
         Ok(requested) => requested,
         Err(e) => return error(500, &e),
     };
-    let sent = serde_json::to_value(&requested)
-        .map_err(|e| e.to_string())
-        .and_then(|payload| publish("review.requested", &payload));
-    if let Err(e) = sent {
+    if let Err(e) = request_review(&requested, publish) {
         return error(
             502,
             &format!(
@@ -272,11 +294,63 @@ fn publish_review(
             ),
         );
     }
-    Response::new(
-        200,
-        "application/json",
-        json!({"review": requested.review, "revision": requested.revision}).to_string(),
-    )
+    let answer = json!({
+        "review": requested.review,
+        "revision": requested.revision,
+        "token": requested.token,
+    });
+    Response::new(200, "application/json", answer.to_string())
+}
+
+fn request_review(
+    requested: &Requested,
+    publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
+) -> Result<(), String> {
+    let payload = serde_json::to_value(requested).map_err(|e| e.to_string())?;
+    publish("review.requested", &payload)
+}
+
+fn ask_questions(
+    store: &Store,
+    body: &[u8],
+    publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
+) -> Response {
+    if body.len() > MAX_BODY {
+        return error(413, "the questions are too large");
+    }
+    let Ok(request) = serde_json::from_slice::<AskRequest>(body) else {
+        return error(400, "the request is malformed");
+    };
+    if !valid_session(&request.session) {
+        return error(400, "$AGENT_SESSION is unset or not a valid session name");
+    }
+    if let Err(e) = ask::validate(&request.questions) {
+        return error(400, &e);
+    }
+    let ids: Vec<String> = request.questions.iter().map(Question::id).collect();
+    let updated = ask::update(store, &request.session, request.questions, &request.remove);
+    let (requested, open, added) = match updated {
+        Ok(updated) => updated,
+        Err(e) => return error(500, &e),
+    };
+    if added {
+        if let Err(e) = request_review(&requested, publish) {
+            return error(
+                502,
+                &format!(
+                    "{e} (the questions are on the page but the user was not notified; asking again will not notify them)"
+                ),
+            );
+        }
+    }
+    let answer = json!({
+        "review": requested.review,
+        "revision": requested.revision,
+        "token": requested.token,
+        "ids": ids,
+        "questions": open.iter().map(Open::from).collect::<Vec<_>>(),
+    });
+    Response::new(200, "application/json", answer.to_string())
 }
 
 fn reviews(store: &Store) -> Response {
@@ -308,7 +382,7 @@ fn feedback(store: &Store, id: &str, n: &str) -> Response {
 }
 
 fn panel(store: &Store, id: &str, meta: &Meta) -> Response {
-    let sent = store.feedback_path(id, meta.revision).exists();
+    let sent = !ask::is_ask(&meta.path) && store.feedback_path(id, meta.revision).exists();
     let previous = (meta.revision > 1)
         .then(|| fs::read(store.feedback_path(id, meta.revision - 1)).ok())
         .flatten()
@@ -355,37 +429,73 @@ fn submit(
     if body.len() > MAX_BODY {
         return error(413, "the feedback is too large");
     }
-    let file = match save(store, id, n, body) {
-        Ok(file) => file,
+    let _lock = match store.lock() {
+        Ok(lock) => lock,
+        Err(e) => return error(500, &e),
+    };
+    let saved = match save(store, id, n, body) {
+        Ok(saved) => saved,
         Err(response) => return response,
     };
-    if let Err(e) = publish("review.submitted", &json!({"review": id, "revision": n})) {
-        let _ = fs::remove_file(&file);
+    let event = json!({"review": id, "revision": saved.revision});
+    if let Err(e) = publish("review.submitted", &event) {
+        let _ = fs::remove_file(&saved.file);
         return error(502, &format!("the session could not be notified: {e}"));
+    }
+    if let Some(answered) = &saved.answered {
+        if let Err(e) = ask::close(store, id, answered) {
+            eprintln!("plan-review: warning: cannot close the answered questions of {id}: {e}");
+        }
     }
     Response::new(200, "application/json", json!({"ok": true}).to_string())
 }
 
-fn save(store: &Store, id: &str, n: u64, body: &[u8]) -> Result<PathBuf, Response> {
-    let _lock = store.lock().map_err(|e| error(500, &e))?;
+struct Saved {
+    file: PathBuf,
+    revision: u64,
+    answered: Option<Vec<String>>,
+}
+
+fn save(store: &Store, id: &str, n: u64, body: &[u8]) -> Result<Saved, Response> {
     let meta = store.read_meta(id).ok_or_else(not_found)?;
-    if n != meta.revision {
-        return Err(error(409, "a newer revision exists"));
+    let asked = ask::is_ask(&meta.path);
+    let file = store.feedback_path(id, meta.revision);
+    if !asked {
+        if n != meta.revision {
+            return Err(error(409, "a newer revision exists"));
+        }
+        if file.exists() {
+            return Err(error(409, "already sent"));
+        }
     }
-    let file = store.feedback_path(id, n);
-    if file.exists() {
-        return Err(error(409, "already sent"));
-    }
-    let submission: Submission = serde_json::from_slice(body)
+    let mut submission: Submission = serde_json::from_slice(body)
         .ok()
         .filter(Submission::valid)
         .ok_or_else(|| error(400, "the feedback is malformed"))?;
+    let answered = if asked {
+        submission
+            .answers
+            .retain(|_, value| !value.trim().is_empty());
+        if submission.is_empty() {
+            return Err(error(400, "nothing to send"));
+        }
+        Some(ask::keep_open(store, id, &mut submission.answers).map_err(|e| error(500, &e))?)
+    } else {
+        None
+    };
+    submission
+        .labels
+        .retain(|key, _| submission.answers.contains_key(key));
     if submission.is_empty() {
-        return Err(error(400, "nothing to send"));
+        return Err(if asked {
+            error(409, "these questions are already answered")
+        } else {
+            error(400, "nothing to send")
+        });
     }
     let feedback = Feedback {
         review: id,
-        revision: n,
+        revision: meta.revision,
         session: &meta.session,
         title: &meta.title,
         path: &meta.path,
@@ -394,47 +504,113 @@ fn save(store: &Store, id: &str, n: u64, body: &[u8]) -> Result<PathBuf, Respons
     };
     let json = serde_json::to_vec(&feedback).map_err(|e| error(500, &e.to_string()))?;
     write_private(&file, &json).map_err(|e| error(500, &e))?;
-    Ok(file)
+    Ok(Saved {
+        file,
+        revision: meta.revision,
+        answered,
+    })
+}
+
+fn stream(store: &Store, review: &str, mut out: impl Write) -> io::Result<()> {
+    out.write_all(EVENTS_HEAD.as_bytes())?;
+    let mut sent = None;
+    let mut failing = false;
+    let mut generation = store.generation();
+    loop {
+        // tiny_http cannot close the socket from into_writer, so ending the stream would leave the client hanging
+        match ask::events_payload(store, review) {
+            Some((revision, data)) => {
+                failing = false;
+                if sent != Some(revision) {
+                    write!(out, "event: questions\ndata: {data}\n\n")?;
+                    sent = Some(revision);
+                }
+            }
+            None if !failing => {
+                failing = true;
+                eprintln!("plan-review: warning: no questions state for {review}, retrying");
+            }
+            None => {}
+        }
+        out.flush()?;
+        let (next, timed_out) = store.wait_change(generation, PING_EVERY);
+        generation = next;
+        if timed_out {
+            out.write_all(b": ping\n\n")?;
+        }
+    }
+}
+
+struct StreamSlot<'a>(&'a AtomicUsize);
+
+impl<'a> StreamSlot<'a> {
+    fn take(streams: &'a AtomicUsize) -> StreamSlot<'a> {
+        streams.fetch_add(1, Ordering::SeqCst);
+        StreamSlot(streams)
+    }
+}
+
+impl Drop for StreamSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub fn serve(store: &Store) -> Result<(), String> {
     let addr = addr();
     let server = tiny_http::Server::http(&addr).map_err(|e| format!("cannot bind {addr}: {e}"))?;
     eprintln!("plan-review: listening on {addr}");
-    for mut request in server.incoming_requests() {
-        let header = |name: &'static str| {
-            request
-                .headers()
-                .iter()
-                .find(|h| h.field.equiv(name))
-                .map(|h| h.value.as_str().to_string())
-        };
-        let mut req = Request {
-            method: request.method().as_str().to_string(),
-            url: request.url().to_string(),
-            host: header("Host"),
-            origin: header("Origin"),
-            body: Vec::new(),
-        };
-        let read = request
-            .as_reader()
-            .take(MAX_PUBLISH_BODY as u64 + 1)
-            .read_to_end(&mut req.body);
-        let response = match read {
-            Ok(_) => handle(store, &req, &mut event_pub),
-            Err(_) => error(400, "the request body could not be read"),
-        };
-        let mut reply =
-            tiny_http::Response::from_data(response.body).with_status_code(response.status);
-        for (name, value) in response.headers {
-            if let Ok(header) = tiny_http::Header::from_bytes(name, value) {
-                reply.add_header(header);
+    let streams = &AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for mut request in server.incoming_requests() {
+            let header = |name: &'static str| {
+                request
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.equiv(name))
+                    .map(|h| h.value.as_str().to_string())
+            };
+            let mut req = Request {
+                method: request.method().as_str().to_string(),
+                url: request.url().to_string(),
+                host: header("Host"),
+                origin: header("Origin"),
+                body: Vec::new(),
+            };
+            let read = request
+                .as_reader()
+                .take(MAX_PUBLISH_BODY as u64 + 1)
+                .read_to_end(&mut req.body);
+            let outcome = match read {
+                Ok(_) => handle(store, &req, &mut event_pub),
+                Err(_) => error(400, "the request body could not be read").into(),
+            };
+            let response = match outcome {
+                Outcome::Response(response) => response,
+                Outcome::Events(_) if streams.load(Ordering::SeqCst) >= MAX_STREAMS => {
+                    error(503, "too many open event streams")
+                }
+                Outcome::Events(review) => {
+                    let slot = StreamSlot::take(streams);
+                    scope.spawn(move || {
+                        let _slot = slot;
+                        let _ = stream(store, &review, request.into_writer());
+                    });
+                    continue;
+                }
+            };
+            let mut reply =
+                tiny_http::Response::from_data(response.body).with_status_code(response.status);
+            for (name, value) in response.headers {
+                if let Ok(header) = tiny_http::Header::from_bytes(name, value) {
+                    reply.add_header(header);
+                }
+            }
+            if let Err(e) = request.respond(reply) {
+                eprintln!("plan-review: warning: cannot respond: {e}");
             }
         }
-        if let Err(e) = request.respond(reply) {
-            eprintln!("plan-review: warning: cannot respond: {e}");
-        }
-    }
+    });
     Ok(())
 }
 
