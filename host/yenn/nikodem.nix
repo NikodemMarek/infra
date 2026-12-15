@@ -203,6 +203,7 @@ in {
       reviewRequestsPackage = pkgs.review-requests.override {dataDir = "${generated}/review-requests";};
       jwPackage = jw;
       forgeHosts = ["github.com"];
+      natsLeafnode = true;
     };
     hypridle.enable = lib.mkForce false;
     syncthing.user = "nikodem";
