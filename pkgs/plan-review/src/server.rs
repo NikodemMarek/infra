@@ -400,6 +400,7 @@ fn save(store: &Store, id: &str, n: u64, body: &[u8]) -> Result<PathBuf, Respons
 pub fn serve(store: &Store) -> Result<(), String> {
     let addr = addr();
     let server = tiny_http::Server::http(&addr).map_err(|e| format!("cannot bind {addr}: {e}"))?;
+    eprintln!("plan-review: listening on {addr}");
     for mut request in server.incoming_requests() {
         let header = |name: &'static str| {
             request
