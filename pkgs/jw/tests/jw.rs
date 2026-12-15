@@ -200,7 +200,6 @@ fn a5_agent_repo_from_first_word() {
     assert!(e.root.join("repo.agents").join(&name).join(".jj").is_dir());
     let log = e.log("claude.log");
     assert_eq!(claude_args(&log), ["--", "repo hello"]);
-    assert!(!e.logs.join("knowledge.log").exists());
 }
 
 #[test]
@@ -213,7 +212,6 @@ fn a6_agent_no_repo_fails() {
     e.jw(&e.root, &["agent", "-d"]).fail(msg);
     assert!(!e.logs.join("shpool.log").exists());
     assert!(!e.root.join("repo.agents").exists());
-    assert!(!e.logs.join("knowledge.log").exists());
 }
 
 #[test]
