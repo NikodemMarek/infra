@@ -1,5 +1,37 @@
-use super::{idle_sessions, Claude, IDLE_LIMIT};
+use super::{idle_sessions, released, Claude, IDLE_LIMIT};
+use crate::record::Record;
 use std::collections::{HashMap, HashSet};
+
+fn rec(status: Option<&str>, reaped: Option<f64>, taken: Option<f64>) -> Record {
+    Record {
+        status: status.map(str::to_string),
+        reaped,
+        taken,
+        ..Record::default()
+    }
+}
+
+#[test]
+fn worker_is_released_when_taken() {
+    let sup = rec(Some("idle"), None, None);
+    assert!(released(&rec(Some("idle"), None, Some(5.0)), Some(&sup)));
+}
+
+#[test]
+fn worker_is_released_when_the_supervisor_is_missing_done_or_reaped() {
+    let w = rec(Some("idle"), None, None);
+    assert!(released(&w, None));
+    assert!(released(&w, Some(&rec(Some("done"), None, None))));
+    assert!(released(&w, Some(&rec(Some("idle"), Some(1.0), None))));
+}
+
+#[test]
+fn worker_is_not_released_while_its_supervisor_lives() {
+    let w = rec(Some("idle"), None, None);
+    for status in ["idle", "busy", "waiting"] {
+        assert!(!released(&w, Some(&rec(Some(status), None, None))));
+    }
+}
 
 const NOW: f64 = 1_000_000.0;
 

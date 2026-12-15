@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent::session_workspace;
+use crate::agent::{launch_argv, session_workspace, Role};
 use crate::cmd::event_pub;
+use crate::jj::{is_commit_id, Jj};
 use crate::kv::nats_url;
 use crate::record::{now, Queued, Record, Records, ResultKind};
 use crate::systemd::Systemd;
@@ -324,23 +325,16 @@ pub(crate) fn usage_event(line: &str) -> Option<Value> {
 fn run_claude(
     name: &str,
     workspace: &str,
-    resume: Option<&str>,
-    ask_permissions: bool,
+    record: &Record,
     input: String,
 ) -> (Result<(Value, u64), String>, Option<String>) {
-    let mut cmd = Command::new("direnv");
-    cmd.args(["exec", ".", "claude", "-p"]);
-    if let Some(id) = resume {
+    let argv = launch_argv(&Role::of(record), true, record.ask_permissions);
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    if let Some(id) = &record.claude_session {
         cmd.args(["--resume", id]);
     }
-    cmd.args(["--output-format", "stream-json", "--verbose"]);
-    if ask_permissions {
-        cmd.args(["--permission-prompts", "none"]);
-    } else {
-        cmd.args(["--permission-mode", "bypassPermissions"]);
-    }
-    cmd.args(["--disallowedTools", "AskUserQuestion"])
-        .current_dir(workspace)
+    cmd.current_dir(workspace)
         .env("AGENT_SESSION", name)
         .env("AGENT_HEADLESS", "1")
         .env("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0")
@@ -463,10 +457,22 @@ fn run_claude(
     (outcome, session)
 }
 
-fn prepare(records: &Records, name: &str) -> Result<(String, Option<String>), String> {
+fn prepare(records: &Records, name: &str) -> Result<(String, Record), String> {
     let workspace = session_workspace(name)?;
-    let resume = records.read(name)?.and_then(|r| r.claude_session);
-    Ok((workspace, resume))
+    let record = records
+        .read(name)?
+        .ok_or_else(|| format!("no session record {name}"))?;
+    Ok((workspace, record))
+}
+
+fn read_head(workspace: &str) -> Result<String, String> {
+    let out = Jj::in_dir(workspace).query(&["log", "--no-graph", "-r", "@", "-T", "commit_id"])?;
+    let head = out.trim();
+    if is_commit_id(head) {
+        Ok(head.to_string())
+    } else {
+        Err(format!("not a commit id: {head}"))
+    }
 }
 
 fn idle_at(record: &Record, seq: u64, nothing_queued: bool) -> bool {
@@ -479,12 +485,10 @@ fn idle_at(record: &Record, seq: u64, nothing_queued: bool) -> bool {
 fn compact_session(records: &Records, name: &str, seq: u64) -> Result<(), String> {
     let nothing_queued = records.queued(name)?.is_empty();
     let mut idle = false;
-    let mut ask_permissions = false;
     let mut status = None;
     let mut status_at = None;
     records.update(name, |r| {
         idle = idle_at(r, seq, nothing_queued);
-        ask_permissions = r.ask_permissions;
         if idle {
             r.turn_base = Some(seq);
             status = r.status.clone();
@@ -496,13 +500,9 @@ fn compact_session(records: &Records, name: &str, seq: u64) -> Result<(), String
         return Ok(());
     }
     let (compacted, session) = match prepare(records, name) {
-        Ok((workspace, resume)) => run_claude(
-            name,
-            &workspace,
-            resume.as_deref(),
-            ask_permissions,
-            COMPACT_INSTRUCTIONS.to_string(),
-        ),
+        Ok((workspace, record)) => {
+            run_claude(name, &workspace, &record, COMPACT_INSTRUCTIONS.to_string())
+        }
         Err(e) => (Err(e), None),
     };
     records.update(name, |r| {
@@ -530,7 +530,6 @@ enum TurnEnd {
 fn run_turn(
     records: &Records,
     name: &str,
-    ask_permissions: bool,
     Turn { base, claimed }: Turn,
 ) -> Result<TurnEnd, String> {
     let input = claimed
@@ -538,14 +537,25 @@ fn run_turn(
         .map(|q| q.text.as_str())
         .collect::<Vec<_>>()
         .join("\n\n");
+    let mut head = None;
     let (kind, text, tokens, session) = match prepare(records, name) {
-        Ok((workspace, resume)) => {
-            match run_claude(name, &workspace, resume.as_deref(), ask_permissions, input) {
-                (Ok((event, tokens)), session) => {
-                    (ResultKind::Result, result_text(&event), tokens, session)
-                }
-                (Err(text), session) => (ResultKind::Died, text, 0, session),
+        Ok((workspace, record)) => {
+            let (outcome, session) = run_claude(name, &workspace, &record, input);
+            let (kind, mut text, tokens) = match outcome {
+                Ok((event, tokens)) => (ResultKind::Result, result_text(&event), tokens),
+                Err(text) => (ResultKind::Died, text, 0),
+            };
+            // The coder has no Bash to report its own head, so the runner records it.
+            if matches!(Role::of(&record), Role::Worker(_)) {
+                head = Some(match read_head(&workspace) {
+                    Ok(commit) => Some(commit),
+                    Err(e) => {
+                        text.push_str(&format!("\n\njw: could not read the head: {e}"));
+                        None
+                    }
+                });
             }
+            (kind, text, tokens, session)
         }
         Err(e) => (
             ResultKind::Died,
@@ -560,6 +570,9 @@ fn run_turn(
         }
         if session.is_some() {
             r.claude_session = session.clone();
+        }
+        if let Some(head) = &head {
+            r.head = head.clone();
         }
         if r.status.as_deref() != Some("done") {
             r.status = Some("idle".to_string());
@@ -592,10 +605,9 @@ fn run_turn(
 
 pub fn cmd_worker_turn(name: &str, compact: Option<u64>) -> Result<(), String> {
     let records = Records::open()?;
-    let Some(record) = records.read(name)?.filter(|r| r.headless) else {
+    if !records.read(name)?.is_some_and(|r| r.headless) {
         return Err(format!("{name} is not a headless worker"));
-    };
-    let ask_permissions = record.ask_permissions;
+    }
     unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
     if let Some(seq) = compact {
         if let Err(e) = compact_session(&records, name, seq) {
@@ -604,7 +616,7 @@ pub fn cmd_worker_turn(name: &str, compact: Option<u64>) -> Result<(), String> {
     }
     let mut context = None;
     while let Some(turn) = open_turn(&records, name)? {
-        context = match run_turn(&records, name, ask_permissions, turn)? {
+        context = match run_turn(&records, name, turn)? {
             TurnEnd::Result(tokens) => Some(tokens),
             TurnEnd::Dropped => None,
             TurnEnd::Died => return Ok(()),

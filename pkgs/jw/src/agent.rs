@@ -35,13 +35,12 @@ pub fn sh_quote(word: &str) -> String {
 }
 
 fn agent_env() -> BTreeMap<String, String> {
-    const DROP: [&str; 8] = [
+    const DROP: [&str; 7] = [
         "CLAUDECODE",
         "CLAUDE_CONFIG_DIR",
         "CLAUDE_PID",
         "CLAUDE_EFFORT",
         "AI_AGENT",
-        "CLAUDE_WORKSPACE_BASE",
         "AGENT_SESSION",
         "AGENT_HEADLESS",
     ];
@@ -96,11 +95,41 @@ fn default_repo(task: &str) -> Result<Repo, String> {
     repos::resolve(&picked, false)
 }
 
+fn valid_agent(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
+    if let Some(agent) = &a.agent {
+        if !valid_agent(agent) {
+            return Err(format!("invalid agent name: '{agent}'"));
+        }
+        if a.interactive {
+            return Err("--agent: workers are headless".to_string());
+        }
+    } else if a.ask_permissions {
+        return Err("--ask-permissions: only with --agent".to_string());
+    }
     let interactive = a.interactive;
     let ask_permissions = a.ask_permissions;
-    let reports_to = a
-        .reports_to
+    let agent = a.agent.as_deref();
+    let supervisor = a.reports_to.or_else(|| {
+        agent.and_then(|_| {
+            env::var("AGENT_SESSION")
+                .ok()
+                .filter(|name| !name.is_empty())
+        })
+    });
+    if agent.is_some() && supervisor.is_none() {
+        return Err("--agent: needs --reports-to or a jw session".to_string());
+    }
+    if agent.is_some() && (a.revision.is_none() || cwd_clone().is_none()) {
+        return Err("--agent: run it in a clone of the repo with -r <change>".to_string());
+    }
+    let reports_to = supervisor
         .map(|name| {
             let name = session_name(Some(&name))?;
             match Records::open()?.read(&name)? {
@@ -135,11 +164,13 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
                             | "-d"
                             | "--detach"
                             | "--reports-to"
+                            | "--agent"
                             | "--task"
                             | "--interactive"
                             | "--ask-permissions"
                     ) || opt.starts_with("--revision=")
                         || opt.starts_with("--reports-to=")
+                        || opt.starts_with("--agent=")
                         || opt.starts_with("--task=") =>
                 {
                     return Err("options go before the repo".to_string());
@@ -157,6 +188,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
             prompt,
             supervisor,
             a.task.as_deref(),
+            agent,
             ask_permissions,
         ),
         None => start_agent(
@@ -166,7 +198,6 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
             prompt,
             reports_to.as_deref(),
             a.task.as_deref(),
-            ask_permissions,
         ),
     }
 }
@@ -263,6 +294,7 @@ fn start_headless(
     prompt: &[String],
     reports_to: &str,
     task: Option<&str>,
+    agent: Option<&str>,
     ask_permissions: bool,
 ) -> Result<(), String> {
     let text = prompt.join(" ");
@@ -270,6 +302,9 @@ fn start_headless(
         return Err("a headless session needs a prompt".to_string());
     }
     let plan = make_plan(repo, revision)?;
+    if agent.is_some() && plan.from.is_none() {
+        return Err("--agent: run it in a clone of the repo with -r <change>".to_string());
+    }
     let records = Records::open()?;
     let root = sessions_root()?;
     let name = {
@@ -281,6 +316,7 @@ fn start_headless(
     let path = root.join(&name);
     let made = Record {
         workspace: Some(path.to_string_lossy().into_owned()),
+        agent: agent.map(str::to_string),
         ..make_clone(&plan, &path)?
     };
     records
@@ -315,7 +351,6 @@ fn start_agent(
     prompt: &[String],
     reports_to: Option<&str>,
     task: Option<&str>,
-    ask_permissions: bool,
 ) -> Result<(), String> {
     let plan = make_plan(repo, revision)?;
     let text = prompt.join(" ");
@@ -333,8 +368,7 @@ fn start_agent(
         task,
         Place::Clone(&plan),
         Naming::New,
-        false,
-        ask_permissions,
+        &Role::Coordinator,
     )
 }
 
@@ -374,16 +408,55 @@ fn fresh_name(in_use: impl Fn(&str) -> Result<bool, String>) -> Result<String, S
     Ok(name)
 }
 
-fn claude_argv(mate: bool, ask_permissions: bool, args: &[&str]) -> Vec<String> {
-    let mut argv = vec![if mate { "claude-mate" } else { "claude" }.to_string()];
-    if !mate && !ask_permissions {
+pub(crate) enum Role<'a> {
+    Mate,
+    Coordinator,
+    Worker(&'a str),
+}
+
+impl<'a> Role<'a> {
+    pub(crate) fn of(record: &'a Record) -> Role<'a> {
+        if record.kind.as_deref() == Some(MATE_KIND) {
+            Role::Mate
+        } else if let Some(agent) = &record.agent {
+            Role::Worker(agent)
+        } else {
+            Role::Coordinator
+        }
+    }
+}
+
+pub(crate) fn launch_argv(role: &Role, headless: bool, ask_permissions: bool) -> Vec<String> {
+    let mut argv: Vec<&str> = match role {
+        Role::Worker(_) => vec!["direnv", "exec", ".", "claude"],
+        Role::Coordinator => vec!["claude"],
+        Role::Mate => vec!["claude-mate"],
+    };
+    if headless {
         argv.extend([
-            "--permission-mode".to_string(),
-            "bypassPermissions".to_string(),
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--disallowedTools",
+            "AskUserQuestion",
         ]);
     }
-    argv.extend(args.iter().map(|a| a.to_string()));
-    argv
+    match role {
+        Role::Worker(agent) => {
+            argv.extend(["--agent", *agent]);
+            if !ask_permissions {
+                argv.extend(["--permission-mode", "bypassPermissions"]);
+            } else if headless {
+                argv.extend(["--permission-prompts", "none"]);
+            }
+        }
+        Role::Coordinator => {
+            argv.extend(["--permission-mode", "dontAsk", "--setting-sources", "user"]);
+        }
+        Role::Mate => {}
+    }
+    argv.into_iter().map(str::to_string).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -396,8 +469,7 @@ fn launch(
     task: Option<&str>,
     place_dir: Place,
     naming: Naming,
-    mate: bool,
-    ask_permissions: bool,
+    role: &Role,
 ) -> Result<(), String> {
     let rundir = runtime_dir();
     let records = Records::open()?;
@@ -452,24 +524,21 @@ fn launch(
             },
             _ => task_record(text, made, reports_to, task),
         };
+        let mate = matches!(role, Role::Mate);
         if mate {
             fields.kind = Some(MATE_KIND.to_string());
         }
         let recorded = records.update(&name, |r| {
             r.merge(fields.clone());
             r.clear_marks();
-            r.ask_permissions = ask_permissions;
             true
         });
         if let Err(e) = recorded {
             eprintln!("jw: {}", write_error(&e));
         }
-        let job = write_job(
-            &rundir,
-            &name,
-            &dir,
-            &claude_argv(mate, ask_permissions, args),
-        )?;
+        let mut argv = launch_argv(role, false, false);
+        argv.extend(args.iter().map(|a| a.to_string()));
+        let job = write_job(&rundir, &name, &dir, &argv)?;
         let started = Shpool.start(&name, &dir, &job, (!mate).then_some("1d"));
         if !matches!(started, Ok(true)) {
             let _ = fs::remove_file(&job);
@@ -535,7 +604,7 @@ fn write_job(rundir: &str, name: &str, dir: &str, argv: &[String]) -> Result<Str
     lines.push(r#"rm -f -- "$0""#.to_string());
     lines.push(format!("cd -- {} || exit 1", sh_quote(dir)));
     let words: Vec<String> = argv.iter().map(|w| sh_quote(w)).collect();
-    lines.push(format!("exec direnv exec . {}", words.join(" ")));
+    lines.push(format!("exec {}", words.join(" ")));
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -760,11 +829,8 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         name, id, title, ..
     } = row;
     let record = Records::open()?.read(&name)?;
-    let mate = record
-        .as_ref()
-        .is_some_and(|r| r.kind.as_deref() == Some(MATE_KIND));
-    let ask_permissions = record.as_ref().is_some_and(|r| r.ask_permissions);
-    let url = record.and_then(|r| r.repo);
+    let role = record.as_ref().map_or(Role::Coordinator, Role::of);
+    let url = record.as_ref().and_then(|r| r.repo.clone());
     let place = url
         .as_deref()
         .and_then(repo_name)
@@ -784,8 +850,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         None,
         place_dir,
         Naming::Resume(&name),
-        mate,
-        ask_permissions,
+        &role,
     )
 }
 
@@ -824,8 +889,7 @@ pub fn cmd_mate() -> Result<(), String> {
         None,
         Place::Existing(dir),
         Naming::New,
-        true,
-        false,
+        &Role::Mate,
     )
 }
 

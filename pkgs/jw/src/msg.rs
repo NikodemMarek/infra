@@ -7,8 +7,7 @@ use std::time::{Duration, Instant};
 use crate::procs::{live_claudes, Claude};
 use crate::record::Records;
 use crate::worker::{self, Delivery};
-use crate::workspace::{basename, dirname};
-use crate::worktree::has_agents_suffix;
+use crate::workspace::basename;
 use crate::MsgArgs;
 
 const MSG_WAIT: Duration = Duration::from_secs(10);
@@ -20,10 +19,6 @@ fn sender() -> String {
         .filter(|name| !name.is_empty())
     {
         return name;
-    }
-    let project = env::var("CLAUDE_PROJECT_DIR").unwrap_or_default();
-    if has_agents_suffix(dirname(&project)) {
-        return basename(&project).to_string();
     }
     if env::var_os("CLAUDECODE").is_none() {
         "user".to_string()

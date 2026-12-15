@@ -531,6 +531,7 @@ fn check_mrs(name: &str, r: &Record) -> Option<Polled> {
 
 fn poll_record(name: &str, r: &Record) {
     if r.mrs.is_empty()
+        || r.agent.is_some()
         || r.status.as_deref() == Some("done")
         || r.reaped.is_some()
         || r.notified.is_some()

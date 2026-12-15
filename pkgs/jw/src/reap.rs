@@ -15,7 +15,6 @@ use crate::workspace::{
     ask_lost, clone_names, confirm, fetch, owned_name, realpath, recent, session_dir,
     sessions_root, untracked_work,
 };
-use crate::worktree;
 use crate::{PruneArgs, ReapArgs};
 
 const IDLE_LIMIT: f64 = 4.0 * 3600.0;
@@ -26,6 +25,20 @@ const ORPHAN_EVERY: Duration = Duration::from_secs(24 * 3600);
 const REAP_DEADLINE: Duration = Duration::from_secs(600);
 
 type Stopped = (String, String);
+
+pub(crate) fn released(worker: &Record, supervisor: Option<&Record>) -> bool {
+    worker.taken.is_some()
+        || supervisor.is_none_or(|s| s.status.as_deref() == Some("done") || s.reaped.is_some())
+}
+
+fn released_worker(records: &[(String, Record)], r: &Record) -> bool {
+    let supervisor = r
+        .reports_to
+        .as_deref()
+        .and_then(|name| records.iter().find(|(n, _)| n == name))
+        .map(|(_, s)| s);
+    r.agent.is_some() && released(r, supervisor)
+}
 
 struct Kept {
     error: String,
@@ -238,10 +251,25 @@ fn kept_sessions(records: &[(String, Record)]) -> HashSet<String> {
     records
         .iter()
         .filter(|(_, r)| {
-            r.long_lived() && r.reaped.is_none() && r.status.as_deref() != Some("done")
+            r.long_lived()
+                && r.reaped.is_none()
+                && r.status.as_deref() != Some("done")
+                && !released_worker(records, r)
         })
         .map(|(name, _)| name.clone())
         .collect()
+}
+
+// Worker clones are untrusted: only `reap_worker` touches them, and it never runs jj there.
+fn not_candidates(records: &[(String, Record)]) -> HashSet<String> {
+    let mut names = kept_sessions(records);
+    names.extend(
+        records
+            .iter()
+            .filter(|(_, r)| r.agent.is_some())
+            .map(|(name, _)| name.clone()),
+    );
+    names
 }
 
 fn live_workspaces(records: &[(String, Record)]) -> HashSet<PathBuf> {
@@ -264,14 +292,18 @@ struct Candidate {
     loads: bool,
 }
 
-fn candidates(kept: &HashSet<String>, skip: &HashSet<PathBuf>, age: Duration) -> Vec<Candidate> {
+fn candidates(
+    excluded: &HashSet<String>,
+    skip: &HashSet<PathBuf>,
+    age: Duration,
+) -> Vec<Candidate> {
     let Ok(root) = sessions_root() else {
         return vec![];
     };
     let mut found = vec![];
     for name in clone_names() {
         let dir = root.join(&name).to_string_lossy().into_owned();
-        if kept.contains(&name) || skip.contains(&realpath(&dir)) || recent(&dir, age) {
+        if excluded.contains(&name) || skip.contains(&realpath(&dir)) || recent(&dir, age) {
             continue;
         }
         found.push(Candidate {
@@ -295,7 +327,7 @@ pub fn cmd_prune(a: PruneArgs) -> Result<(), String> {
     let records = Records::open()?.load_all()?;
     let live = live_workspaces(&records);
     let mut broken: Vec<Candidate> = vec![];
-    for c in candidates(&kept_sessions(&records), &HashSet::new(), PRUNE_AGE) {
+    for c in candidates(&not_candidates(&records), &HashSet::new(), PRUNE_AGE) {
         if !c.loads && !in_use(&c.dir, &HashSet::new()) {
             broken.push(c);
             continue;
@@ -364,34 +396,6 @@ fn mark_record(name: &str, mut mark: impl FnMut(&mut Record)) {
     }
 }
 
-fn drop_worktrees(worktrees: &[String], workspaces: &HashMap<PathBuf, String>, deadline: Instant) {
-    for d in worktrees {
-        if !Path::new(d).is_absolute() || !Path::new(d).exists() {
-            continue;
-        }
-        if let Some(owner) = workspaces.get(&realpath(d)) {
-            println!("kept {d}: workspace of session {owner}");
-        } else if in_use(d, &HashSet::new()) {
-            println!("kept {d}: in use by other processes");
-        } else {
-            if Instant::now() >= deadline {
-                println!("kept {d}: out of time");
-                continue;
-            }
-            drop_worktree(d);
-        }
-    }
-}
-
-fn drop_worktree(d: &str) {
-    let why = worktree::drop(d);
-    if Path::new(d).exists() {
-        println!("kept {d}: {}", why.as_deref().unwrap_or("holds work"));
-    } else {
-        println!("removed {d}");
-    }
-}
-
 fn removal(dry_run: bool) -> &'static str {
     if dry_run {
         "would remove"
@@ -406,19 +410,45 @@ struct Run {
     seen: HashSet<String>,
 }
 
+fn reap_worker(name: &str, r: &Record, now: f64, run: &mut Run) -> Option<String> {
+    let path = session_dir(name, r);
+    if let Some(path) = path.as_deref() {
+        if in_use(path, &HashSet::new()) {
+            println!("kept {path}: in use by other processes");
+            return Some(path.to_string());
+        }
+        if !run.dry_run {
+            if let Err(e) = fs::remove_dir_all(path) {
+                println!("kept {path}: {e}");
+                return Some(path.to_string());
+            }
+        }
+        println!("{} {name}", removal(run.dry_run));
+    }
+    if !run.dry_run {
+        mark_record(name, |r| r.reaped = Some(now));
+    }
+    path
+}
+
 fn reap_record(
     name: &str,
     r: &Record,
     now: f64,
-    workspaces: &HashMap<PathBuf, String>,
+    records: &[(String, Record)],
     run: &mut Run,
 ) -> Option<String> {
     let done = r.status.as_deref() == Some("done");
-    if !owned_name(name) {
+    if !owned_name(name) || r.reaped.is_some() {
         return None;
     }
+    if r.agent.is_some() {
+        return released_worker(records, r)
+            .then(|| reap_worker(name, r, now, run))
+            .flatten();
+    }
     let path = session_dir(name, r)?;
-    if r.reaped.is_some() || !(done || !r.mrs.is_empty()) {
+    if !(done || !r.mrs.is_empty()) {
         return None;
     }
     let removed = format!("{} {name}", removal(run.dry_run));
@@ -431,7 +461,6 @@ fn reap_record(
                 Ok(killed) => report_stopped(&killed, &path, &mut run.seen),
                 Err(_) => return Some(path),
             }
-            drop_worktrees(&r.worktrees, workspaces, run.deadline);
         }
         match retire(name, true, FINISHED_IDLE, false, run.dry_run) {
             Ok(killed) => {
@@ -493,8 +522,8 @@ fn stamp_orphans() {
     }
 }
 
-fn reap_orphans(skip: &HashSet<PathBuf>, kept: &HashSet<String>, run: &mut Run) -> bool {
-    for c in candidates(kept, skip, ORPHAN_AGE) {
+fn reap_orphans(skip: &HashSet<PathBuf>, excluded: &HashSet<String>, run: &mut Run) -> bool {
+    for c in candidates(excluded, skip, ORPHAN_AGE) {
         if !c.loads {
             continue;
         }
@@ -589,16 +618,6 @@ pub fn cmd_reap(a: ReapArgs) -> Result<(), String> {
     let started = now();
     let store = Records::open()?;
     let records = store.load_all()?;
-    let workspaces: HashMap<PathBuf, String> = records
-        .iter()
-        .filter_map(|(name, r)| {
-            let ws = r
-                .workspace
-                .as_deref()
-                .filter(|w| Path::new(w).is_absolute())?;
-            Some((realpath(ws), name.clone()))
-        })
-        .collect();
     let kept = kept_sessions(&records);
     let mut run = Run {
         dry_run: a.dry_run,
@@ -615,12 +634,12 @@ pub fn cmd_reap(a: ReapArgs) -> Result<(), String> {
             break;
         }
         if !kept.contains(name) {
-            let examined = reap_record(name, record, started, &workspaces, &mut run);
+            let examined = reap_record(name, record, started, &records, &mut run);
             skip.extend(examined.map(realpath));
         }
     }
     if a.dry_run || orphans_due() {
-        let finished = reap_orphans(&skip, &kept, &mut run);
+        let finished = reap_orphans(&skip, &not_candidates(&records), &mut run);
         if finished && !a.dry_run {
             stamp_orphans();
         }

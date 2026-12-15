@@ -11,28 +11,16 @@ pub fn is_commit_id(s: &str) -> bool {
 
 pub struct Jj {
     dir: Option<String>,
-    repo: Option<String>,
 }
 
 impl Jj {
     pub fn here() -> Jj {
-        Jj {
-            dir: None,
-            repo: None,
-        }
+        Jj { dir: None }
     }
 
     pub fn in_dir(dir: &str) -> Jj {
         Jj {
             dir: Some(dir.to_string()),
-            repo: None,
-        }
-    }
-
-    pub fn repo(path: &str) -> Jj {
-        Jj {
-            dir: None,
-            repo: Some(path.to_string()),
         }
     }
 
@@ -40,9 +28,6 @@ impl Jj {
         let mut cmd = Command::new("jj");
         if let Some(dir) = &self.dir {
             cmd.current_dir(dir);
-        }
-        if let Some(repo) = &self.repo {
-            cmd.args(["-R", repo]);
         }
         cmd
     }
@@ -60,7 +45,7 @@ impl Jj {
             .output()
             .map_err(|e| format!("jj: {e}"))?;
         if !out.status.success() {
-            let place = self.repo.as_deref().or(self.dir.as_deref()).unwrap_or(".");
+            let place = self.dir.as_deref().unwrap_or(".");
             return Err(format!(
                 "`jj {}` in {place}: {}",
                 args.join(" "),

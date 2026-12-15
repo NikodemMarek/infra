@@ -30,21 +30,6 @@ fn matches_registry_name() {
 }
 
 #[test]
-fn matches_cwd_basename() {
-    let c = vec![claude(
-        1,
-        "/home/u/r.agents/w1",
-        None,
-        Some("other"),
-        Some("/s/1"),
-    )];
-    assert_eq!(
-        message_sessions(c, "w1"),
-        vec![(1, "other".to_string(), "/s/1".to_string())]
-    );
-}
-
-#[test]
 fn matches_agent_and_labels_with_agent_when_name_empty_or_absent() {
     let c = vec![
         claude(1, "/w/a", Some("jw-1"), Some(""), Some("/s/1")),

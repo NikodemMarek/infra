@@ -80,7 +80,7 @@ fn clone(parent: &str, name: &str, url: &str) -> Result<(), String> {
         .map(|_| ())
 }
 
-// Pinned to the destination's fresh git dir, so the repo config of jw's cwd (insteadOf,
+// Pinned to the receiving git dir, so the repo config of jw's cwd (insteadOf,
 // protocol.ext.allow) never applies.
 fn git(git_dir: &str) -> Command {
     let mut cmd = Command::new("git");
@@ -110,9 +110,33 @@ fn remote_bookmarks(git_dir: &str, source: &str) -> Result<BTreeMap<String, Stri
     Ok(found)
 }
 
-// A fetch into a fresh repo, not `git clone <path>`: that hardlinks the objects, and a
-// sandbox running as the same uid could rewrite a shared inode in place. Only upload-pack
-// runs in the source, so none of the source's git config (fsmonitor, hooks) runs here.
+pub fn git_run(git_dir: &str, args: &[&str]) -> Result<String, String> {
+    run(
+        git(git_dir).args(args),
+        &format!("git {}", args.join(" ")),
+        None,
+    )
+}
+
+// A fetch, not `git clone <path>`: that hardlinks the objects, and a sandbox running as the
+// same uid could rewrite a shared inode in place. Only upload-pack runs in the source, so
+// none of the source's git config (fsmonitor, hooks) runs here.
+pub fn fetch_refs(git_dir: &str, source: &str, refspecs: String) -> Result<(), String> {
+    run(
+        git(git_dir).args([
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--stdin",
+            "--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack",
+            source,
+        ]),
+        &format!("git fetch from {source}"),
+        Some(refspecs),
+    )
+    .map(|_| ())
+}
+
 fn copy(parent: &str, name: &str, url: &str, source: &str, sha: &str) -> Result<(), String> {
     if !is_commit_id(sha) {
         return Err(format!("not a commit id: {sha}"));
@@ -131,25 +155,10 @@ fn copy(parent: &str, name: &str, url: &str, source: &str, sha: &str) -> Result<
     for (bookmark, target) in &bookmarks {
         refspecs.push_str(&format!("+{target}:refs/remotes/origin/{bookmark}\n"));
     }
-    run(
-        git(&git_dir).args([
-            "fetch",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--stdin",
-            "--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack",
-            source,
-        ]),
-        &format!("git fetch from {source}"),
-        Some(refspecs),
-    )?;
+    fetch_refs(&git_dir, source, refspecs)?;
     jj.query(&["git", "import"])?;
     jj.query(&["new", sha])?;
-    run(
-        git(&git_dir).args(["update-ref", "-d", &start_ref]),
-        "git update-ref",
-        None,
-    )?;
+    git_run(&git_dir, &["update-ref", "-d", &start_ref])?;
     jj.query(&[
         "--config",
         "git.abandon-unreachable-commits=false",

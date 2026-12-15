@@ -16,7 +16,7 @@ nix build .#claude                                # build it (from the repo root
 
 `@dataDir@`, `@sessionsDir@`, `@knowledgeFile@` and `@knowledgeDir@` (its directory) in the markdown files and the settings are substituted at build time. `knowledgeFile` (default `$dataDir/knowledge.md`) is the cross-repo knowledge file `CLAUDE.md` imports: edits are allowed without asking.
 
-The wrapper takes `claude-hooks`, `claude-statusline`, `forge` and `jj-upload` from the package set (`callPackage`) and puts them on its `PATH`, so overriding any of them propagates into `claude`. `jw`, `jj` and `git`, which the workspace hooks (`jw hook`) need, and `plan-review` (for the `visual-plan` skill) go at the end of `PATH`, so the host's own win. Its default skills come from `agent-skills` the same way. `pkgs/default.nix` passes `null` for `instructions`, `agents`, `skills` and `settings` so that callPackage never injects a same-named package and the bundled defaults are used.
+The wrapper takes `claude-hooks`, `claude-statusline`, `forge` and `jj-upload` from the package set (`callPackage`) and puts them on its `PATH`, so overriding any of them propagates into `claude`. `jw`, `jj` and `git`, which coordinators call, and `plan-review` (for the `visual-plan` skill) go at the end of `PATH`, so the host's own win. Its default skills come from `agent-skills` the same way. `pkgs/default.nix` passes `null` for `instructions`, `agents`, `skills` and `settings` so that callPackage never injects a same-named package and the bundled defaults are used.
 
 ## Using it in this flake
 
@@ -93,11 +93,18 @@ On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`
   ...                sessions, credentials, etc. (claude's own state)
 ```
 
-`.claude.json` (claude's own state) gets `hasCompletedOnboarding`, `hasSeenAutoDefaultNotice` and `projects.<path>.hasTrustDialogAccepted` for `sessionsDir` (default `$HOME/sessions`) added when missing, so a fresh data dir skips the first-run screens (theme picker, security notes, terminal setup), the auto mode notice and the trust prompt there; existing values are kept. Claude stops the trust lookup at the repo root, so the jj repo claude is launched in (and the main repo of a `w-*` workspace) is trusted on its own when it is below `sessionsDir`. Log in with `/login`.
+`.claude.json` (claude's own state) gets `hasCompletedOnboarding`, `hasSeenAutoDefaultNotice` and `projects.<path>.hasTrustDialogAccepted` for `sessionsDir` (default `$HOME/sessions`) added when missing, so a fresh data dir skips the first-run screens (theme picker, security notes, terminal setup), the auto mode notice and the trust prompt there; existing values are kept. Claude stops the trust lookup at the repo root, so the jj repo claude is launched in is trusted on its own when it is below `sessionsDir`. Log in with `/login`.
 
 Managed entries are symlinks refreshed on every launch; stale ones from older builds are pruned. Real files or foreign symlinks are never overwritten (a warning is printed), except `settings.json`, which is moved to `backups/` first.
 
 `dataDir` is shell-expanded at runtime and must start with `$HOME/` (checked at build time; the markdown prose shows it as `~/...`). Variants (e.g. different `extend` results) sharing one `dataDir` re-link each other's entries on every launch; give a variant its own `dataDir` to run them side by side.
+
+## Coordinators and workers
+
+`jw` starts every session in one of these roles (the launch command is in `pkgs/jw`, see its README); a plain `claude` keeps the defaults (`defaultMode = "auto"`, all settings sources, no workers).
+
+- Coordinator (a session without `--agent`): `claude --permission-mode dontAsk --setting-sources user`, without direnv. Only the allow list in `permissions.nix` runs and anything else is denied without a prompt (Claude Code also denies loops, redirects and shell variables other than `$HOME`, so a SessionStart hook prints the session name for it to use literally). Edit/Write reach only the clone, `/tmp` and the knowledge file. `--setting-sources user` leaves out the project's hooks, `.claude/agents`, `.claude/skills`, `.mcp.json` and `CLAUDE.md`, so `CLAUDE.md` tells it to read the repo's root `AGENTS.md` first. It runs no builds or tests: it uses the subagents `explorer`, `architect`, `critic` and `reviewer`, and `Agent(coder|tester|verifier)` is denied.
+- Worker (`--agent coder|tester|verifier`): `direnv exec . claude --agent NAME --permission-mode bypassPermissions`. The agent's tools, prompt and hooks apply to the main thread (the write and Bash guards fire in bypass mode too) and the deny rules of `permissions.nix` still apply. A coordinator starts it in its own clone with `jw agent --agent NAME -r <change> -- <brief>` and takes the result with `jw session take`.
 
 ## First mate
 
@@ -111,13 +118,12 @@ The same package also installs `bin/claude-mate`, the entry point of the first m
   skills/bearings    -> /nix/store/...-claude-mate-config/skills/bearings
   sessions           -> <dataDir>/sessions
   projects           -> <dataDir>/projects
-  jj-agents          -> <dataDir>/jj-agents
 ```
 
-- The settings are the coordinator's without `enabledPlugins` and `permissions`, plus `mate/settings.nix`: an allow list in `dontAsk` mode (bypass disabled; jw starts the mate without `--permission-mode`), so anything not listed is denied without a prompt: `jw`, `tm`, `plan-review list` and `plan-review ask` (the one standing questions page, `--remove` and `--list` included), `curl -s` of the dashboard snapshot (for `/bearings`), `systemctl --user` list-timers/status/is-active, read-only jj/glab/gh/forge status, `cd` and plain reads, and Edit/Write only to `knowledgeFile` and under `~/.local/state/mate` (the `/afk` file). Claude Code also denies loops, redirects to files and shell variables other than `$HOME` there, so a SessionStart hook prints the session name for the mate to use literally. It has no agents and only the skills in `mate/skills/`.
-- `sessions`, `projects` and `jj-agents` are links into the coordinator's `dataDir`, so both roles share one session registry and one transcript store (jw reads them from there). A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
+- The settings are the coordinator's without `enabledPlugins` and `permissions`, plus `mate/settings.nix`: an allow list in `dontAsk` mode (bypass disabled; jw starts the mate without `--permission-mode`), so anything not listed is denied without a prompt: `jw`, `tm`, `plan-review list` and `plan-review ask` (the one standing questions page, `--remove` and `--list` included), `curl -s` of the dashboard snapshot (for `/bearings`), `systemctl --user` list-timers/status/is-active, read-only jj/glab/gh/forge status, `cd` and plain reads, and Edit/Write only to `knowledgeFile` and under `~/.local/state/mate` (the `/afk` file). Claude Code also denies loops, redirects to files and shell variables other than `$HOME` there, so the SessionStart hook from `settings.nix` prints the session name for the mate to use literally. It has no agents and only the skills in `mate/skills/`.
+- `sessions` and `projects` are links into the coordinator's `dataDir`, so both roles share one session registry and one transcript store (jw reads them from there). A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
 - The login is not linked: the mate has its own claude.ai login in `<mateDataDir>/.credentials.json` (claude replaces that file on every token refresh, so sharing it would log the coordinators out), and Remote Control refuses a `setup-token` login. Log in once with `claude-mate auth login`, or `/login` in the mate. Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=<mateDataDir> claude`): it swaps the mate's settings, agents and skills for the coordinators', and `claude-mate` won't swap them back.
-- The launch uses the same workspace logic as `claude`.
+- The launch uses the same project-dir logic as `claude`.
 
 ## Headless runs
 

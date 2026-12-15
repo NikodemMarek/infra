@@ -20,6 +20,15 @@
   hooks = {
     SessionStart = [
       {
+        hooks = [
+          {
+            type = "command";
+            command = "echo \"Your session name (AGENT_SESSION): $AGENT_SESSION\"";
+            timeout = 10;
+          }
+        ];
+      }
+      {
         matcher = "compact";
         hooks = [
           {
@@ -103,39 +112,6 @@
             type = "command";
             command = "claude-status-hook busy || true";
             timeout = 10;
-          }
-        ];
-      }
-    ];
-    WorktreeCreate = [
-      {
-        hooks = [
-          {
-            type = "command";
-            command = "jw hook create";
-            timeout = 120;
-          }
-        ];
-      }
-    ];
-    WorktreeRemove = [
-      {
-        hooks = [
-          {
-            type = "command";
-            command = "jw hook remove";
-            timeout = 180;
-          }
-        ];
-      }
-    ];
-    SubagentStop = [
-      {
-        hooks = [
-          {
-            type = "command";
-            command = "jw hook stop || true";
-            timeout = 180;
           }
         ];
       }
