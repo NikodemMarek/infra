@@ -16,11 +16,28 @@ writeShellApplication {
   text = ''
     state_dir=''${STATE_DIRECTORY:?STATE_DIRECTORY is not set}
 
-    for host in "$@"; do
+    excluded=()
+    hosts=()
+    while (($#)); do
+      case $1 in
+        --exclude)
+          excluded+=("''${2:?--exclude needs a project}")
+          shift 2
+          ;;
+        *)
+          hosts+=("$1")
+          shift
+          ;;
+      esac
+    done
+    excluded_json=$(jq -nc '$ARGS.positional' --args "''${excluded[@]}")
+
+    for host in "''${hosts[@]}"; do
       if ! list=$(forge pr requested --host "$host" </dev/null); then
         echo "review-requests: cannot list $host" >&2
         continue
       fi
+      list=$(jq -c --argjson excluded "$excluded_json" 'map(select(.project as $p | $excluded | index($p) | not))' <<<"$list")
 
       state=$state_dir/$host
       new=$(mktemp -p "$state_dir" "$host.XXXXXX")

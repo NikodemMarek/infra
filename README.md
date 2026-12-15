@@ -262,7 +262,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | Package | What it is |
 |---------|------------|
 | `jj-upload`, `forge` | stacked MRs from jj; GitLab/GitHub client |
-| `review-requests` | `review-requests HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`); timer on `yenn` |
+| `review-requests` | `review-requests [--exclude PROJECT]... HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`), skipping the excluded projects (e.g. ones a bot approves); timer on `yenn` |
 | `jw` | agent workspaces and sessions (`jw --help`); `jw review <MR url>` checks out an MR head in the workspace `r-<number>` |
 | `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS |
 | `event-handlers` | user service running `pkgs/event-handlers/handlers` |
