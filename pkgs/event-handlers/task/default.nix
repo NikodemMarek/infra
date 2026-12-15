@@ -19,32 +19,9 @@ writeShellApplication {
     repo=$(jq -r '(.repo | strings) // ""' <<<"$event")
     text=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "")' <<<"$event")
 
-    allowed=$(realpath -m -- "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/agent-task")
-    images=()
-    while IFS= read -r p; do
-      [[ "$p" == /* && -f "$p" && ! -L "$p" ]] || continue
-      real=$(realpath -e -- "$p") || continue
-      if [[ "$real" == "$allowed"/* ]]; then
-        images+=("$real")
-      fi
-    done < <(jq -r '(.images // []) | if type == "array" then .[] | strings else empty end' <<<"$event")
-
-    prompt=$text
-    if ((''${#images[@]} > 0)); then
-      block="Attached images (open each with the Read tool):"
-      for p in "''${images[@]}"; do
-        block+=$'\n'"- $p"
-      done
-      prompt=''${text:+$text$'\n\n'}$block
-    fi
-
     title=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "") | split("\n") | map(select(test("\\S"))) | (.[0] // "") | .[0:200]' <<<"$event")
     if [[ -z "$title" ]]; then
-      if ((''${#images[@]} > 0)); then
-        title="(images only)"
-      else
-        title="(no task)"
-      fi
+      title="(no task)"
     fi
 
     post() {
@@ -66,7 +43,7 @@ writeShellApplication {
       exit 0
     }
 
-    if [[ -z "$text" && ''${#images[@]} == 0 && -z "$repo" ]]; then
+    if [[ -z "$text" && -z "$repo" ]]; then
       failed "empty task"
     fi
 
@@ -74,18 +51,18 @@ writeShellApplication {
       failed "invalid repo"
     fi
 
-    if (($(printf %s "$prompt" | wc -c) > 100000)); then
+    if (($(printf %s "$text" | wc -c) > 100000)); then
       failed "task too long"
     fi
 
     args=(agent -d)
     if [[ -n "$repo" ]]; then
       args+=("$repo" --)
-    elif [[ -n "$prompt" ]]; then
+    elif [[ -n "$text" ]]; then
       args+=(--)
     fi
-    if [[ -n "$prompt" ]]; then
-      args+=("$prompt")
+    if [[ -n "$text" ]]; then
+      args+=("$text")
     fi
 
     rc=0

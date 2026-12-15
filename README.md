@@ -266,7 +266,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | `jw` | agent workspaces and sessions (`jw --help`); `jw review <MR url>` checks out an MR head in the workspace `r-<number>` |
 | `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS |
 | `event-handlers` | user service running `pkgs/event-handlers/handlers` |
-| `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture, Claude hooks, status line, skills |
+| `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | `plan-review` | HTML plan reviews in the browser |
 | `browser-bridge` | zen extension for desktop actions; its button opens an MR/PR with `jw review` |
 | `matrix-gateway`, `matrix-inbox` | Matrix bridge of the hub; signed `!host` commands on `yenn` |
@@ -314,6 +314,7 @@ flowchart LR
 | Subject | Handler | Does |
 |---------|---------|------|
 | `events.task.new` | `task` | `jw agent -d`, then `task.started` or `task.failed` |
+| `events.mate.task` | `mate-task` | message to the first mate with the task text and image paths (published by `agent-task`, the Super+C popup); a desktop notification when there is no or more than one mate |
 | `events.task.failed` | `notify-normal` | desktop notification |
 | `events.backup.>` | `notify-critical` | critical notification |
 | `events.claude.waiting`, `events.session.result` | `report` | message to the supervisor session |

@@ -91,10 +91,10 @@ writeShellApplication {
     fi
 
     if ! err=$(jq -n --arg prompt "$text" '
-          {type: "task.new"}
+          {type: "mate.task"}
           + (if $prompt == "" then {} else {prompt: $prompt} end)
           + {images: $ARGS.positional}' --args "''${images[@]}" |
-      event-pub task.new 2>&1 >/dev/null); then
+      event-pub mate.task 2>&1 >/dev/null); then
       notify-send -u critical "Task not sent" "$err"
       exit 1
     fi
