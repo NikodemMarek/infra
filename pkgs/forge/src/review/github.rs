@@ -1,16 +1,16 @@
-use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::owned::Owned;
 use super::{blank, partial, Comment, Draft, Drafts, Review, Side};
 use crate::api::Api;
 use crate::cmd::Result;
-use crate::pr::github::view_path;
 use crate::target::Target;
 
-#[derive(Deserialize)]
-struct Created {
-    node_id: String,
-}
+const NEW_REVIEW: &str = "/data/addPullRequestReview/pullRequestReview";
+const REVIEW: &str = "/data/updatePullRequestReview/pullRequestReview";
+const COMMENT: &str = "/data/updatePullRequestReviewComment/pullRequestReviewComment";
+const THREAD: &str = "/data/addPullRequestReviewThread/thread/comments/nodes/0";
+const REPLY: &str = "/data/addPullRequestReviewThreadReply/comment";
 
 struct Pending {
     id: String,
@@ -22,6 +22,42 @@ pub fn drafts(api: &Api, target: &Target, number: u64) -> Result<Vec<Draft>> {
     pending_drafts(&lookup(api, target, number)?, number)
 }
 
+pub fn edit(api: &Api, draft: &Draft, body: &str) -> Result<String> {
+    let (request, pointer) = if draft.summary {
+        (update_review(&draft.id, body), REVIEW)
+    } else {
+        (update_comment(&draft.id, body), COMMENT)
+    };
+    let response = graphql(api, request)?;
+    let (id, body) = written(&response, pointer).ok_or_else(|| {
+        format!(
+            "draft {} edited but not recorded as forge's: `gh` returned an unexpected response: no draft body",
+            draft.id
+        )
+    })?;
+    if id != draft.id {
+        return Err(format!(
+            "`gh` edited draft {id} instead of {}: check it in the web UI",
+            draft.id
+        ));
+    }
+    Ok(body.to_string())
+}
+
+pub fn delete(api: &Api, draft: &Draft) -> Result<()> {
+    let request = if draft.summary {
+        update_review(&draft.id, "")
+    } else {
+        delete_comment(&draft.id)
+    };
+    graphql(api, request).map(drop)
+}
+
+fn written<'a>(response: &'a Value, pointer: &str) -> Option<(&'a str, &'a str)> {
+    let node = response.pointer(pointer)?;
+    Some((node["id"].as_str()?, node["body"].as_str()?))
+}
+
 pub fn submit(
     api: &Api,
     target: &Target,
@@ -29,6 +65,7 @@ pub fn submit(
     commit: Option<&str>,
     read: Option<&str>,
     review: &Review,
+    owned: &mut Owned,
 ) -> Result<()> {
     let lookup = lookup(api, target, number)?;
     let threads = reply_threads(&lookup, review, number)?;
@@ -37,17 +74,34 @@ pub fn submit(
         .and_then(Value::as_str)
         .unwrap_or_default();
     Drafts::new(pending_drafts(&lookup, number)?).check(read, &format!("#{number}"))?;
-    match pending_review(&lookup) {
-        Some(pending) => append(
-            api,
-            number,
-            commit.unwrap_or(head),
-            review,
-            &pending,
-            &threads,
-        ),
-        None => create(api, target, number, commit, review, &threads),
-    }
+    let commit = commit.unwrap_or(head);
+    let pending = match pending_review(&lookup) {
+        Some(pending) => pending,
+        None => add_review(api, &lookup, commit)?,
+    };
+    append(api, number, commit, review, &pending, &threads, owned)
+}
+
+fn add_review(api: &Api, lookup: &Value, commit: &str) -> Result<Pending> {
+    let pull = lookup
+        .pointer("/data/repository/pullRequest/id")
+        .and_then(Value::as_str)
+        .ok_or("`gh` returned an unexpected response: no pull request id")?;
+    let response = graphql(
+        api,
+        json!({
+            "operationName": "AddReview",
+            "query": "mutation AddReview($pr:ID!,$commit:GitObjectID!){addPullRequestReview(input:{pullRequestId:$pr,commitOID:$commit}){pullRequestReview{id body}}}",
+            "variables": { "pr": pull, "commit": commit },
+        }),
+    )?;
+    let (id, body) = written(&response, NEW_REVIEW)
+        .ok_or("`gh` returned an unexpected response: no pending review")?;
+    Ok(Pending {
+        id: id.to_string(),
+        body: body.to_string(),
+        commit: commit.to_string(),
+    })
 }
 
 fn lookup(api: &Api, target: &Target, number: u64) -> Result<Value> {
@@ -59,7 +113,7 @@ fn lookup(api: &Api, target: &Target, number: u64) -> Result<Value> {
         api,
         json!({
             "operationName": "Review",
-            "query": "query Review($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid reviews(states:PENDING,first:10){nodes{id body viewerDidAuthor commit{oid} comments(first:100){totalCount nodes{id body path line replyTo{fullDatabaseId}}}}} reviewThreads(first:100){nodes{id comments(first:1){nodes{fullDatabaseId}}}}}}}",
+            "query": "query Review($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid reviews(states:PENDING,first:10){nodes{id body viewerDidAuthor commit{oid} comments(first:100){totalCount nodes{id body path line replyTo{fullDatabaseId}}}}} reviewThreads(first:100){nodes{id comments(first:1){nodes{fullDatabaseId}}}}}}}",
             "variables": { "owner": owner, "name": name, "number": number },
         }),
     )
@@ -104,6 +158,7 @@ fn pending_drafts(lookup: &Value, number: u64) -> Result<Vec<Draft>> {
         .map(|id| Draft {
             id: id.to_string(),
             body: body.to_string(),
+            summary: true,
             ..Draft::default()
         });
     let comments = nodes.iter().filter_map(comment_draft);
@@ -120,6 +175,7 @@ fn comment_draft(comment: &Value) -> Option<Draft> {
         thread: comment
             .pointer("/replyTo/fullDatabaseId")
             .and_then(database_id),
+        summary: false,
     })
 }
 
@@ -157,51 +213,6 @@ fn reply_threads(lookup: &Value, review: &Review, number: u64) -> Result<Vec<Str
     }
 }
 
-fn create(
-    api: &Api,
-    target: &Target,
-    number: u64,
-    commit: Option<&str>,
-    review: &Review,
-    threads: &[String],
-) -> Result<()> {
-    let total = review.total();
-    let comments: Vec<Value> = review
-        .comments
-        .iter()
-        .map(|c| {
-            json!({
-                "path": c.path,
-                "line": c.line,
-                "side": side_name(c.side),
-                "body": c.body,
-            })
-        })
-        .collect();
-    let mut body = json!({ "comments": comments });
-    if let Some(sha) = commit {
-        body["commit_id"] = sha.into();
-    }
-    if let Some(summary) = &review.summary {
-        body["body"] = summary.as_str().into();
-    }
-    let path = format!("{}/reviews", view_path(&target.project, number));
-    let created: Created = api
-        .send("POST", &path, &body)
-        .map_err(|e| partial(e, 0, total))?;
-
-    let done = total - review.replies.len();
-    for (i, (reply, thread)) in review.replies.iter().zip(threads).enumerate() {
-        graphql(api, add_reply(&created.node_id, thread, &reply.body)).map_err(|e| {
-            format!(
-                "{e} (pending review created with {} of {total} drafts; publish or delete it in the web UI)",
-                done + i
-            )
-        })?;
-    }
-    Ok(())
-}
-
 fn append(
     api: &Api,
     number: u64,
@@ -209,6 +220,7 @@ fn append(
     review: &Review,
     pending: &Pending,
     threads: &[String],
+    owned: &mut Owned,
 ) -> Result<()> {
     if pending.commit != target_commit {
         return Err(format!(
@@ -221,21 +233,34 @@ fn append(
             "your pending review on #{number} already has a summary: add the remark as a comment"
         ));
     }
-    let writes: Vec<Value> = review
+    let writes: Vec<(Value, &str)> = review
         .summary
         .iter()
-        .map(|summary| update_review(&pending.id, summary))
-        .chain(review.comments.iter().map(|c| add_thread(&pending.id, c)))
+        .map(|summary| (update_review(&pending.id, summary), REVIEW))
+        .chain(
+            review
+                .comments
+                .iter()
+                .map(|c| (add_thread(&pending.id, c), THREAD)),
+        )
         .chain(
             review
                 .replies
                 .iter()
                 .zip(threads)
-                .map(|(r, thread)| add_reply(&pending.id, thread, &r.body)),
+                .map(|(r, thread)| (add_reply(&pending.id, thread, &r.body), REPLY)),
         )
         .collect();
-    for (done, write) in writes.into_iter().enumerate() {
-        graphql(api, write).map_err(|e| partial(e, done, review.total()))?;
+    for (done, (write, pointer)) in writes.into_iter().enumerate() {
+        let response = graphql(api, write).map_err(|e| partial(e, done, review.total()))?;
+        let (id, body) = written(&response, pointer).ok_or_else(|| {
+            partial(
+                "`gh` returned an unexpected response: the draft was created but not recorded as forge's".to_string(),
+                done + 1,
+                review.total(),
+            )
+        })?;
+        owned.record(id, body);
     }
     Ok(())
 }
@@ -243,15 +268,31 @@ fn append(
 fn update_review(review: &str, summary: &str) -> Value {
     json!({
         "operationName": "UpdateReview",
-        "query": "mutation UpdateReview($review:ID!,$body:String!){updatePullRequestReview(input:{pullRequestReviewId:$review,body:$body}){pullRequestReview{id}}}",
+        "query": "mutation UpdateReview($review:ID!,$body:String!){updatePullRequestReview(input:{pullRequestReviewId:$review,body:$body}){pullRequestReview{id body}}}",
         "variables": { "review": review, "body": summary },
+    })
+}
+
+fn update_comment(comment: &str, body: &str) -> Value {
+    json!({
+        "operationName": "UpdateComment",
+        "query": "mutation UpdateComment($comment:ID!,$body:String!){updatePullRequestReviewComment(input:{pullRequestReviewCommentId:$comment,body:$body}){pullRequestReviewComment{id body}}}",
+        "variables": { "comment": comment, "body": body },
+    })
+}
+
+fn delete_comment(comment: &str) -> Value {
+    json!({
+        "operationName": "DeleteComment",
+        "query": "mutation DeleteComment($comment:ID!){deletePullRequestReviewComment(input:{id:$comment}){clientMutationId}}",
+        "variables": { "comment": comment },
     })
 }
 
 fn add_thread(review: &str, comment: &Comment) -> Value {
     json!({
         "operationName": "AddThread",
-        "query": "mutation AddThread($review:ID!,$path:String!,$line:Int!,$side:DiffSide!,$body:String!){addPullRequestReviewThread(input:{pullRequestReviewId:$review,path:$path,line:$line,side:$side,body:$body}){thread{id}}}",
+        "query": "mutation AddThread($review:ID!,$path:String!,$line:Int!,$side:DiffSide!,$body:String!){addPullRequestReviewThread(input:{pullRequestReviewId:$review,path:$path,line:$line,side:$side,body:$body}){thread{comments(first:1){nodes{id body}}}}}",
         "variables": {
             "review": review,
             "path": comment.path,
@@ -265,7 +306,7 @@ fn add_thread(review: &str, comment: &Comment) -> Value {
 fn add_reply(review: &str, thread: &str, body: &str) -> Value {
     json!({
         "operationName": "AddReply",
-        "query": "mutation AddReply($review:ID!,$thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewId:$review,pullRequestReviewThreadId:$thread,body:$body}){comment{id}}}",
+        "query": "mutation AddReply($review:ID!,$thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewId:$review,pullRequestReviewThreadId:$thread,body:$body}){comment{id body}}}",
         "variables": { "review": review, "thread": thread, "body": body },
     })
 }

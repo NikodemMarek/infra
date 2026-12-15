@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::owned::Owned;
 use super::{partial, Comment, Draft, Drafts, Review, Side};
 use crate::api::Api;
 use crate::cmd::Result;
@@ -43,6 +44,12 @@ struct DraftNote {
     discussion_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct Created {
+    id: u64,
+    note: String,
+}
+
 #[derive(Default, Deserialize)]
 struct DraftPosition {
     new_path: Option<String>,
@@ -78,7 +85,24 @@ fn draft(note: DraftNote) -> Draft {
         line,
         side,
         thread: note.discussion_id,
+        summary: false,
     }
+}
+
+pub fn edit(api: &Api, target: &Target, number: u64, id: &str, body: &str) -> Result<String> {
+    let path = format!("{}/draft_notes/{id}", view_path(&target.project, number));
+    let response = api.send_text("PUT", &path, &json!({ "note": escape(body) }))?;
+    let note: DraftNote = api
+        .decode(&response)
+        .map_err(|e| format!("draft {id} edited but not recorded as forge's: {e}"))?;
+    Ok(note.note)
+}
+
+pub fn delete(api: &Api, target: &Target, number: u64, id: &str) -> Result<()> {
+    api.delete(&format!(
+        "{}/draft_notes/{id}",
+        view_path(&target.project, number)
+    ))
 }
 
 pub fn submit(
@@ -88,6 +112,7 @@ pub fn submit(
     commit: Option<&str>,
     read: Option<&str>,
     review: &Review,
+    owned: &mut Owned,
 ) -> Result<()> {
     let mr = view_path(&target.project, number);
     let notes_path = format!("{mr}/draft_notes");
@@ -134,8 +159,10 @@ pub fn submit(
         .chain(replies)
         .collect();
     for (created, note) in notes.iter().enumerate() {
-        api.send::<Value>("POST", &notes_path, note)
+        let draft: Created = api
+            .send("POST", &notes_path, note)
             .map_err(|e| partial(e, created, notes.len()))?;
+        owned.record(&draft.id.to_string(), &draft.note);
     }
     Ok(())
 }

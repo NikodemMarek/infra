@@ -53,7 +53,8 @@ Every review has exactly one, the `summary` field of `forge pr review` (a genera
 ## Submitting
 - Comments, replies and resolves go to the merge/pull request only as drafts with `forge pr review <url>`, the review JSON on stdin in a quoted heredoc (format: `forge pr review --help`). The user publishes them; never publish or approve.
 - Thread ids for `replies` come from `forge pr comments <url>`. `resolve` (GitLab only) only when the thread is settled.
-- `forge pr review` refuses while the user already has drafts there: tell the user instead of working around it.
+- With drafts already there, `forge pr review` adds to them once you have read them: `forge pr drafts <url>`, then pass its `digest` as `--drafts`.
+- Fix or drop a draft you wrote with `forge pr draft edit <url> <id>` (new body on stdin) or `forge pr draft delete <url> <id>`. Only drafts with `"own": true` in `forge pr drafts` (created by forge, unchanged since): the rest are the user's or the user already reworded them, and forge refuses. Report a change you would make to those as text instead.
 
 ## Examples
 Indented here only for display; in the real comment every line, the fences included, starts at column 0.

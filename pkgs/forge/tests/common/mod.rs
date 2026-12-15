@@ -161,6 +161,7 @@ impl Env {
             .env("PATH", path)
             .env("HOME", self.dir.join("home"))
             .env("XDG_CONFIG_HOME", self.dir.join("home/config"))
+            .env_remove("XDG_STATE_HOME")
             .env("JJ_CONFIG", self.dir.join("jj-config.toml"))
             .env("JJ_EDITOR", "true")
             .env("FAKE_DIR", self.dir.join("fake"))
