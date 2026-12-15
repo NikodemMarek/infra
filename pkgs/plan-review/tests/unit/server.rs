@@ -1646,7 +1646,7 @@ fn feedback_200_json_with_to_and_full_text() {
          - [#a > p:nth-of-type(2) \"some words\"] fix this\n\
          - [table \"Costs\" row \"Rent\" col \"Q1\"] wrong number\n\
          - [#b] no excerpt\n\
-         Page answers (set by the page's controls, possibly without the user): alpha=yes, mid=x y, zeta=1\n\
+         Page answers (chosen by the user): alpha=yes, mid=x y, zeta=1\n\
          Message typed by the user:\n  > first\n  >\n  > third",
         feedback_header(1)
     );

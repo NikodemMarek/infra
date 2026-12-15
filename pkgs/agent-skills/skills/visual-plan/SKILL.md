@@ -64,7 +64,7 @@ Answers are collected from form controls marked `data-question="<key>"` (key: 1-
 
 - Always one radio group `data-question="decision"`: `approve`, one value per option, `revise`. Mark the recommended one in its label, but never preselect.
 - Other open points: radio, checkbox, select, text input or textarea with their own `data-question="<key>"`, each with a visible label. Several checkboxes of one key are sent comma-joined.
-- The page reports every `data-question` control's value on load, so untouched controls show up too: a lone checkbox as yes/no, an unanswered radio group as empty.
+- Only controls the user changed are reported, from real user input (trusted events); untouched controls, preselected values and changes made by a page script are not sent. So never preselect a value you want back: a default the user leaves alone is not an answer.
 - No `<form>` element, no submit button, no links to external pages: the review panel sends the answers.
 
 ## Publish
@@ -75,9 +75,9 @@ Answers are collected from form controls marked `data-question="<key>"` (key: 1-
 
 ## Feedback
 
-A message starting "Feedback from the user on plan review" carries the user's notes (target and text), the Page answers and the message they typed. Page answers are labelled as possibly set without the user: controls can be changed by a page script or a click-through, so they are hints, not decisions.
+A message starting "Feedback from the user on plan review" carries the user's notes (target and text), the Page answers and the message they typed. Page answers hold only the controls the user changed themselves, so they are the user's decisions; a question missing from them was left unanswered.
 
 - Apply the notes to the Markdown plan first (the architect only returns plan text: re-brief it for a redesign), then edit the existing HTML to match: change what the notes touch and keep the ids stable. The page shows the current plan only; replace the notes table instead of adding "what changed since rN" sections. Rewrite it from the template when it has grown long.
 - The message always says "Revise ... publish again". Publish the same file again only when a revision is needed: `plan-review publish <file> "<title>"` makes the next revision of the same review.
-- A gate counts as approved only by text the user typed in the review (the message or a note) or a message from the session you report to, never by Page answers alone. A `decision=approve` answer with no typed text is not approval: ask for a typed confirmation in the next revision.
-- After a typed approval, continue the work and do not publish again. If it approves with conditions, apply them and say so.
+- A gate is approved by `decision=approve` in the Page answers, by text the user typed in the review (the message or a note) approving it, or by a message from the session you report to. Typed text wins over a conflicting page answer.
+- After an approval, continue the work and do not publish again. If it approves with conditions, apply them and say so.
