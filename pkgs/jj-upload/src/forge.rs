@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::env;
+use std::ops::Range;
 use std::path::Path;
 
 use serde::de::DeserializeOwned;
@@ -223,12 +224,16 @@ pub fn upload_media(text: &str, fg: &Forge) -> Result<String> {
     let mut urls: HashMap<String, Option<String>> = HashMap::new();
     let link = re(r"(!\[[^\]]*\]\()([^)\s]+)");
     let mut out = String::new();
+    let code = code_ranges(text);
     let mut last = 0;
     for caps in link.captures_iter(text) {
         let (Some(whole), Some(prefix), Some(target)) = (caps.get(0), caps.get(1), caps.get(2))
         else {
             continue;
         };
+        if code.iter().any(|r| r.contains(&whole.start())) {
+            continue;
+        }
         out.push_str(&text[last..whole.start()]);
         last = whole.end();
         let url = match local_file(target.as_str(), &root) {
@@ -258,4 +263,78 @@ pub fn upload_media(text: &str, fg: &Forge) -> Result<String> {
     }
     out.push_str(&text[last..]);
     Ok(out)
+}
+
+fn code_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut fence: Option<(char, usize, usize)> = None;
+    let mut prose_start = 0;
+    let mut pos = 0;
+    for line in text.split_inclusive('\n') {
+        let start = pos;
+        pos += line.len();
+        let trimmed = line.trim_start();
+        let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+        let run = marker.map_or(0, |c| trimmed.chars().take_while(|x| *x == c).count());
+        match fence {
+            Some((c, len, open)) => {
+                if marker == Some(c) && run >= len && trimmed[run..].trim().is_empty() {
+                    ranges.push(open..pos);
+                    fence = None;
+                    prose_start = pos;
+                }
+            }
+            None if run >= 3 => {
+                ranges.extend(inline_code(text, prose_start..start));
+                fence = marker.map(|c| (c, run, start));
+            }
+            None => {}
+        }
+    }
+    match fence {
+        Some((_, _, open)) => ranges.push(open..pos),
+        None => ranges.extend(inline_code(text, prose_start..pos)),
+    }
+    ranges
+}
+
+fn inline_code(text: &str, prose: Range<usize>) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let run_at = |i: usize| {
+        bytes[i..prose.end]
+            .iter()
+            .take_while(|b| **b == b'`')
+            .count()
+    };
+    let mut ranges = Vec::new();
+    let mut i = prose.start;
+    while i < prose.end {
+        if bytes[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let len = run_at(i);
+        let mut j = i + len;
+        let mut close = None;
+        while j < prose.end {
+            if bytes[j] == b'`' {
+                let n = run_at(j);
+                if n == len {
+                    close = Some(j + n);
+                    break;
+                }
+                j += n;
+            } else {
+                j += 1;
+            }
+        }
+        match close {
+            Some(end) => {
+                ranges.push(i..end);
+                i = end;
+            }
+            None => i += len,
+        }
+    }
+    ranges
 }

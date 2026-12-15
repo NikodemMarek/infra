@@ -33,7 +33,9 @@ enum Command {
         #[command(subcommand)]
         command: PrCommand,
     },
-    #[command(about = "Upload a file and print its URL (GitLab only)")]
+    #[command(
+        about = "Upload a file to the project and print its URL and Markdown link (GitLab only)"
+    )]
     Upload { file: PathBuf },
 }
 

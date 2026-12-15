@@ -122,6 +122,7 @@ Mention "no behaviour change" for refactors.
 ```
 
 - The title becomes the MR title and the body becomes the MR description, so write them for the reviewer.
+- When the change is visual (UI, screenshots, e2e step recordings, before/after), attach the images or videos: `![alt](path)` links to local files in the body are uploaded when the MR is created (see the `jj` skill; GitLab only).
 - No "WIP", "fix review", "address comments" commits. Review fixes go **into** the commit they belong to (`jj edit` / `jj squash --into` / `jj absorb`).
 
 ## Red flags: stop and re-slice

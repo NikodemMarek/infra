@@ -9,6 +9,7 @@ use crate::target::{Kind, Target};
 #[derive(Deserialize, Serialize)]
 pub struct Upload {
     url: String,
+    markdown: String,
 }
 
 pub fn upload(target: &Target, file: &Path) -> Result<Upload> {

@@ -577,7 +577,10 @@ fn gitlab_upload_returns_url() {
     );
     let f = file_in(&e, "a.png");
     let out = e.forge(&["upload", &f]);
-    assert_eq!(out.json(), json!({"url": "/uploads/h/a.png"}));
+    assert_eq!(
+        out.json(),
+        json!({"url": "/uploads/h/a.png", "markdown": "![a](/uploads/h/a.png)"})
+    );
     let calls = e.api_calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["method"], "POST");
