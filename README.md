@@ -34,7 +34,7 @@ flowchart TB
   out(["Internet"])
   cf["Cloudflare"]
   mv["Mullvad"]
-  full["full peers: yenn, ciri, other"]
+  full["full peers: yenn, ciri"]
   ltd["limited peers: family1-4"]
   subgraph cl["Cluster dijkstra"]
     cfd["cloudflared"]
