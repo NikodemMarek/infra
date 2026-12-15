@@ -12,6 +12,12 @@
   jw = pkgs.jw.override {projectsRoot = projects;};
   agentTasks = "/home/nikodem/omniverse/tasks/ai-tasks.md";
 
+  caldavMcp = config.virtualisation.oci-containers.containers.caldav-mcp;
+  calendarHeaders = pkgs.writeShellScript "calendar-headers" ''
+    token=$(${pkgs.gnused}/bin/sed -n 's/^MCP_AUTH_TOKEN=//p' ${config.secrets.caldav_mcp_env.path})
+    printf '{"Authorization": "Bearer %s"}\n' "$token"
+  '';
+
   wake-geralt = pkgs.writeShellApplication {
     name = "wake-geralt";
     runtimeInputs = [pkgs.wakeonlan];
@@ -37,7 +43,16 @@ in {
         projectsDir = projects;
         knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
         headlessTokenFile = config.secrets.claude_code_oauth_token.path;
-        settings.env.TM_FILE = agentTasks;
+        settings = {
+          env.TM_FILE = agentTasks;
+          permissions.allow = ["mcp__calendar"];
+        };
+        mcpServers.calendar = {
+          type = "http";
+          url = "http://127.0.0.1:${caldavMcp.environment.MCP_PORT}/mcp";
+          headersHelper = "${calendarHeaders}";
+        };
+        mateSettings.permissions.allow = ["mcp__calendar"];
       })
       pkgs.agent-task
       pkgs.stay-awake

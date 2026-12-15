@@ -39,11 +39,12 @@ spec:
             - -c
             - |
               set -eu
-              printf 'nikodem:%s\nsubscriber:%s\n' "$RADICALE_PASSWORD" "$RADICALE_SUBSCRIBER_PASSWORD" > /users/users
+              printf 'nikodem:%s\nsubscriber:%s\nagent:%s\n' "$RADICALE_PASSWORD" "$RADICALE_SUBSCRIBER_PASSWORD" "$RADICALE_AGENT_PASSWORD" > /users/users
               chmod 644 /users/users
               d=/data/collection-root/nikodem/personal
               mkdir -p "$d"
               [ -e "$d/.Radicale.props" ] || printf '%s' '{"tag": "VCALENDAR", "D:displayname": "Personal"}' > "$d/.Radicale.props"
+              mkdir -p /data/collection-root/agent
               chown -R 2999:2999 /data
           env:
             - name: RADICALE_PASSWORD
@@ -56,6 +57,11 @@ spec:
                 secretKeyRef:
                   name: secrets
                   key: radicale_subscriber_password
+            - name: RADICALE_AGENT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: secrets
+                  key: radicale_agent_password
           volumeMounts:
             - name: omniverse-volume
               mountPath: /data

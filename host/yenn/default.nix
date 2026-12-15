@@ -9,6 +9,7 @@
     ./nikodem.nix
     ./matrix-inbox.nix
     ./offsite-backup.nix
+    ./calendar-mcp.nix
 
     ../features
     ../features/optional/stylix.nix

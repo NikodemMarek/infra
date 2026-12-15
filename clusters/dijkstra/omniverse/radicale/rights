@@ -9,6 +9,21 @@ user: nikodem
 collection: {user}
 permissions: RW
 
+[agent-self]
+user: agent
+collection: agent
+permissions: R
+
+[agent-principal]
+user: agent
+collection: nikodem
+permissions: R
+
+[agent-calendars]
+user: agent
+collection: nikodem/[^/]+
+permissions: r
+
 [subscriptions-read]
 user: nikodem
 collection: nikodem/sub-[^/]+

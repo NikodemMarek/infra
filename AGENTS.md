@@ -5,6 +5,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 ## Repo
 
 - Keep the repo generic. Workflow-specific config belongs in dotfiles.
+- MCP servers for agents are per host (`claude.extend` `mcpServers`, mate grants via `mateSettings`), never in pkgs/claude defaults, `permissions.nix` or `mate/settings.nix`: LP-043 reuses pkgs/claude and can't reach home services.
 - Manifests carry no explanatory comments: the why goes in the commit message. Elsewhere comment only a non-obvious why.
 - No test suites for small glue scripts (wrappers, handlers, loops). Libraries and CLIs (Rust, Python) get tests.
 - One-time data migrations are done by hand (`kubectl exec`/`cp`), not with initContainers, hooks or jobs in the repo.

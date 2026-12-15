@@ -143,6 +143,7 @@ Deploy nodes: ssh as `maintenance` (passwordless sudo only for deploy-rs). `tris
 | Other | Goodix fingerprint reader, Framework webcam module (2nd gen), HDMI expansion card |
 
 - `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`) is the login of headless claude runs, i.e. jw workers (`claude setup-token`, about a year): renew the item, then `host-switch` (see `pkgs/claude/README.md`, "Headless runs").
+- Agents on `yenn` read the Radicale calendars read-only through the `caldav-mcp` container (`host/yenn/calendar-mcp.nix`) on `127.0.0.1:4389`, logged in as the Radicale user `agent`. It needs `wg0` up: the unit retries every 30 s until Radicale is reachable. Secrets: `yenn/CALDAV_MCP_ENV` (project `hosts`) and `omniverse/radicale_agent_password` (project `cluster`); keep the password in both the same.
 
 ### regis
 

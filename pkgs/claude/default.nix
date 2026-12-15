@@ -27,6 +27,8 @@
   memoryDir ? "$HOME/.local/share/claude/memory",
   knowledgeFile ? null,
   headlessTokenFile ? "$HOME/.local/share/claude/headless-token",
+  mcpServers ? {},
+  mateSettings ? {},
 }: let
   mdEntries = dir: lib.filterAttrs (n: t: t == "regular" && lib.hasSuffix ".md" n) (builtins.readDir dir);
 
@@ -58,6 +60,30 @@
 
   dropNulls = lib.filterAttrs (_: v: v != null);
 
+  subcommands = [
+    "agents"
+    "attach"
+    "auth"
+    "auto-mode"
+    "doctor"
+    "gateway"
+    "import"
+    "install"
+    "logs"
+    "mcp"
+    "plugin"
+    "plugins"
+    "purge"
+    "respawn"
+    "rm"
+    "setup-token"
+    "stop"
+    "kill"
+    "ultrareview"
+    "update"
+    "upgrade"
+  ];
+
   knownKeys = [
     "instructions"
     "agents"
@@ -69,6 +95,8 @@
     "memoryDir"
     "knowledgeFile"
     "headlessTokenFile"
+    "mcpServers"
+    "mateSettings"
   ];
 
   build = lib.makeOverridable (
@@ -83,6 +111,8 @@
       memoryDir,
       knowledgeFile,
       headlessTokenFile,
+      mcpServers,
+      mateSettings,
     }: let
       prettyDataDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" dataDir) "claude: dataDir must start with $HOME/ (got ${dataDir})";
         "~" + lib.removePrefix "$HOME" dataDir;
@@ -139,7 +169,7 @@
 
       mateSettingsFile = writeText "claude-mate-settings.json" (
         builtins.toJSON (
-          deepMerge (builtins.removeAttrs settings ["enabledPlugins" "permissions" "skipDangerousModePermissionPrompt"]) (import ./mate/settings.nix)
+          deepMerge (deepMerge (builtins.removeAttrs settings ["enabledPlugins" "permissions" "skipDangerousModePermissionPrompt"]) (import ./mate/settings.nix)) mateSettings
         )
       );
 
@@ -337,7 +367,7 @@
             case "$a" in -*) return 0 ;; esac
           done
           case "''${1:-}" in
-            agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|plugin|plugins|purge|respawn|rm|setup-token|stop|kill|ultrareview|update|upgrade) return 0 ;;
+            ${lib.concatStringsSep "|" subcommands}) return 0 ;;
           esac
           [ -n "$__claude_root" ] || return 0
           local main="$__claude_root" base=""
@@ -374,6 +404,18 @@
         unset -f __claude_project __claude_workspace
         unset __claude_ws __claude_root
       '';
+      mcpConfig = writeText "claude-mcp.json" (builtins.toJSON {inherit mcpServers;});
+
+      # --mcp-config is variadic: only the = form stops it swallowing the prompt as a second config.
+      mcpFlag = writeShellScript "claude-mcp-flag" ''
+        case "''${1:-}" in
+          ${lib.concatStringsSep "|" subcommands}) ;;
+          *) set -- "--mcp-config=${mcpConfig}" "$@" ;;
+        esac
+      '';
+
+      mcpRun = lib.optionalString (mcpServers != {}) ''--run "source ${mcpFlag}"'';
+
       wrapperArgs = ''
         --set-default DISABLE_AUTOUPDATER 1 \
         --prefix PATH : ${
@@ -399,10 +441,12 @@
             --run "source ${headlessToken}" \
             --run "source ${preamble}" \
             --run "source ${workspace}" \
+            ${mcpRun} \
             ${wrapperArgs}
           makeWrapper ${claude-code}/bin/claude $out/bin/claude-mate \
             --run "source ${matePreamble}" \
             --run "source ${workspace}" \
+            ${mcpRun} \
             ${wrapperArgs}
         '';
 
@@ -425,6 +469,8 @@
                 agents = dropNulls (deepMerge agents (cfg.agents or {}));
                 skills = dropNulls (deepMerge skills (cfg.skills or {}));
                 extraPackages = lib.unique (extraPackages ++ (cfg.extraPackages or []));
+                mcpServers = dropNulls (mcpServers // (cfg.mcpServers or {}));
+                mateSettings = deepMerge mateSettings (cfg.mateSettings or {});
               };
         };
 
@@ -453,5 +499,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir projectsDir memoryDir knowledgeFile headlessTokenFile;
+    inherit extraPackages dataDir projectsDir memoryDir knowledgeFile headlessTokenFile mcpServers mateSettings;
   }
