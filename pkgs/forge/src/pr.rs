@@ -3,7 +3,7 @@ use serde_json::{json, Map, Value};
 
 use crate::api::Api;
 use crate::cmd::Result;
-use crate::target::{Kind, Target};
+use crate::target::{resolve_host, Kind, Target};
 
 pub(crate) mod github;
 pub(crate) mod gitlab;
@@ -75,6 +75,55 @@ pub struct Requested {
     title: String,
     author: String,
     draft: bool,
+}
+
+#[derive(Serialize)]
+pub struct Mine {
+    forge: Kind,
+    host: String,
+    project: String,
+    number: u64,
+    #[serde(rename = "ref")]
+    reference: String,
+    url: String,
+    title: String,
+    draft: bool,
+    updated_at: String,
+    status: Status,
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    pipeline: &'static str,
+    approvals: Approvals,
+    unresolved_threads: usize,
+    mergeable: bool,
+}
+
+#[derive(Serialize)]
+pub struct Approvals {
+    approved: bool,
+    given: Vec<String>,
+    left: Option<u64>,
+}
+
+pub fn mine(hosts: &[String], limit: u8) -> Result<Vec<Mine>> {
+    let mut all = Vec::new();
+    for host in hosts {
+        let target = resolve_host(host);
+        let mut found = fetch_mine(&target, limit).map_err(|e| format!("{host}: {e}"))?;
+        found.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        all.append(&mut found);
+    }
+    Ok(all)
+}
+
+fn fetch_mine(target: &Target, limit: u8) -> Result<Vec<Mine>> {
+    let api = Api::connect(target)?;
+    match target.kind {
+        Kind::GitLab => gitlab::mine(&api, &target.host, limit),
+        Kind::GitHub => github::mine(&api, &target.host, limit),
+    }
 }
 
 pub fn requested(target: &Target) -> Result<Vec<Requested>> {

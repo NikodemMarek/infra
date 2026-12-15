@@ -1,7 +1,8 @@
 use serde::Deserialize;
+use serde_json::json;
 
-use super::{Checks, Comment, FailedJob, Pr, Requested};
-use crate::api::{quote, Api};
+use super::{Approvals, Checks, Comment, FailedJob, Mine, Pr, Requested, Status};
+use crate::api::{graphql, quote, Api};
 use crate::cmd::Result;
 use crate::target::Kind;
 
@@ -109,23 +110,10 @@ pub fn checks(api: &Api, project: &str, number: u64) -> Result<Checks> {
             failed: Vec::new(),
         });
     };
-    let runs: CheckRuns = api.get(&format!(
-        "repos/{project}/commits/{sha}/check-runs?filter=latest&per_page=100"
-    ))?;
-    let runs = runs.check_runs;
-    let is_failed = |r: &CheckRun| matches!(r.conclusion.as_deref(), Some("failure" | "timed_out"));
-    let state = if runs.is_empty() {
-        "none"
-    } else if runs.iter().any(is_failed) {
-        "failed"
-    } else if runs.iter().any(|r| r.status != "completed") {
-        "pending"
-    } else {
-        "success"
-    };
+    let runs = latest_runs(api, project, &sha)?;
     Ok(Checks {
         sha: Some(sha),
-        state: state.into(),
+        state: runs_state(&runs).into(),
         url: Some(format!("{}/checks", pull.html_url)),
         failed: runs
             .into_iter()
@@ -137,6 +125,29 @@ pub fn checks(api: &Api, project: &str, number: u64) -> Result<Checks> {
             })
             .collect(),
     })
+}
+
+fn latest_runs(api: &Api, project: &str, sha: &str) -> Result<Vec<CheckRun>> {
+    let runs: CheckRuns = api.get(&format!(
+        "repos/{project}/commits/{sha}/check-runs?filter=latest&per_page=100"
+    ))?;
+    Ok(runs.check_runs)
+}
+
+fn is_failed(run: &CheckRun) -> bool {
+    matches!(run.conclusion.as_deref(), Some("failure" | "timed_out"))
+}
+
+fn runs_state(runs: &[CheckRun]) -> &'static str {
+    if runs.is_empty() {
+        "none"
+    } else if runs.iter().any(is_failed) {
+        "failed"
+    } else if runs.iter().any(|r| r.status != "completed") {
+        "pending"
+    } else {
+        "success"
+    }
 }
 
 #[derive(Deserialize)]
@@ -270,6 +281,15 @@ struct SearchItem {
     user: Option<User>,
 }
 
+impl SearchItem {
+    fn project(&self) -> Result<String> {
+        self.repository_url
+            .split_once("/repos/")
+            .map(|(_, project)| project.to_string())
+            .ok_or_else(|| format!("unexpected repository URL '{}'", self.repository_url))
+    }
+}
+
 pub fn requested(api: &Api, host: &str) -> Result<Vec<Requested>> {
     let query = quote("is:pr is:open user-review-requested:@me");
     let results: SearchResults = api.get(&format!("search/issues?q={query}&per_page=100"))?;
@@ -277,11 +297,7 @@ pub fn requested(api: &Api, host: &str) -> Result<Vec<Requested>> {
         .items
         .into_iter()
         .map(|item| -> Result<Requested> {
-            let project = item
-                .repository_url
-                .split_once("/repos/")
-                .map(|(_, project)| project.to_string())
-                .ok_or_else(|| format!("unexpected repository URL '{}'", item.repository_url))?;
+            let project = item.project()?;
             Ok(Requested {
                 forge: Kind::GitHub,
                 host: host.to_string(),
@@ -292,6 +308,120 @@ pub fn requested(api: &Api, host: &str) -> Result<Vec<Requested>> {
                 title: item.title,
                 author: login(item.user),
                 draft: item.draft,
+            })
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct PullStatusData {
+    repository: PullStatusRepository,
+}
+
+#[derive(Deserialize)]
+struct PullStatusRepository {
+    #[serde(rename = "pullRequest")]
+    pull_request: PullStatus,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PullStatus {
+    is_draft: bool,
+    updated_at: String,
+    head_ref_oid: Option<String>,
+    merge_state_status: String,
+    review_decision: Option<String>,
+    latest_opinionated_reviews: Nodes<ReviewOpinion>,
+    review_threads: Nodes<ThreadState>,
+}
+
+#[derive(Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct ReviewOpinion {
+    state: String,
+    author: Option<User>,
+}
+
+#[derive(Deserialize)]
+struct ThreadState {
+    #[serde(rename = "isResolved")]
+    is_resolved: bool,
+}
+
+fn pull_status(api: &Api, project: &str, number: u64) -> Result<PullStatus> {
+    let (owner, name) = project
+        .split_once('/')
+        .ok_or_else(|| format!("unexpected project '{project}'"))?;
+    let data: PullStatusData = graphql(
+        api,
+        &json!({
+            "operationName": "PullStatus",
+            "query": "query PullStatus($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){isDraft updatedAt headRefOid mergeStateStatus reviewDecision latestOpinionatedReviews(first:100){nodes{state author{login}}} reviewThreads(first:100){nodes{isResolved}}}}}",
+            "variables": {"owner": owner, "name": name, "number": number},
+        }),
+    )?;
+    Ok(data.repository.pull_request)
+}
+
+pub fn mine(api: &Api, host: &str, limit: u8) -> Result<Vec<Mine>> {
+    let query = quote("is:pr is:open author:@me");
+    let results: SearchResults = api.get(&format!(
+        "search/issues?q={query}&sort=updated&order=desc&per_page={limit}"
+    ))?;
+    results
+        .items
+        .into_iter()
+        .map(|item| -> Result<Mine> {
+            let project = item.project()?;
+            let number = item.number;
+            let pull = pull_status(api, &project, number)?;
+            let pipeline = match pull.head_ref_oid.filter(|s| !s.is_empty()) {
+                Some(sha) => runs_state(&latest_runs(api, &project, &sha)?),
+                None => "none",
+            };
+            Ok(Mine {
+                forge: Kind::GitHub,
+                host: host.to_string(),
+                project,
+                number,
+                reference: format!("#{number}"),
+                url: item.html_url,
+                title: item.title,
+                draft: pull.is_draft,
+                updated_at: pull.updated_at,
+                status: Status {
+                    pipeline,
+                    approvals: Approvals {
+                        approved: pull
+                            .review_decision
+                            .as_deref()
+                            .is_none_or(|d| d == "APPROVED"),
+                        given: pull
+                            .latest_opinionated_reviews
+                            .nodes
+                            .into_iter()
+                            .filter(|r| r.state == "APPROVED")
+                            .filter_map(|r| r.author)
+                            .map(|a| a.login)
+                            .collect(),
+                        left: None,
+                    },
+                    unresolved_threads: pull
+                        .review_threads
+                        .nodes
+                        .iter()
+                        .filter(|t| !t.is_resolved)
+                        .count(),
+                    mergeable: matches!(
+                        pull.merge_state_status.as_str(),
+                        "CLEAN" | "UNSTABLE" | "HAS_HOOKS"
+                    ),
+                },
             })
         })
         .collect()

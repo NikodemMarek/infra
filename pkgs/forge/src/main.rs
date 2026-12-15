@@ -41,11 +41,17 @@ enum Command {
 
 #[derive(Subcommand)]
 enum PrCommand {
-    #[command(about = "List merge/pull requests in all states")]
+    #[command(about = "List merge/pull requests in all states, or yours that are open (--mine)")]
     List {
         #[arg(help = "Only requests from this source branch (newest created first)")]
         #[arg(long, value_name = "BRANCH")]
         head: Option<String>,
+        #[arg(help = "List your open requests on the --host hosts with their status")]
+        #[arg(long, requires = "host", conflicts_with = "head")]
+        mine: bool,
+        #[arg(help = "Host to list from with --mine (repeatable)")]
+        #[arg(long, value_name = "HOST", requires = "mine")]
+        host: Vec<String>,
         #[arg(
             long,
             default_value_t = 100,
@@ -195,12 +201,24 @@ fn run(cli: Cli) -> Result<String> {
     match cli.command {
         Command::Repo => json(&target::resolve(remote)?),
         Command::Pr {
-            command: PrCommand::List { head, limit },
-        } => json(&pr::list(
-            &target::resolve(remote)?,
-            head.as_deref(),
-            limit,
-        )?),
+            command:
+                PrCommand::List {
+                    head,
+                    mine,
+                    host,
+                    limit,
+                },
+        } => {
+            if mine {
+                json(&pr::mine(&host, limit)?)
+            } else {
+                json(&pr::list(
+                    &target::resolve(remote)?,
+                    head.as_deref(),
+                    limit,
+                )?)
+            }
+        }
         Command::Pr {
             command: PrCommand::Requested { host },
         } => json(&pr::requested(&target::resolve_host(&host))?),

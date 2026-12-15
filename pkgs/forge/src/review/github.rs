@@ -2,15 +2,15 @@ use serde_json::{json, Value};
 
 use super::owned::Owned;
 use super::{blank, partial, Comment, Draft, Drafts, Review, Side};
-use crate::api::Api;
+use crate::api::{graphql, Api};
 use crate::cmd::Result;
 use crate::target::Target;
 
-const NEW_REVIEW: &str = "/data/addPullRequestReview/pullRequestReview";
-const REVIEW: &str = "/data/updatePullRequestReview/pullRequestReview";
-const COMMENT: &str = "/data/updatePullRequestReviewComment/pullRequestReviewComment";
-const THREAD: &str = "/data/addPullRequestReviewThread/thread/comments/nodes/0";
-const REPLY: &str = "/data/addPullRequestReviewThreadReply/comment";
+const NEW_REVIEW: &str = "/addPullRequestReview/pullRequestReview";
+const REVIEW: &str = "/updatePullRequestReview/pullRequestReview";
+const COMMENT: &str = "/updatePullRequestReviewComment/pullRequestReviewComment";
+const THREAD: &str = "/addPullRequestReviewThread/thread/comments/nodes/0";
+const REPLY: &str = "/addPullRequestReviewThreadReply/comment";
 
 struct Pending {
     id: String,
@@ -28,7 +28,7 @@ pub fn edit(api: &Api, draft: &Draft, body: &str) -> Result<String> {
     } else {
         (update_comment(&draft.id, body), COMMENT)
     };
-    let response = graphql(api, request)?;
+    let response: Value = graphql(api, &request)?;
     let (id, body) = written(&response, pointer).ok_or_else(|| {
         format!(
             "draft {} edited but not recorded as forge's: `gh` returned an unexpected response: no draft body",
@@ -50,7 +50,7 @@ pub fn delete(api: &Api, draft: &Draft) -> Result<()> {
     } else {
         delete_comment(&draft.id)
     };
-    graphql(api, request).map(drop)
+    graphql::<Value>(api, &request).map(drop)
 }
 
 fn written<'a>(response: &'a Value, pointer: &str) -> Option<(&'a str, &'a str)> {
@@ -70,7 +70,7 @@ pub fn submit(
     let lookup = lookup(api, target, number)?;
     let threads = reply_threads(&lookup, review, number)?;
     let head = lookup
-        .pointer("/data/repository/pullRequest/headRefOid")
+        .pointer("/repository/pullRequest/headRefOid")
         .and_then(Value::as_str)
         .unwrap_or_default();
     Drafts::new(pending_drafts(&lookup, number)?).check(read, &format!("#{number}"))?;
@@ -84,12 +84,12 @@ pub fn submit(
 
 fn add_review(api: &Api, lookup: &Value, commit: &str) -> Result<Pending> {
     let pull = lookup
-        .pointer("/data/repository/pullRequest/id")
+        .pointer("/repository/pullRequest/id")
         .and_then(Value::as_str)
         .ok_or("`gh` returned an unexpected response: no pull request id")?;
-    let response = graphql(
+    let response: Value = graphql(
         api,
-        json!({
+        &json!({
             "operationName": "AddReview",
             "query": "mutation AddReview($pr:ID!,$commit:GitObjectID!){addPullRequestReview(input:{pullRequestId:$pr,commitOID:$commit}){pullRequestReview{id body}}}",
             "variables": { "pr": pull, "commit": commit },
@@ -111,7 +111,7 @@ fn lookup(api: &Api, target: &Target, number: u64) -> Result<Value> {
         .ok_or_else(|| format!("'{}' is not an owner/repo project", target.project))?;
     graphql(
         api,
-        json!({
+        &json!({
             "operationName": "Review",
             "query": "query Review($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid reviews(states:PENDING,first:10){nodes{id body viewerDidAuthor commit{oid} comments(first:100){totalCount nodes{id body path line replyTo{fullDatabaseId}}}}} reviewThreads(first:100){nodes{id comments(first:1){nodes{fullDatabaseId}}}}}}}",
             "variables": { "owner": owner, "name": name, "number": number },
@@ -121,7 +121,7 @@ fn lookup(api: &Api, target: &Target, number: u64) -> Result<Value> {
 
 fn pending_node(lookup: &Value) -> Option<&Value> {
     lookup
-        .pointer("/data/repository/pullRequest/reviews/nodes")?
+        .pointer("/repository/pullRequest/reviews/nodes")?
         .as_array()?
         .iter()
         .find(|n| n["viewerDidAuthor"] == true)
@@ -189,7 +189,7 @@ fn database_id(id: &Value) -> Option<String> {
 
 fn reply_threads(lookup: &Value, review: &Review, number: u64) -> Result<Vec<String>> {
     let nodes = lookup
-        .pointer("/data/repository/pullRequest/reviewThreads/nodes")
+        .pointer("/repository/pullRequest/reviewThreads/nodes")
         .and_then(Value::as_array);
     let mut problems = Vec::new();
     let mut threads = Vec::new();
@@ -252,7 +252,7 @@ fn append(
         )
         .collect();
     for (done, (write, pointer)) in writes.into_iter().enumerate() {
-        let response = graphql(api, write).map_err(|e| partial(e, done, review.total()))?;
+        let response: Value = graphql(api, &write).map_err(|e| partial(e, done, review.total()))?;
         let (id, body) = written(&response, pointer).ok_or_else(|| {
             partial(
                 "`gh` returned an unexpected response: the draft was created but not recorded as forge's".to_string(),
@@ -316,16 +316,4 @@ fn side_name(side: Side) -> &'static str {
         Side::New => "RIGHT",
         Side::Old => "LEFT",
     }
-}
-
-fn graphql(api: &Api, body: Value) -> Result<Value> {
-    let response: Value = api.send("POST", "graphql", &body)?;
-    if let Some(errors) = response["errors"].as_array().filter(|e| !e.is_empty()) {
-        return Err(errors
-            .iter()
-            .map(|e| e["message"].as_str().unwrap_or("unknown GraphQL error"))
-            .collect::<Vec<_>>()
-            .join("; "));
-    }
-    Ok(response)
 }
