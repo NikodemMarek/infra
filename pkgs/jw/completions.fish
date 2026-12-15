@@ -1,13 +1,13 @@
 function __jw_repos
-    set -l d ~/projects/*/.jj
-    path dirname $d | path basename
+    set -l state (set -q XDG_STATE_HOME; and echo $XDG_STATE_HOME; or echo ~/.local/state)
+    test -f $state/jw/repos.json; or return
+    string match -rg '^\s*"([^"]+)":' <$state/jw/repos.json
 end
 
-function __jw_workspaces
-    set -l root (jj --ignore-working-copy workspace root 2>/dev/null); or return
-    set -l d (string replace -r '\.agents/[^/]+$' '' -- $root).agents/*/.jj
+function __jw_sessions
+    set -l d @sessionsRoot@/*/.jj
     set -q d[1]; or return
-    path dirname $d | path basename
+    path dirname $d | path basename | string match -r '^(?:s-\d{4}-\d{6}(?:-\d+)?|r-[A-Za-z0-9][A-Za-z0-9._-]*-\d+)$'
 end
 
 function __jw_shpool_sessions
@@ -15,11 +15,9 @@ function __jw_shpool_sessions
 end
 
 complete -c jw -f
-complete -c jw -n __fish_use_subcommand -a 'new n cd c rm clone prune reap poll info agent a resume r review attach msg session done mate'
+complete -c jw -n __fish_use_subcommand -a 'cd c prune reap poll info agent a resume r review attach msg session done mate'
 complete -c jw -n '__fish_seen_subcommand_from prune' -l yes -d "don't ask; answer yes to every question"
 complete -c jw -n '__fish_seen_subcommand_from reap' -l dry-run -d "snapshot and fetch, print what would be removed; stop, remove and write nothing"
-complete -c jw -n '__fish_seen_subcommand_from new n' -s r -l revision -r -d 'revision to start from (default: trunk())'
-complete -c jw -n '__fish_seen_subcommand_from new n' -a '(__jw_repos)'
 complete -c jw -n '__fish_seen_subcommand_from agent a' -s r -l revision -r -d 'revision to start from (default: trunk())'
 complete -c jw -n '__fish_seen_subcommand_from agent a' -s d -l detach -d 'start the session in the background'
 complete -c jw -n '__fish_seen_subcommand_from agent a' -l reports-to -r -d 'the session this one reports to'
@@ -29,7 +27,7 @@ complete -c jw -n '__fish_seen_subcommand_from agent a' -a '(__jw_repos)'
 complete -c jw -n '__fish_seen_subcommand_from resume r' -s d -l detach -d 'start the session in the background'
 complete -c jw -n '__fish_seen_subcommand_from resume r' -l session -r -d 'resume the last session of the agent session NAME'
 complete -c jw -n '__fish_seen_subcommand_from resume r' -a '(__jw_repos)'
-complete -c jw -n '__fish_seen_subcommand_from cd c rm' -a '(__jw_workspaces)'
+complete -c jw -n '__fish_seen_subcommand_from cd c' -a '(__jw_sessions)'
 complete -c jw -n '__fish_seen_subcommand_from attach' -a '(__jw_shpool_sessions)'
 complete -c jw -n '__fish_seen_subcommand_from session; and not __fish_seen_subcommand_from get set status worktree list results ack' -a 'get set status worktree list results ack'
 complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from status; and not __fish_seen_subcommand_from busy idle waiting' -a 'busy idle waiting'

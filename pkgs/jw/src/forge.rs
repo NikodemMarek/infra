@@ -6,23 +6,12 @@ use serde::de::DeserializeOwned;
 use crate::cmd::output_timeout;
 
 pub struct Forge {
-    dir: Option<String>,
     timeout: Option<Duration>,
 }
 
 impl Forge {
     pub fn here() -> Forge {
-        Forge {
-            dir: None,
-            timeout: None,
-        }
-    }
-
-    pub fn in_dir(dir: &str) -> Forge {
-        Forge {
-            dir: Some(dir.to_string()),
-            timeout: None,
-        }
+        Forge { timeout: None }
     }
 
     pub fn timeout(mut self, limit: Duration) -> Forge {
@@ -33,9 +22,6 @@ impl Forge {
     pub fn output(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         let mut cmd = Command::new("forge");
         cmd.args(args).stderr(Stdio::piped());
-        if let Some(dir) = &self.dir {
-            cmd.current_dir(dir);
-        }
         let out = match self.timeout {
             Some(limit) => output_timeout(&mut cmd, None, limit)
                 .map_err(|e| format!("forge: {e}"))?

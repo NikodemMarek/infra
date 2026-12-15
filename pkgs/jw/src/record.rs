@@ -52,6 +52,10 @@ pub struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -143,6 +147,8 @@ impl Record {
         Some(Record {
             kind: text("kind"),
             workspace: text("workspace"),
+            repo: text("repo"),
+            start: text("start"),
             title: text("title"),
             description: text("description"),
             task: text("task"),
@@ -187,6 +193,8 @@ impl Record {
     pub fn merge(&mut self, other: Record) {
         self.kind = other.kind.or(self.kind.take());
         self.workspace = other.workspace.or(self.workspace.take());
+        self.repo = other.repo.or(self.repo.take());
+        self.start = other.start.or(self.start.take());
         self.title = other.title.or(self.title.take());
         self.description = other.description.or(self.description.take());
         self.task = other.task.or(self.task.take());

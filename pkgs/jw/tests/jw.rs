@@ -63,24 +63,18 @@ fn num(v: &Value) -> f64 {
     v.as_f64().unwrap_or_else(|| panic!("not a number: {v}"))
 }
 
+fn no_sessions(e: &Env) {
+    let left: Vec<_> = fs::read_dir(&e.sessions).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 #[test]
-fn n1_new_and_cd() {
+fn n1_cd() {
     let e = Env::new();
-    let repo = e.repo();
+    e.repo();
+    let ws = e.session("s-0101-000000");
 
-    let out = e.jw(&e.root, &["new", "repo"]);
-    out.ok();
-    let line = out.stdout.trim_end_matches('\n');
-    assert!(!line.contains('\n'), "one line expected: {:?}", out.stdout);
-    let ws = Path::new(line);
-    assert_eq!(ws.parent().unwrap(), e.root.join("repo.agents"));
-    let name = ws.file_name().unwrap().to_str().unwrap();
-    assert!(is_stamp(name, "w-"), "workspace name: {name}");
-    assert!(ws.join(".jj").is_dir());
-    let listed = e.jj(&repo, &["workspace", "list", "-T", "name ++ \"\\n\""]);
-    assert!(listed.lines().any(|l| l == name), "workspaces: {listed}");
-
-    let out = e.jw(&repo, &["cd", name]);
+    let out = e.jw(&e.root, &["cd", "s-0101-000000"]);
     out.ok();
     assert_eq!(out.stdout, format!("{}\n", ws.display()));
 }
@@ -98,8 +92,9 @@ fn a1_agent_detached_start() {
     out.ok();
     let name = started(&out);
     assert!(is_stamp(&name, "s-"), "session name: {name}");
-    let ws = e.root.join("repo.agents").join(&name);
+    let ws = e.sessions.join(&name);
     assert!(ws.join(".jj").is_dir());
+    assert!(!ws.join(".git").exists());
 
     let shpool = e.log("shpool.log");
     let attach: Vec<&str> = shpool
@@ -147,17 +142,17 @@ fn a2_agent_dashdash_after_non_repo() {
     e.repo();
 
     e.jw(&e.root, &["agent", "-d", "nope", "--", "x"])
-        .fail("jw: nope: not a repo");
+        .fail("jw: unknown repo nope; pass its clone URL (known: repo)");
     assert!(!e.logs.join("shpool.log").exists());
-    assert!(!e.root.join("repo.agents").exists());
+    no_sessions(&e);
 }
 
 #[test]
 fn a3_agent_leading_dashdash_is_all_prompt() {
     let e = Env::new();
-    let repo = e.repo();
+    e.repo();
 
-    let out = e.jw(&repo, &["agent", "-d", "--", "repo", "hello"]);
+    let out = e.jw(&e.root, &["agent", "-d", "--", "repo", "hello"]);
     out.ok();
     let name = started(&out);
     let log = e.log("claude.log");
@@ -197,7 +192,7 @@ fn a5_agent_repo_from_first_word() {
     let out = e.jw(&e.root, &["agent", "-d", "--", "repo hello"]);
     out.ok();
     let name = started(&out);
-    assert!(e.root.join("repo.agents").join(&name).join(".jj").is_dir());
+    assert!(e.sessions.join(&name).join(".jj").is_dir());
     let log = e.log("claude.log");
     assert_eq!(claude_args(&log), ["--", "repo hello"]);
 }
@@ -211,7 +206,7 @@ fn a6_agent_no_repo_fails() {
     e.jw(&e.root, &["agent", "-d", "--", "hello"]).fail(msg);
     e.jw(&e.root, &["agent", "-d"]).fail(msg);
     assert!(!e.logs.join("shpool.log").exists());
-    assert!(!e.root.join("repo.agents").exists());
+    no_sessions(&e);
 }
 
 #[test]
@@ -504,34 +499,28 @@ fn s2_status_and_done() {
 #[test]
 fn i1_info() {
     let e = Env::new();
-    let repo = e.repo();
+    e.repo();
+    let ws = e.session("s-info");
 
-    let out = e.jw(&repo, &["info"]);
+    let out = e.jw(&ws, &["info"]);
     out.ok();
     let v = out.json();
     assert_eq!(v["repo"], "repo");
-    assert_eq!(v["workspace"], "default");
-    assert_eq!(v["root"], repo.to_str().unwrap());
+    assert_eq!(v["workspace"], "s-info");
+    assert_eq!(v["root"], ws.to_str().unwrap());
     assert_eq!(v["subdir"], "");
     assert!(v["change"].as_str().is_some_and(|c| !c.is_empty()), "{v}");
     assert_eq!(v["stack"], json!({"index": 1, "size": 1}));
 
-    fs::create_dir_all(repo.join("sub/dir")).unwrap();
-    let v = e.jw(&repo.join("sub/dir"), &["info"]).ok().json();
-    assert_eq!(v["root"], repo.to_str().unwrap());
+    fs::create_dir_all(ws.join("sub/dir")).unwrap();
+    let v = e.jw(&ws.join("sub/dir"), &["info"]).ok().json();
+    assert_eq!(v["root"], ws.to_str().unwrap());
     assert_eq!(v["subdir"], "sub/dir");
 
-    let ws = e.workspace("w1");
+    e.jj(&ws, &["new", "-m", "a"]);
+    e.jj(&ws, &["new", "-m", "b"]);
+    e.jj(&ws, &["edit", "@-"]);
     let v = e.jw(&ws, &["info"]).ok().json();
-    assert_eq!(v["repo"], "repo");
-    assert_eq!(v["workspace"], "w1");
-    assert_eq!(v["root"], ws.to_str().unwrap());
-    assert_eq!(v["subdir"], "");
-
-    e.jj(&repo, &["new", "-m", "a"]);
-    e.jj(&repo, &["new", "-m", "b"]);
-    e.jj(&repo, &["edit", "@-"]);
-    let v = e.jw(&repo, &["info"]).ok().json();
     assert_eq!(v["stack"], json!({"index": 2, "size": 3}));
 
     let out = e.jw(&e.home, &["info"]);
@@ -539,42 +528,40 @@ fn i1_info() {
     assert_eq!(out.stdout, "");
 }
 
+const KEEP: &str = "s-0101-120000";
+const MERGED: &str = "s-0101-120001";
+
+fn not_merged(ws: &Path) {
+    fs::write(ws.join(".jj/not-merged"), "").unwrap();
+}
+
 #[test]
 fn p1_prune_merged_and_unmerged() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let merged = e.workspace("merged");
-    let keep = e.workspace("keep");
+    let merged = e.session(MERGED);
+    let keep = e.session(KEEP);
     fs::write(keep.join("work"), "w\n").unwrap();
     e.jj(&keep, &["commit", "-m", "local work"]);
+    not_merged(&keep);
     age(&merged, 2);
     age(&keep, 2);
 
     let out = e.jw(&e.root, &["prune", "--yes"]);
     out.ok();
     assert!(
-        out.stderr.contains("jw: removed repo.agents/merged"),
+        out.stderr.contains(&format!("jw: removed {MERGED}")),
         "{}",
         out.stderr
     );
     assert!(
         out.stderr
-            .contains("jw: kept repo.agents/keep: unpushed work: "),
+            .contains(&format!("jw: kept {KEEP}: unpushed work: ")),
         "{}",
         out.stderr
     );
     assert!(!merged.exists());
     assert!(keep.join(".jj").is_dir());
-    let listed = e.jj(
-        &e.root.join("repo"),
-        &["workspace", "list", "-T", "name ++ \"\\n\""],
-    );
-    let names: Vec<&str> = listed.lines().collect();
-    assert!(
-        names.contains(&"keep") && !names.contains(&"merged"),
-        "{names:?}"
-    );
 }
 
 fn s1_env() -> [(&'static str, &'static str); 1] {
@@ -659,8 +646,8 @@ fn stdout_has(out: &Out, line: &str) {
 fn r1_reap_done_record_drops_worktrees() {
     let e = Env::new();
     e.repo();
-    let own = e.workspace("s-own");
-    let other = e.workspace("s-other");
+    let own = e.session("s-0101-130001");
+    let other = e.session("s-other");
     e.write_record(
         "s-other",
         &json!({"workspace": dir_str(&other), "status": "idle"}).to_string(),
@@ -689,7 +676,7 @@ fn r1_reap_done_record_drops_worktrees() {
         dir_str(&own),
     ];
     e.write_record(
-        "s1",
+        "s-0101-130001",
         &json!({"workspace": dir_str(&own), "status": "done", "worktrees": wts}).to_string(),
     );
 
@@ -709,8 +696,8 @@ fn r1_reap_done_record_drops_worktrees() {
         format!("kept {}: not a hook-created workspace", a4.display()),
         format!("kept {}: workspace of session s-other", other.display()),
         format!("kept {}: in use by other processes", a5.display()),
-        format!("kept {}: workspace of session s1", own.display()),
-        "removed repo.agents/s-own".to_string(),
+        format!("kept {}: workspace of session s-0101-130001", own.display()),
+        "removed s-0101-130001".to_string(),
     ];
     assert_eq!(lines, want, "stderr: {}", out.stderr);
     assert!(!a1.exists());
@@ -732,14 +719,14 @@ fn r1_reap_done_record_drops_worktrees() {
     assert!(listed.lines().any(|l| l == "a-000000a2"), "{listed}");
 
     assert!(!own.exists(), "own workspace should be removed");
-    assert!(e.record("s1")["reaped"].is_number());
+    assert!(e.record("s-0101-130001")["reaped"].is_number());
 }
 
 #[test]
 fn r2_reap_leaves_worktrees_of_not_done_record() {
     let e = Env::new();
     e.repo();
-    let own = e.workspace("s-own");
+    let own = e.session("s1");
     let a1 = hook_ws(&e, "000000a1");
     e.write_record(
         "s1",
@@ -758,10 +745,10 @@ fn r2_reap_leaves_worktrees_of_not_done_record() {
 fn r3_reap_merged_branch_leaves_worktrees() {
     let e = Env::new();
     e.repo();
-    let m = e.workspace("s-m");
+    let m = e.session("s-0101-130003");
     let a9 = hook_ws(&e, "000000a9");
     e.write_record(
-        "s-m",
+        "s-0101-130003",
         &json!({
             "workspace": dir_str(&m),
             "mrs": ["https://x/1"],
@@ -780,7 +767,7 @@ fn r3_reap_merged_branch_leaves_worktrees() {
 fn r11_reap_keeps_live_session_after_merge_until_done() {
     let e = Env::new();
     e.repo();
-    let m = e.workspace("s-m");
+    let m = e.session("s-m");
     e.write_record(
         "s-m",
         &json!({"workspace": dir_str(&m), "mrs": ["https://x/1"], "notified": 1}).to_string(),
@@ -833,11 +820,11 @@ fn r11_reap_keeps_live_session_after_merge_until_done() {
 fn r4_reap_keeps_hook_workspace_with_work() {
     let e = Env::new();
     e.repo();
-    let own = e.workspace("s-own");
+    let own = e.session("s-0101-130001");
     let a1 = hook_ws(&e, "000000a1");
     fs::write(a1.join("work"), "w\n").unwrap();
     e.write_record(
-        "s1",
+        "s-0101-130001",
         &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
             .to_string(),
     );
@@ -851,10 +838,10 @@ fn r4_reap_keeps_hook_workspace_with_work() {
 fn r5_reap_keeps_non_hook_workspace() {
     let e = Env::new();
     e.repo();
-    let own = e.workspace("s-own");
+    let own = e.session("s-0101-130001");
     let a1 = e.workspace("a-1");
     e.write_record(
-        "s1",
+        "s-0101-130001",
         &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
             .to_string(),
     );
@@ -871,12 +858,12 @@ fn r5_reap_keeps_non_hook_workspace() {
 fn r9_reap_keeps_hook_workspace_with_committed_work() {
     let e = Env::new();
     e.repo();
-    let own = e.workspace("s-own");
+    let own = e.session("s-0101-130001");
     let a1 = hook_ws(&e, "000000a1");
     fs::write(a1.join("work"), "w\n").unwrap();
     e.jj(&a1, &["commit", "-m", "agent work"]);
     e.write_record(
-        "s1",
+        "s-0101-130001",
         &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
             .to_string(),
     );
@@ -891,7 +878,7 @@ fn r10_reap_reports_deletion_failure() {
     use std::os::unix::fs::PermissionsExt;
     let e = Env::new();
     e.repo();
-    let own = e.workspace("s-own");
+    let own = e.session("s-0101-130001");
     let a1 = hook_ws(&e, "000000a1");
     let ro = a1.join("ro");
     fs::create_dir(&ro).unwrap();
@@ -899,7 +886,7 @@ fn r10_reap_reports_deletion_failure() {
     fs::write(ro.join("f"), "x\n").unwrap();
     fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
     e.write_record(
-        "s1",
+        "s-0101-130001",
         &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
             .to_string(),
     );
@@ -958,7 +945,7 @@ fn r8_reap_missing_tools_on_path() {
 fn r6_reap_busy_done_record_keeps_everything() {
     let e = Env::new();
     e.repo();
-    let own = e.workspace("s-own");
+    let own = e.session("s1");
     let a1 = hook_ws(&e, "000000a1");
     e.write_record(
         "s1",
@@ -983,7 +970,7 @@ fn r6_reap_busy_done_record_keeps_everything() {
 fn r7_reap_already_reaped_record_not_dropped_again() {
     let e = Env::new();
     e.repo();
-    let own = e.workspace("s-own");
+    let own = e.session("s1");
     let a1 = hook_ws(&e, "000000a1");
     e.write_record(
         "s1",
@@ -1003,7 +990,7 @@ const MR: &str = "https://github.com/o/r/pull/1";
 
 fn poll_env(e: &Env, mark: Option<Value>) {
     e.repo();
-    let ws = e.workspace("s-poll");
+    let ws = e.session("p1");
     let mut rec = json!({"workspace": dir_str(&ws), "status": "idle", "mrs": [MR]});
     if let Some(m) = mark {
         rec["mr_marks"] = json!({ MR: m });
@@ -1200,7 +1187,7 @@ fn a9_agent_reports_to_missing_record() {
     )
     .fail("jw: no session record ghost");
     assert!(!e.logs.join("shpool.log").exists());
-    assert!(!e.root.join("repo.agents").exists());
+    no_sessions(&e);
 }
 
 #[test]
@@ -1219,7 +1206,7 @@ fn a10_agent_reports_to_invalid_name() {
     )
     .fail("jw: invalid session name: ''");
     assert!(!e.logs.join("shpool.log").exists());
-    assert!(!e.root.join("repo.agents").exists());
+    no_sessions(&e);
 }
 
 #[test]
@@ -1643,39 +1630,28 @@ fn rn9_hostile_body_stays_quoted() {
 }
 
 fn mate_home(e: &Env) -> std::path::PathBuf {
-    e.root.join("mate")
+    e.sessions.join("mate")
 }
 
 fn mate_repo(e: &Env) -> std::path::PathBuf {
     let home = mate_home(e);
-    e.jj(&e.root, &["git", "init", "mate"]);
+    e.jj(&e.sessions, &["git", "init", "mate"]);
     fs::write(home.join("file"), "content\n").unwrap();
     e.jj(&home, &["commit", "-m", "init"]);
     e.jj(&home, &["bookmark", "create", "main", "-r", "@-"]);
     home
 }
 
-fn workspace_of(e: &Env, home: &Path, name: &str) -> std::path::PathBuf {
-    let agents = format!("{}.agents", home.display());
-    let d = Path::new(&agents).join(name);
-    fs::create_dir_all(&agents).unwrap();
-    e.jj(
-        home,
-        &[
-            "workspace",
-            "add",
-            "--name",
-            name,
-            "-r",
-            "main",
-            d.to_str().unwrap(),
-        ],
-    );
-    d
+fn commit_of(e: &Env, dir: &Path, rev: &str) -> String {
+    e.jj(dir, &["log", "--no-graph", "-r", rev, "-T", "commit_id"])
 }
 
-fn write_transcript(e: &Env, home: &Path, id: &str, ws: &Path) {
-    let key: String = home
+fn task_record(e: &Env, ws: &Path) -> String {
+    json!({"kind": "task", "workspace": dir_str(ws), "repo": e.forge_url()}).to_string()
+}
+
+fn write_transcript(e: &Env, id: &str, ws: &Path) {
+    let key: String = ws
         .to_str()
         .unwrap()
         .chars()
@@ -1716,14 +1692,13 @@ fn mate_start(e: &Env, dir: &Path) -> String {
 fn m1_mate_fresh_start() {
     let e = Env::new();
     e.jw(&e.root, &["mate"]).ok();
-    assert!(mate_home(&e).join(".jj").is_dir());
+    let ws = mate_home(&e);
+    assert!(ws.join(".jj").is_dir());
 
     let starts = shpool_starts(&e);
     assert_eq!(starts.len(), 1, "{:?}", shpool_lines(&e));
     let name = starts[0].split_whitespace().last().unwrap().to_string();
     assert!(is_stamp(&name, "s-"), "session name: {name}");
-    let ws = e.root.join("mate.agents").join(&name);
-    assert!(ws.join(".jj").is_dir());
     assert_eq!(mate_start(&e, &ws), name);
     let lines = shpool_lines(&e);
     assert!(
@@ -1755,15 +1730,16 @@ fn m1_mate_fresh_start() {
 fn m2_mate_uses_existing_repo() {
     let e = Env::new();
     let home = mate_repo(&e);
+    let main = commit_of(&e, &home, "main");
     e.jw(&e.root, &["mate"]).ok();
     let starts = shpool_starts(&e);
     assert_eq!(starts.len(), 1, "{:?}", shpool_lines(&e));
     let name = starts[0].split_whitespace().last().unwrap().to_string();
-    let ws = e.root.join("mate.agents").join(&name);
-    assert!(ws.join("file").is_file(), "workspace not on main");
-    let listed = e.jj(&home, &["workspace", "list", "-T", "name ++ \"\\n\""]);
-    assert!(listed.lines().any(|l| l == name), "workspaces: {listed}");
+    assert_eq!(mate_start(&e, &home), name);
+    assert!(home.join("file").is_file());
+    assert_eq!(commit_of(&e, &home, "main"), main);
     assert_eq!(e.record(&name)["kind"], "mate");
+    assert_eq!(e.record(&name)["workspace"], home.to_str().unwrap());
 }
 
 #[test]
@@ -1887,14 +1863,13 @@ fn m5b_agent_child_env_drops_claude_config_dir() {
 #[test]
 fn m6_resume_session_mate() {
     let e = Env::new();
-    let home = mate_repo(&e);
+    let ws = mate_repo(&e);
     let name = "s-1124-000001";
-    let ws = workspace_of(&e, &home, name);
     e.write_record(
         name,
         &format!(r#"{{"kind":"mate","workspace":"{}"}}"#, ws.display()),
     );
-    write_transcript(&e, &home, "mate-id", &ws);
+    write_transcript(&e, "mate-id", &ws);
 
     let out = e.jw(&e.root, &["resume", "-d", "--session", name]);
     out.ok();
@@ -1913,14 +1888,11 @@ fn m6_resume_session_mate() {
 #[test]
 fn m7_resume_session_task() {
     let e = Env::new();
-    let home = e.repo();
+    e.repo();
     let name = "s-1124-000002";
-    let ws = e.workspace(name);
-    e.write_record(
-        name,
-        &format!(r#"{{"kind":"task","workspace":"{}"}}"#, ws.display()),
-    );
-    write_transcript(&e, &home, "task-id", &ws);
+    let ws = e.session(name);
+    e.write_record(name, &task_record(&e, &ws));
+    write_transcript(&e, "task-id", &ws);
 
     let out = e.jw(&e.root, &["resume", "-d", "--session", name]);
     out.ok();
@@ -1935,16 +1907,15 @@ fn m7_resume_session_task() {
 #[test]
 fn m8_picker_resume_mate_workspace() {
     let e = Env::new();
-    let home = mate_repo(&e);
+    let ws = mate_repo(&e);
     let name = "s-1124-000003";
-    let ws = workspace_of(&e, &home, name);
     e.write_record(
         name,
         &format!(r#"{{"kind":"mate","workspace":"{}"}}"#, ws.display()),
     );
-    write_transcript(&e, &home, "mate-id", &ws);
+    write_transcript(&e, "mate-id", &ws);
 
-    let out = e.jw(&e.root, &["resume", "-d", "mate"]);
+    let out = e.jw(&e.root, &["resume", "-d"]);
     out.ok();
     assert_eq!(started_in(&out, "mate"), name);
     assert_eq!(mate_start(&e, &ws), name);
@@ -2001,92 +1972,41 @@ fn m10_done_in_mate() {
     assert_eq!(r["kind"], "mate");
 }
 
-fn resume_taken(e: &Env, kind: &str) -> (Out, std::path::PathBuf) {
+#[test]
+fn m12_picker_skips_running_sessions() {
+    let e = Env::new();
+    e.repo();
     let name = "s-1124-000005";
-    let (home, ws) = if kind == "mate" {
-        let home = mate_repo(e);
-        let ws = workspace_of(e, &home, name);
-        (home, ws)
-    } else {
-        (e.repo(), e.workspace(name))
-    };
-    e.write_record(
-        name,
-        &format!(r#"{{"kind":"{kind}","workspace":"{}"}}"#, ws.display()),
-    );
-    write_transcript(e, &home, "old-id", &ws);
+    let ws = e.session(name);
+    e.write_record(name, &task_record(&e, &ws));
+    write_transcript(&e, "old-id", &ws);
     fs::write(e.dir.join("shpool-state"), format!("{name} disconnected\n")).unwrap();
 
-    let repo = home.file_name().unwrap().to_str().unwrap();
-    let out = e.jw(&e.root, &["resume", "-d", repo]);
-    out.ok();
-    let new = started_in(&out, repo);
-    assert_ne!(new, name);
-    assert!(is_stamp(&new, "s-"), "session name: {new}");
-    assert!(
-        !shpool_lines(e).iter().any(|l| l.contains("kill")),
-        "{:?}",
-        shpool_lines(e)
-    );
-    let r = e.record(&new);
-    assert_eq!(r["kind"], kind);
-    assert_eq!(e.record(name)["kind"], kind);
-    (out, ws)
+    e.jw(&e.root, &["resume", "-d", "repo"])
+        .fail("no sessions to resume");
+    assert!(shpool_starts(&e).is_empty(), "{:?}", shpool_lines(&e));
 }
 
 #[test]
-fn m11_resume_taken_mate_gets_new_name() {
+fn m13_resume_with_gone_clone_clones_again() {
     let e = Env::new();
-    let (out, ws) = resume_taken(&e, "mate");
-    let new = started_in(&out, "mate");
-    assert_eq!(mate_start(&e, &ws), new);
-    assert_eq!(
-        claude_args(&e.log("claude-mate.log")),
-        ["--resume", "old-id"]
-    );
-}
-
-#[test]
-fn m12_resume_taken_task_gets_new_name() {
-    let e = Env::new();
-    let (out, _) = resume_taken(&e, "task");
-    let new = started(&out);
-    let starts = shpool_starts(&e);
-    assert_eq!(starts.len(), 1, "{:?}", shpool_lines(&e));
-    assert!(starts[0].contains("--ttl 1d"), "{}", starts[0]);
-    assert!(starts[0].ends_with(&new), "{}", starts[0]);
-    assert_eq!(claude_args(&e.log("claude.log")), ["--resume", "old-id"]);
-}
-
-#[test]
-fn m13_resume_mate_with_gone_workspace() {
-    let e = Env::new();
-    e.jw(&e.root, &["mate"]).ok();
-    let home = mate_home(&e);
-    let alias = e.jj(&home, &["config", "list", "--repo", "revset-aliases"]);
-    assert!(
-        alias.contains("trunk()") && alias.contains("main"),
-        "{alias}"
-    );
-    let starts = shpool_starts(&e);
-    let name = starts[0].split_whitespace().last().unwrap().to_string();
-    let ws = e.root.join("mate.agents").join(&name);
-    write_transcript(&e, &home, "mate-id", &ws);
-    e.jj(&home, &["workspace", "forget", &name]);
+    e.repo();
+    let name = "s-1124-000007";
+    let ws = e.session(name);
+    e.write_record(name, &task_record(&e, &ws));
+    write_transcript(&e, "task-id", &ws);
     fs::remove_dir_all(&ws).unwrap();
-    fs::remove_file(e.dir.join("shpool-state")).unwrap();
-    fs::remove_file(e.logs.join("shpool.log")).unwrap();
 
-    let out = e.jw(&e.root, &["resume", "-d", "--session", &name]);
+    let out = e.jw(&e.root, &["resume", "-d", "--session", name]);
     out.ok();
-    assert_eq!(started_in(&out, "mate"), name);
-    assert!(ws.join(".jj").is_dir(), "workspace not recreated");
-    assert_eq!(mate_start(&e, &ws), name);
-    assert_eq!(
-        claude_args(&e.log("claude-mate.log")),
-        ["--resume", "mate-id"]
+    assert_eq!(started(&out), name);
+    assert!(ws.join(".jj").is_dir(), "clone not recreated");
+    assert!(
+        out.stderr.contains("recreated it on trunk"),
+        "{}",
+        out.stderr
     );
-    assert_eq!(e.record(&name)["kind"], "mate");
+    assert_eq!(claude_args(&e.log("claude.log")), ["--resume", "task-id"]);
 }
 
 #[test]
@@ -2104,25 +2024,14 @@ fn m14_mate_without_remote_has_no_fetch_error() {
 }
 
 #[test]
-fn m15_prune_leaves_mate_workspace() {
+fn m15_prune_leaves_the_mate_clone() {
     let e = Env::new();
     e.repo();
-    let merged = e.workspace("merged");
+    let merged = e.session(MERGED);
     age(&merged, 2);
-    let home = mate_repo(&e);
-    e.jj(
-        &home,
-        &[
-            "config",
-            "set",
-            "--repo",
-            "revset-aliases.\"trunk()\"",
-            "main",
-        ],
-    );
-    let name = "s-1124-000006";
-    let ws = workspace_of(&e, &home, name);
+    let ws = mate_repo(&e);
     age(&ws, 2);
+    let name = "s-1124-000006";
     e.write_record(
         name,
         &format!(r#"{{"kind":"mate","workspace":"{}"}}"#, ws.display()),
@@ -2132,14 +2041,12 @@ fn m15_prune_leaves_mate_workspace() {
     let out = e.jw(&e.root, &["prune", "--yes"]);
     out.ok();
     assert!(
-        out.stderr.contains("jw: removed repo.agents/merged"),
+        out.stderr.contains(&format!("jw: removed {MERGED}")),
         "{}",
         out.stderr
     );
     assert!(!merged.exists());
     assert!(ws.join(".jj").is_dir(), "{}", out.stderr);
-    let listed = e.jj(&home, &["workspace", "list", "-T", "name ++ \"\\n\""]);
-    assert!(listed.lines().any(|l| l == name), "workspaces: {listed}");
     assert!(
         !shpool_lines(&e).iter().any(|l| l.contains("kill")),
         "{:?}",
@@ -2154,20 +2061,14 @@ fn m15_prune_leaves_mate_workspace() {
 #[test]
 fn m16_mate_init_without_main() {
     let e = Env::new();
-    e.jj(&e.root, &["git", "init", "mate"]);
+    e.jj(&e.sessions, &["git", "init", "mate"]);
     let home = mate_home(&e);
     e.jw(&e.root, &["mate"]).ok();
     let starts = shpool_starts(&e);
     assert_eq!(starts.len(), 1, "{:?}", shpool_lines(&e));
     let name = starts[0].split_whitespace().last().unwrap().to_string();
-    let ws = e.root.join("mate.agents").join(&name);
-    assert_eq!(mate_start(&e, &ws), name);
-    let main = e.jj(
-        &home,
-        &["log", "--no-graph", "-r", "main", "-T", "commit_id"],
-    );
-    let parent = e.jj(&ws, &["log", "--no-graph", "-r", "@-", "-T", "commit_id"]);
-    assert_eq!(parent, main);
+    assert_eq!(mate_start(&e, &home), name);
+    assert_eq!(commit_of(&e, &home, "main"), commit_of(&e, &home, "@-"));
     assert_eq!(e.record(&name)["kind"], "mate");
 }
 
@@ -2448,9 +2349,9 @@ fn read_result(e: &Env, name: &str, seq: u64) -> Value {
     e.result(name, seq)
 }
 
-fn headless(e: &Env, extra: Value) -> (std::path::PathBuf, std::path::PathBuf) {
-    let home = e.repo();
-    let ws = e.workspace("C");
+fn headless(e: &Env, extra: Value) -> std::path::PathBuf {
+    e.repo();
+    let ws = e.session("C");
     let mut rec = json!({
         "kind": "task",
         "headless": true,
@@ -2463,7 +2364,7 @@ fn headless(e: &Env, extra: Value) -> (std::path::PathBuf, std::path::PathBuf) {
     }
     e.write_record("C", &rec.to_string());
     e.write_record("M", r#"{"kind":"mate"}"#);
-    (home, ws)
+    ws
 }
 
 fn set_active(e: &Env, content: &str) {
@@ -2524,7 +2425,7 @@ fn event_seqs(e: &Env) -> Vec<u64> {
 #[test]
 fn wt1_turn_runs_claude_and_writes_the_result() {
     let e = Env::new();
-    let (_, ws) = headless(&e, json!({"status": "idle"}));
+    let ws = headless(&e, json!({"status": "idle"}));
     add_queue(&e, "C", "1-1.txt", "do the thing");
     claude_out(
         &e,
@@ -2592,9 +2493,9 @@ fn wt1_turn_runs_claude_and_writes_the_result() {
 #[test]
 fn wt2_turn_resumes_the_stored_session_not_the_newest_transcript() {
     let e = Env::new();
-    let (home, ws) = headless(&e, json!({"status": "idle", "claude_session": "own-id"}));
-    write_transcript(&e, &home, "own-id", &ws);
-    write_transcript(&e, &home, "other-id", &ws);
+    let ws = headless(&e, json!({"status": "idle", "claude_session": "own-id"}));
+    write_transcript(&e, "own-id", &ws);
+    write_transcript(&e, "other-id", &ws);
     add_queue(&e, "C", "1-1.txt", "next");
     claude_out(&e, &[result_event("ok")]);
     turn(&e).ok();
@@ -2606,8 +2507,8 @@ fn wt2_turn_resumes_the_stored_session_not_the_newest_transcript() {
 #[test]
 fn wt2b_first_turn_starts_fresh_and_stores_the_session() {
     let e = Env::new();
-    let (home, ws) = headless(&e, json!({"status": "idle"}));
-    write_transcript(&e, &home, "other-id", &ws);
+    let ws = headless(&e, json!({"status": "idle"}));
+    write_transcript(&e, "other-id", &ws);
     add_queue(&e, "C", "1-1.txt", "first");
     claude_out(
         &e,
@@ -2746,7 +2647,7 @@ fn wt7_message_during_a_turn_runs_as_the_next_turn() {
 #[test]
 fn wt8_turn_needs_a_headless_record() {
     let e = Env::new();
-    let (_, ws) = headless(&e, json!({}));
+    let ws = headless(&e, json!({}));
     e.write_record(
         "C",
         &json!({"kind":"task","workspace":dir_str(&ws)}).to_string(),
@@ -2782,7 +2683,7 @@ fn wt10_empty_queue_closes_the_turn() {
 #[test]
 fn dm1_msg_to_idle_worker_starts_a_turn() {
     let e = Env::new();
-    let (_, ws) = headless(&e, json!({"status": "idle"}));
+    let ws = headless(&e, json!({"status": "idle"}));
     let o = e.jw(&e.root, &["msg", "C", "hi"]);
     o.ok();
     assert!(o.stderr.contains("jw: started a turn of C"), "{}", o.stderr);
@@ -3033,7 +2934,7 @@ fn k3_headless_agent_with_nats_down_creates_no_workspace() {
         &["agent", "-d", "--reports-to", "M", "repo", "--", "brief"],
     );
     o.fail(&format!("jw: cannot reach NATS at {url}: "));
-    assert!(!e.root.join("repo.agents").exists());
+    no_sessions(&e);
     assert!(!e.logs.join("systemd-run.log").exists());
 }
 
@@ -3043,16 +2944,8 @@ fn k3_agent_with_nats_down_creates_no_workspace() {
     e.repo();
     let (o, url) = jw_down(&e, &e.root, &["agent", "-d", "repo", "hi"]);
     o.fail(&format!("jw: cannot reach NATS at {url}: "));
-    assert!(!e.root.join("repo.agents").exists());
+    no_sessions(&e);
     assert!(!e.logs.join("claude.log").exists());
-}
-
-#[test]
-fn k3_new_works_with_nats_down() {
-    let e = Env::new();
-    e.repo();
-    let (o, _) = jw_down(&e, &e.root, &["new", "repo"]);
-    o.ok();
 }
 
 #[test]
@@ -3113,8 +3006,8 @@ fn dm7_reaped_worker_refuses() {
 #[test]
 fn rs1_resume_refuses_headless_by_name() {
     let e = Env::new();
-    let (home, ws) = headless(&e, json!({"status": "idle"}));
-    write_transcript(&e, &home, "id", &ws);
+    let ws = headless(&e, json!({"status": "idle"}));
+    write_transcript(&e, "id", &ws);
     e.jw(&e.root, &["resume", "-d", "--session", "C"])
         .fail("C is a headless worker; use jw msg");
     assert!(shpool_starts(&e).is_empty());
@@ -3124,14 +3017,15 @@ fn rs1_resume_refuses_headless_by_name() {
 #[test]
 fn rs2_resume_refuses_headless_picked_row() {
     let e = Env::new();
-    let home = e.repo();
+    e.repo();
     let name = "s-1124-000007";
-    let ws = e.workspace(name);
+    let ws = e.session(name);
     e.write_record(
         name,
-        &json!({"kind":"task","headless":true,"workspace":dir_str(&ws)}).to_string(),
+        &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"repo":e.forge_url()})
+            .to_string(),
     );
-    write_transcript(&e, &home, "id", &ws);
+    write_transcript(&e, "id", &ws);
     e.jw(&e.root, &["resume", "-d", "repo"])
         .fail("is a headless worker; use jw msg");
     assert!(shpool_starts(&e).is_empty());
@@ -3141,36 +3035,36 @@ fn rs2_resume_refuses_headless_picked_row() {
 fn hr1_reap_keeps_a_headless_workspace_until_done() {
     let e = Env::new();
     e.repo();
-    let ws = e.workspace("C");
+    let ws = e.session("s-0101-130002");
     e.write_record(
-        "C",
+        "s-0101-130002",
         &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"status":"idle"})
             .to_string(),
     );
     e.jw(&e.root, &["reap"]).ok();
     assert!(ws.join(".jj").is_dir());
-    assert!(e.record("C").get("reaped").is_none());
+    assert!(e.record("s-0101-130002").get("reaped").is_none());
 
     e.write_record(
-        "C",
+        "s-0101-130002",
         &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"status":"done"})
             .to_string(),
     );
     e.jw(&e.root, &["reap"]).ok();
     assert!(!ws.exists());
-    assert!(e.record("C")["reaped"].is_number());
+    assert!(e.record("s-0101-130002")["reaped"].is_number());
 }
 
 #[test]
 fn hr2_prune_keeps_a_headless_workspace() {
     let e = Env::new();
     e.repo();
-    let merged = e.workspace("merged");
+    let merged = e.session(MERGED);
     age(&merged, 2);
-    let ws = e.workspace("C");
+    let ws = e.session(KEEP);
     age(&ws, 2);
     e.write_record(
-        "C",
+        KEEP,
         &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"status":"idle"})
             .to_string(),
     );
@@ -3213,7 +3107,7 @@ fn wt12_opening_a_turn_keeps_done() {
 #[test]
 fn wt13_error_after_open_is_a_died_result() {
     let e = Env::new();
-    let (_, ws) = headless(&e, json!({"status": "idle"}));
+    let ws = headless(&e, json!({"status": "idle"}));
     add_queue(&e, "C", "1-1.txt", "go");
     e.write_record(
         "C",
@@ -3237,7 +3131,7 @@ fn wt13_error_after_open_is_a_died_result() {
 fn p5_poll_headless_record_gets_merged_wrap_up() {
     let e = Env::new();
     e.repo();
-    let ws = e.workspace("s-poll");
+    let ws = e.session("C");
     e.write_record(
         "C",
         &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"status":"idle",
@@ -3766,7 +3660,7 @@ fn worker_compact(e: &Env, seq: &str) -> Out {
 #[test]
 fn ic8_worker_compact_eligible_starts_the_unit() {
     let e = Env::new();
-    let (_, ws) = headless(&e, json!({"status": "idle", "result_seq": 2}));
+    let ws = headless(&e, json!({"status": "idle", "result_seq": 2}));
     worker_compact(&e, "2").ok();
     let log = systemd_run_log(&e);
     assert_eq!(log.lines().count(), 1, "{log}");
@@ -4024,13 +3918,13 @@ fn pm4_headless_turn_with_ask_permissions_denies_prompts() {
 
 fn resume_task_log(e: &Env, extra: &str) -> String {
     let name = "s-1124-000001";
-    let repo = e.repo();
-    let ws = e.workspace(name);
+    e.repo();
+    let ws = e.session(name);
     e.write_record(
         name,
         &format!(r#"{{"kind":"task","workspace":"{}"{extra}}}"#, ws.display()),
     );
-    write_transcript(e, &repo, "task-id", &ws);
+    write_transcript(e, "task-id", &ws);
     e.jw(&e.root, &["resume", "-d", "--session", name]).ok();
     e.log("claude.log")
 }
@@ -4053,16 +3947,6 @@ fn pm5_resume_takes_permissions_from_the_record() {
     assert!(a.contains(&"--resume"), "{a:?}");
 }
 
-fn add_remote(e: &Env) {
-    let remote = e.root.join("remote");
-    e.jj(&e.root, &["git", "init", "--colocate", "remote"]);
-    let url = remote.join(".git");
-    e.jj(
-        &e.root.join("repo"),
-        &["git", "remote", "add", "origin", url.to_str().unwrap()],
-    );
-}
-
 fn pushed_work(e: &Env, ws: &Path) {
     fs::write(ws.join("work"), "w\n").unwrap();
     e.jj(ws, &["commit", "-m", "pushed work"]);
@@ -4081,13 +3965,12 @@ const OLD: u64 = 8 * 24;
 fn o1_reap_removes_old_orphan_with_pushed_work() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     pushed_work(&e, &ws);
     age(&ws, OLD);
     let out = e.jw(&e.root, &["reap"]);
     out.ok();
-    stdout_has(&out, "removed repo.agents/keep");
+    stdout_has(&out, &format!("removed {KEEP}"));
     assert!(!ws.exists());
 }
 
@@ -4095,16 +3978,17 @@ fn o1_reap_removes_old_orphan_with_pushed_work() {
 fn o2_reap_keeps_old_orphan_with_local_work() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     local_work(&e, &ws);
+    not_merged(&ws);
     age(&ws, OLD);
     let out = e.jw(&e.root, &["reap"]);
     out.ok();
     assert!(
-        out.stdout.lines().any(|l| {
-            l.starts_with("kept repo.agents/keep: unpushed work: ") && l.contains("local only")
-        }),
+        out.stdout
+            .lines()
+            .any(|l| l.starts_with(&format!("kept {KEEP}: unpushed work: "))
+                && l.contains("local only")),
         "{}",
         out.stdout
     );
@@ -4115,13 +3999,12 @@ fn o2_reap_keeps_old_orphan_with_local_work() {
 fn o3_reap_leaves_young_orphan_alone() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     pushed_work(&e, &ws);
     age(&ws, 3 * 24);
     let out = e.jw(&e.root, &["reap"]);
     out.ok();
-    assert!(!out.stdout.contains("repo.agents/keep"), "{}", out.stdout);
+    assert!(!out.stdout.contains(KEEP), "{}", out.stdout);
     assert!(ws.join(".jj").is_dir());
 }
 
@@ -4129,58 +4012,56 @@ fn o3_reap_leaves_young_orphan_alone() {
 fn o4_reap_removes_done_record_with_empty_workspace() {
     let e = Env::new();
     e.repo();
-    let ws = e.workspace("keep");
+    let ws = e.session("s-0101-130001");
     e.write_record(
-        "s1",
+        "s-0101-130001",
         &json!({"workspace": dir_str(&ws), "status": "done"}).to_string(),
     );
     let out = e.jw(&e.root, &["reap"]);
     out.ok();
     assert!(!ws.exists(), "{}", out.stdout);
-    assert!(e.record("s1")["reaped"].is_number());
+    assert!(e.record("s-0101-130001")["reaped"].is_number());
 }
 
 #[test]
 fn o5_reap_dry_run_changes_nothing() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     pushed_work(&e, &ws);
     age(&ws, OLD);
-    let done = e.workspace("s-done");
+    let done = e.session("s-done");
     e.write_record(
-        "s1",
+        "s-done",
         &json!({"workspace": dir_str(&done), "status": "done"}).to_string(),
     );
-    let before = e.record("s1");
+    let before = e.record("s-done");
     let out = e.jw(&e.root, &["reap", "--dry-run"]);
     out.ok();
-    stdout_has(&out, "would remove repo.agents/keep");
+    stdout_has(&out, &format!("would remove {KEEP}"));
     assert!(!out.stdout.lines().any(|l| l.starts_with("removed ")));
     assert!(ws.join(".jj").is_dir());
     assert!(done.join(".jj").is_dir());
-    assert_eq!(e.record("s1"), before);
+    assert_eq!(e.record("s-done"), before);
     let again = e.jw(&e.root, &["reap", "--dry-run"]);
     again.ok();
-    stdout_has(&again, "would remove repo.agents/keep");
+    stdout_has(&again, &format!("would remove {KEEP}"));
 }
 
 #[test]
 fn o6_reap_ignored_build_dir_is_not_work() {
     let e = Env::new();
     let home = e.repo();
-    add_remote(&e);
     fs::write(home.join(".gitignore"), "target/\n").unwrap();
     e.jj(&home, &["commit", "-m", "ignore target"]);
     e.jj(&home, &["bookmark", "set", "main", "-r", "@-"]);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     fs::create_dir(ws.join("target")).unwrap();
     fs::write(ws.join("target/out"), "x\n").unwrap();
     age(&ws, OLD);
     let out = e.jw(&e.root, &["reap"]);
     out.ok();
-    stdout_has(&out, "removed repo.agents/keep");
+    stdout_has(&out, &format!("removed {KEEP}"));
     assert!(!ws.exists());
 }
 
@@ -4188,13 +4069,13 @@ fn o6_reap_ignored_build_dir_is_not_work() {
 fn o7_prune_keeps_live_record_workspace() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     pushed_work(&e, &ws);
     e.write_record(
-        "s1",
+        KEEP,
         &json!({"workspace": dir_str(&ws), "status": "idle"}).to_string(),
     );
+    not_merged(&ws);
     age(&ws, 2);
     e.jw(&e.root, &["prune", "--yes"]).ok();
     assert!(ws.join(".jj").is_dir());
@@ -4204,17 +4085,16 @@ fn o7_prune_keeps_live_record_workspace() {
 fn o8_reap_orphan_pass_skips_live_record_workspace() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     pushed_work(&e, &ws);
     e.write_record(
-        "s1",
+        KEEP,
         &json!({"workspace": dir_str(&ws), "status": "idle"}).to_string(),
     );
     age(&ws, OLD);
     let out = e.jw(&e.root, &["reap"]);
     out.ok();
-    assert!(!out.stdout.contains("repo.agents/keep"), "{}", out.stdout);
+    assert!(!out.stdout.contains(KEEP), "{}", out.stdout);
     assert!(ws.join(".jj").is_dir());
 }
 
@@ -4222,8 +4102,7 @@ fn o8_reap_orphan_pass_skips_live_record_workspace() {
 fn o9_reap_keeps_orphan_with_local_descendant() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     pushed_work(&e, &ws);
     fs::write(ws.join("b"), "b\n").unwrap();
     e.jj(&ws, &["commit", "-m", "local descendant"]);
@@ -4234,7 +4113,7 @@ fn o9_reap_keeps_orphan_with_local_descendant() {
     assert!(
         out.stdout
             .lines()
-            .any(|l| l.starts_with("kept repo.agents/keep: unpushed work: ")),
+            .any(|l| l.starts_with(&format!("kept {KEEP}: unpushed work: "))),
         "{}",
         out.stdout
     );
@@ -4242,35 +4121,17 @@ fn o9_reap_keeps_orphan_with_local_descendant() {
 }
 
 #[test]
-fn o12_reap_removes_orphan_on_trunk_below_others_work() {
-    let e = Env::new();
-    e.repo();
-    add_remote(&e);
-    let other = e.workspace("other");
-    local_work(&e, &other);
-    e.jj(&other, &["new", "main"]);
-    let ws = e.workspace("keep");
-    e.jj(&ws, &["edit", "main", "--ignore-immutable"]);
-    age(&ws, OLD);
-    let out = e.jw(&e.root, &["reap"]);
-    out.ok();
-    stdout_has(&out, "removed repo.agents/keep");
-    assert!(!ws.exists());
-}
-
-#[test]
 fn o10_reap_keeps_orphan_with_oversized_untracked_file() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     fs::write(ws.join("big"), vec![b'x'; 2 * 1024 * 1024]).unwrap();
     e.jj(&ws, &["status"]);
     age(&ws, OLD);
     let out = e.jw(&e.root, &["reap"]);
     out.ok();
     assert!(
-        format!("{}{}", out.stdout, out.stderr).contains("kept repo.agents/keep"),
+        format!("{}{}", out.stdout, out.stderr).contains(&format!("kept {KEEP}")),
         "stdout: {}\nstderr: {}",
         out.stdout,
         out.stderr
@@ -4282,11 +4143,10 @@ fn o10_reap_keeps_orphan_with_oversized_untracked_file() {
 fn o13_reap_keeps_orphan_with_ignored_non_build_file() {
     let e = Env::new();
     let home = e.repo();
-    add_remote(&e);
     fs::write(home.join(".gitignore"), "secret.key\n").unwrap();
     e.jj(&home, &["commit", "-m", "ignore secret"]);
     e.jj(&home, &["bookmark", "set", "main", "-r", "@-"]);
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     pushed_work(&e, &ws);
     fs::write(ws.join("secret.key"), "k\n").unwrap();
     age(&ws, OLD);
@@ -4295,7 +4155,7 @@ fn o13_reap_keeps_orphan_with_ignored_non_build_file() {
     assert!(
         out.stdout
             .lines()
-            .any(|l| l.starts_with("kept repo.agents/keep: untracked files: ")),
+            .any(|l| l.starts_with(&format!("kept {KEEP}: untracked files: "))),
         "{}",
         out.stdout
     );
@@ -4306,16 +4166,15 @@ fn o13_reap_keeps_orphan_with_ignored_non_build_file() {
 fn o11_reap_orphan_pass_runs_once_a_day() {
     let e = Env::new();
     e.repo();
-    add_remote(&e);
     e.jw(&e.root, &["reap"]).ok();
-    let ws = e.workspace("keep");
+    let ws = e.session(KEEP);
     pushed_work(&e, &ws);
     age(&ws, OLD);
     let out = e.jw(&e.root, &["reap"]);
     out.ok();
-    assert!(!out.stdout.contains("repo.agents/keep"), "{}", out.stdout);
+    assert!(!out.stdout.contains(KEEP), "{}", out.stdout);
     assert!(ws.join(".jj").is_dir());
     let dry = e.jw(&e.root, &["reap", "--dry-run"]);
     dry.ok();
-    stdout_has(&dry, "would remove repo.agents/keep");
+    stdout_has(&dry, &format!("would remove {KEEP}"));
 }

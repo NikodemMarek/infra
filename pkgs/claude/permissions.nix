@@ -100,6 +100,6 @@
     "Bash(gh api *comments*)"
     "Bash(gh api *reviews*)"
   ];
-  additionalDirectories = ["@memoryDir@" "@projectsDir@"];
+  additionalDirectories = ["@memoryDir@"];
   defaultMode = "auto";
 }

@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use crate::procs::{live_claudes, Claude};
 use crate::record::Records;
 use crate::worker::{self, Delivery};
-use crate::workspace::{basename, dirname, has_agents_suffix};
+use crate::workspace::{basename, dirname};
+use crate::worktree::has_agents_suffix;
 use crate::MsgArgs;
 
 const MSG_WAIT: Duration = Duration::from_secs(10);

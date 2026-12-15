@@ -17,7 +17,7 @@
     defaultMode = "dontAsk";
 
     additionalDirectories = [
-      "@projectsDir@"
+      "@sessionsDir@"
       "@memoryDir@"
       "~/.local/state"
     ];

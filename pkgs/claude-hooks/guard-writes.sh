@@ -1,7 +1,6 @@
 MODE="${1:-}"
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 MEM="${CLAUDE_MEMORY_DIR:-}"
-PROJECTS="${CLAUDE_PROJECTS_DIR:-}"
 input="$(cat)"
 path="$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input")"
 cwd="$(jq -r '.cwd // empty' <<<"$input")"
@@ -26,10 +25,7 @@ case "$abs" in */.jj/* | */.jj) deny "Writing inside .jj is not allowed for this
 
 case "$MODE" in code | tests) ;; *) deny "Unknown mode $MODE (expected code or tests)." ;; esac
 
-home="$cwd"
-case "$(dirname -- "$cwd")" in *.agents) home="$(dirname -- "$cwd")" && home="${home%.agents}" ;; esac
-under "$cwd" || { [ -n "$PROJECTS" ] && under "$PROJECTS" && ! under "$home" && ! under "$home.agents"; } ||
-	deny "Writes outside the working directory ($cwd) and other repos under ${PROJECTS:-\$CLAUDE_PROJECTS_DIR (unset)} are not allowed (got $abs)."
+under "$cwd" || deny "Writes outside the working directory ($cwd) are not allowed (got $abs)."
 for p in "$HOME/.claude" "$CFG" "$HOME/.ssh" "$HOME/.gnupg" "$HOME/.config" "$HOME/.local" "$HOME/.aws" "$HOME/.kube" "$HOME/.m2/settings.xml" "$MEM"; do
 	under "$p" && deny "Path $abs is protected (config/secrets/memory dir)."
 done

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use common::{Env, Out};
 
 const URL: &str = "https://gitlab.example.com/g/p/-/merge_requests/7";
-const N: &str = "7";
+const CLONE_URL: &str = "https://gitlab.example.com/g/p.git";
+const PLAIN_URL: &str = "https://gitlab.example.com/g/p";
 
 struct Fixture {
     e: Env,
@@ -41,48 +42,31 @@ impl Fixture {
         commit("c.txt", "C");
         commit("d.txt", "D");
         let head = parent("@-");
+        let store = origin.join(".jj/repo/store/git");
+        fs::write(
+            e.home.join(".gitconfig"),
+            format!(
+                "[url \"{}\"]\n\tinsteadOf = {CLONE_URL}\n\tinsteadOf = {PLAIN_URL}\n",
+                store.display()
+            ),
+        )
+        .unwrap();
         Fixture { e, origin, head }
     }
 
-    fn url(&self) -> String {
-        self.origin
-            .join(".jj/repo/store/git")
-            .to_str()
-            .unwrap()
-            .to_string()
-    }
-
-    fn clone(&self, name: &str) -> PathBuf {
-        let dest = self.e.root.join(name);
-        self.e.jj(
-            &self.e.root,
-            &[
-                "--config",
-                "revset-aliases.\"trunk()\"=\"root()\"",
-                "git",
-                "clone",
-                "--no-colocate",
-                &self.url(),
-                dest.to_str().unwrap(),
-            ],
-        );
-        self.e.jj(&dest, &["bookmark", "track", "main@origin"]);
-        self.e.jj(
-            &dest,
-            &[
-                "config",
-                "set",
-                "--repo",
-                "revset-aliases.\"trunk()\"",
-                "main",
-            ],
-        );
+    fn register(&self, name: &str, url: &str) {
+        let registry = self.e.state.join("jw");
+        fs::create_dir_all(&registry).unwrap();
         fs::write(
-            self.e.logs.join(format!("forge-repo-{name}.json")),
-            r#"{"forge":"gitlab","host":"gitlab.example.com","project":"g/p"}"#,
+            registry.join("repos.json"),
+            serde_json::json!({ name: url }).to_string(),
         )
         .unwrap();
-        dest
+    }
+
+    fn registered(&self) -> serde_json::Value {
+        let text = fs::read_to_string(self.e.state.join("jw/repos.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
     }
 
     fn push_mr(&self) {
@@ -109,8 +93,8 @@ impl Fixture {
         self.e.jw(&self.e.root, &["review", URL])
     }
 
-    fn dir(&self, repo: &str) -> PathBuf {
-        self.e.root.join(format!("{repo}.agents/r-{N}"))
+    fn dir(&self) -> PathBuf {
+        self.e.sessions.join("r-p-7")
     }
 
     fn push_new_head(&self) -> String {
@@ -132,23 +116,22 @@ impl Fixture {
 }
 
 #[test]
-fn review_prints_the_workspace_dir_at_head() {
+fn review_clones_the_repo_into_the_sessions_root_at_head() {
     let f = Fixture::new();
-    f.clone("p");
     f.push_mr();
     f.pr_json(&f.head);
     let out = f.review();
     out.ok();
-    let dir = f.dir("p");
+    let dir = f.dir();
     assert_eq!(out.stdout, format!("{}\n", dir.display()));
     assert_eq!(f.head_of(&dir), f.head);
     assert!(dir.join("d.txt").exists());
+    assert_eq!(f.registered()["p"], CLONE_URL);
 }
 
 #[test]
-fn review_rerun_moves_an_untouched_workspace_to_the_new_head() {
+fn review_rerun_moves_an_untouched_clone_to_the_new_head() {
     let f = Fixture::new();
-    f.clone("p");
     f.push_mr();
     f.pr_json(&f.head);
     f.review().ok();
@@ -156,20 +139,19 @@ fn review_rerun_moves_an_untouched_workspace_to_the_new_head() {
     f.pr_json(&new_head);
     let out = f.review();
     out.ok();
-    let dir = f.dir("p");
+    let dir = f.dir();
     assert_eq!(out.stdout, format!("{}\n", dir.display()));
     assert_eq!(f.head_of(&dir), new_head);
     assert!(dir.join("e.txt").exists());
 }
 
 #[test]
-fn review_rerun_keeps_a_workspace_with_an_edit() {
+fn review_rerun_keeps_a_clone_with_an_edit() {
     let f = Fixture::new();
-    f.clone("p");
     f.push_mr();
     f.pr_json(&f.head);
     f.review().ok();
-    let dir = f.dir("p");
+    let dir = f.dir();
     fs::write(dir.join("c.txt"), "changed\n").unwrap();
     let new_head = f.push_new_head();
     f.pr_json(&new_head);
@@ -187,49 +169,41 @@ fn review_rerun_keeps_a_workspace_with_an_edit() {
 }
 
 #[test]
-fn review_prefers_the_clone_named_like_the_project() {
+fn review_uses_the_registered_repo_for_the_same_project() {
     let f = Fixture::new();
-    f.clone("p-cp");
-    f.clone("p");
+    f.register("project", PLAIN_URL);
     f.push_mr();
     f.pr_json(&f.head);
     f.review().ok();
-    assert!(f.dir("p").is_dir());
-    assert!(!f.e.root.join("p-cp.agents").exists());
+    assert!(f.e.sessions.join("r-project-7").is_dir());
+    assert!(!f.dir().exists());
 }
 
 #[test]
-fn review_fails_with_several_clones_none_named_like_the_project() {
+fn review_with_the_name_registered_for_another_repo_clones_without_registering() {
     let f = Fixture::new();
-    f.clone("x");
-    f.clone("y");
+    let other = "https://gitlab.example.com/other/p.git";
+    f.register("p", other);
     f.push_mr();
     f.pr_json(&f.head);
-    f.review().fail("several clones");
-}
-
-#[test]
-fn review_fails_without_a_clone() {
-    let f = Fixture::new();
-    f.pr_json(&f.head);
-    f.review().fail("no clone of");
+    f.review().ok();
+    assert_eq!(f.head_of(&f.dir()), f.head);
+    assert_eq!(f.registered(), serde_json::json!({ "p": other }));
 }
 
 #[test]
 fn review_fails_when_head_is_not_in_the_repo() {
     let f = Fixture::new();
-    f.clone("p");
     f.push_mr();
     f.pr_json("0123456789abcdef0123456789abcdef01234567");
     f.review()
         .fail("head 01234567 of https://gitlab.example.com/g/p/-/merge_requests/7 is not in p (fork, or branch deleted?)");
-    assert!(!f.dir("p").exists());
+    assert!(!f.dir().exists());
 }
 
 #[test]
 fn review_fails_without_a_head_commit() {
     let f = Fixture::new();
-    f.clone("p");
     f.push_mr();
     let v = serde_json::json!({
         "host": "gitlab.example.com", "project": "g/p", "number": 7, "base": "main",
@@ -238,40 +212,14 @@ fn review_fails_without_a_head_commit() {
     f.review().fail("no head commit");
     f.pr_json("not-hex!");
     f.review().fail("no head commit");
-    assert!(!f.dir("p").exists());
+    assert!(!f.dir().exists());
 }
 
 #[test]
 fn review_reports_forge_failure() {
     let f = Fixture::new();
-    f.clone("p");
     fs::write(f.e.logs.join("forge-view.err"), "forge: boom from forge\n").unwrap();
     let out = f.review();
     out.fail("boom from forge");
     assert!(!out.stderr.contains("forge: forge:"), "{}", out.stderr);
-}
-
-#[test]
-fn review_fails_when_the_clone_is_of_another_project() {
-    let f = Fixture::new();
-    let repo = f.clone("p");
-    fs::write(
-        f.e.logs.join("forge-repo-p.json"),
-        r#"{"forge":"gitlab","host":"gitlab.example.com","project":"other/project"}"#,
-    )
-    .unwrap();
-    f.e.jj(
-        &repo,
-        &[
-            "git",
-            "remote",
-            "add",
-            "mirror",
-            "https://gitlab.example.com/g/p.git",
-        ],
-    );
-    f.push_mr();
-    f.pr_json(&f.head);
-    f.review().fail("no clone of");
-    assert!(!f.dir("p").exists());
 }

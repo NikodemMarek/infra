@@ -14,7 +14,7 @@ nix build .#claude                                # build it (from the repo root
 - `pkgs/jj-upload`, `pkgs/claude-hooks`, `pkgs/claude-statusline`, `pkgs/agent-skills` - the other tools
 - `pkgs/default.nix` - registers `claude` and the tools; `overlays/default.nix` exposes them as the `additions` overlay and `flake.nix` exports them as `packages`
 
-`@memoryDir@`, `@dataDir@`, `@projectsDir@` and `@knowledgeFile@` in the markdown files and the settings are substituted at build time. `knowledgeFile` (default `$dataDir/knowledge.md`) is the cross-repo knowledge file `CLAUDE.md` imports: edits are allowed without asking.
+`@memoryDir@`, `@dataDir@`, `@sessionsDir@` and `@knowledgeFile@` in the markdown files and the settings are substituted at build time. `knowledgeFile` (default `$dataDir/knowledge.md`) is the cross-repo knowledge file `CLAUDE.md` imports: edits are allowed without asking.
 
 The wrapper takes `claude-hooks`, `claude-statusline`, `forge` and `jj-upload` from the package set (`callPackage`) and puts them on its `PATH`, so overriding any of them propagates into `claude`. `jw`, `jj` and `git`, which the workspace hooks (`jw hook`) need, and `plan-review` (for the `visual-plan` skill) go at the end of `PATH`, so the host's own win. Its default skills come from `agent-skills` the same way. `pkgs/default.nix` passes `null` for `instructions`, `agents`, `skills` and `settings` so that callPackage never injects a same-named package and the bundled defaults are used.
 
@@ -81,7 +81,7 @@ xdg.configFile."opencode/skills".source = "${pkgs.agent-skills}";
 Claude-only frontmatter (`allowed-tools`, and `disable-model-invocation` in `commit` and `drill-me`) is ignored by other tools.
 ## Data dir
 
-On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`, `$HOME/.local/share/claude`) and sets `CLAUDE_MEMORY_DIR` to the package's `memoryDir` (default `$HOME/.local/share/claude/memory`; always, a value from the environment is overwritten, since the knowledge `@import` and the permission rules have that path baked in) and `CLAUDE_PROJECTS_DIR` (the package's `projectsDir`, where `claude-guard-writes` lets agents write to other repos). The memory dir is `git init`ed if it is not a repo yet.
+On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`, `$HOME/.local/share/claude`) and sets `CLAUDE_MEMORY_DIR` to the package's `memoryDir` (default `$HOME/.local/share/claude/memory`; always, a value from the environment is overwritten, since the knowledge `@import` and the permission rules have that path baked in). The memory dir is `git init`ed if it is not a repo yet.
 
 ```
 ~/.local/share/claude/
@@ -95,7 +95,7 @@ On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`
   ...                sessions, credentials, etc. (claude's own state)
 ```
 
-`.claude.json` (claude's own state) gets `hasCompletedOnboarding`, `hasSeenAutoDefaultNotice` and `projects.<path>.hasTrustDialogAccepted` for `projectsDir` (default `$HOME/projects`) added when missing, so a fresh data dir skips the first-run screens (theme picker, security notes, terminal setup), the auto mode notice and the trust prompt there; existing values are kept. Claude stops the trust lookup at the git root, so the git repo claude is launched in (and the main repo of a `w-*` workspace) is trusted on its own when it is below `projectsDir`. Log in with `/login`.
+`.claude.json` (claude's own state) gets `hasCompletedOnboarding`, `hasSeenAutoDefaultNotice` and `projects.<path>.hasTrustDialogAccepted` for `sessionsDir` (default `$HOME/sessions`) added when missing, so a fresh data dir skips the first-run screens (theme picker, security notes, terminal setup), the auto mode notice and the trust prompt there; existing values are kept. Claude stops the trust lookup at the repo root, so the jj repo claude is launched in (and the main repo of a `w-*` workspace) is trusted on its own when it is below `sessionsDir`. Log in with `/login`.
 
 Managed entries are symlinks refreshed on every launch; stale ones from older builds are pruned. Real files or foreign symlinks are never overwritten (a warning is printed), except `settings.json`, which is moved to `backups/` first.
 
@@ -119,7 +119,7 @@ The same package also installs `bin/claude-mate`, the entry point of the first m
 - The settings are the coordinator's without `enabledPlugins` and `permissions`, plus `mate/settings.nix`: an allow list in `dontAsk` mode (bypass disabled; jw starts the mate without `--permission-mode`), so anything not listed is denied without a prompt: `jw`, `tm`, `plan-review list` and `plan-review ask` (the one standing questions page, `--remove` and `--list` included), `curl -s` of the dashboard snapshot (for `/bearings`), `systemctl --user` list-timers/status/is-active, read-only jj/glab/gh/forge status, `cd` and plain reads, and Edit/Write only under `memoryDir` and `~/.local/state/mate` (the `/afk` file). Claude Code also denies loops, redirects to files and shell variables other than `$HOME` there, so a SessionStart hook prints the session name for the mate to use literally. It has no agents and only the skills in `mate/skills/`.
 - `sessions`, `projects` and `jj-agents` are relative links into the coordinator's dir, so both roles share one session registry and one transcript store (jw reads them from there). A real directory in the way is left alone with a warning.
 - The login is not linked: the mate has its own claude.ai login in `<dataDir>/mate/.credentials.json` (claude replaces that file on every token refresh, so sharing it would log the coordinators out), and Remote Control refuses a `setup-token` login. Log in once with `claude-mate auth login`, or `/login` in the mate. Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=…/mate claude`): it swaps the mate's settings, agents and skills for the coordinators', and `claude-mate` won't swap them back.
-- The launch does not touch the memory dir, but exports `CLAUDE_MEMORY_DIR` and `CLAUDE_PROJECTS_DIR` like `claude`, and uses the same workspace logic.
+- The launch does not touch the memory dir, but exports `CLAUDE_MEMORY_DIR` like `claude`, and uses the same workspace logic.
 
 ## Headless runs
 
@@ -162,7 +162,7 @@ final: prev: {
 }
 ```
 
-`extend` accepts `instructions`, `agents`, `skills`, `settings`, `extraPackages`, `dataDir`, `projectsDir`, `memoryDir`, `knowledgeFile` and `headlessTokenFile` (other names fail with an error). It deep-merges `settings`, `agents` and `skills` (attrsets recurse, lists such as `permissions.allow` are concatenated and deduplicated), concatenates `extraPackages`, and replaces `instructions` / `dataDir` / `projectsDir` / `memoryDir` / `knowledgeFile` / `headlessTokenFile`. A `null` agent/skill removes it: `claude.extend { skills.atomic-commits = null; }`. The result carries `extend` again, so layers chain, and still supports `.override { ... }`, which replaces `instructions` / `agents` / `skills` / `settings` wholesale instead.
+`extend` accepts `instructions`, `agents`, `skills`, `settings`, `extraPackages`, `dataDir`, `sessionsDir`, `memoryDir`, `knowledgeFile` and `headlessTokenFile` (other names fail with an error). It deep-merges `settings`, `agents` and `skills` (attrsets recurse, lists such as `permissions.allow` are concatenated and deduplicated), concatenates `extraPackages`, and replaces `instructions` / `dataDir` / `sessionsDir` / `memoryDir` / `knowledgeFile` / `headlessTokenFile`. A `null` agent/skill removes it: `claude.extend { skills.atomic-commits = null; }`. The result carries `extend` again, so layers chain, and still supports `.override { ... }`, which replaces `instructions` / `agents` / `skills` / `settings` wholesale instead.
 
 ## Local/private extensions
 

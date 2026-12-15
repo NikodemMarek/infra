@@ -1,5 +1,5 @@
 #!/bin/sh
-if [ "$(basename "$PWD")" = keep ]; then
+if [ -e .jj/not-merged ]; then
 	echo "not merged"
 	exit 1
 fi

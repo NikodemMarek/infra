@@ -12,8 +12,8 @@ use crate::procs::{claude_sessions, in_use, live_claudes, session_procs, Claude}
 use crate::record::{now, write_error, Record, Records};
 use crate::shpool::Shpool;
 use crate::workspace::{
-    agent_workspace, ask_lost, basename, confirm, fetch, is_dir, realpath, recent, remove,
-    remove_broken, repos, root, untracked_work,
+    ask_lost, clone_names, confirm, fetch, owned_name, realpath, recent, session_dir,
+    sessions_root, untracked_work,
 };
 use crate::worktree;
 use crate::{PruneArgs, ReapArgs};
@@ -138,15 +138,18 @@ fn stop_sessions(d: &str, idle: u64) -> Result<Vec<Stopped>, String> {
         .collect())
 }
 
+fn clone_dir(name: &str) -> Result<String, String> {
+    Ok(sessions_root()?.join(name).to_string_lossy().into_owned())
+}
+
 fn retire(
-    home: &str,
     name: &str,
     yes: bool,
     idle: u64,
     merged_only: bool,
     dry_run: bool,
 ) -> Result<Vec<Stopped>, Kept> {
-    let d = format!("{home}.agents/{name}");
+    let d = clone_dir(name)?;
     if in_use(&d, &HashSet::new()) {
         let sessions = claude_sessions(&d);
         if sessions.is_empty() {
@@ -164,32 +167,27 @@ fn retire(
     let before = jj
         .commit_id()
         .map_err(|e| loud(format!("couldn't read @: {e}")))?;
-    let unpushed = if merged_only {
-        None
-    } else {
-        Some(
-            jj.unpushed()
-                .map_err(|e| loud(format!("couldn't list unpushed work: {e}")))?,
-        )
-    };
-    if unpushed.as_ref().is_none_or(|u| !u.is_empty()) {
+    let unpushed = jj
+        .unpushed(false)
+        .map_err(|e| loud(format!("couldn't list unpushed work: {e}")))?;
+    if merged_only || !unpushed.is_empty() {
         match jj.stack_merged() {
             Some(true) => {}
-            Some(false) => {
-                return Err(match unpushed {
-                    Some(u) => loud(format!("unpushed work: {}", listed(&u, 5))),
-                    None => kept("unmerged work"),
-                })
-            }
+            Some(false) if merged_only => return Err(kept("unmerged work")),
+            Some(false) => return Err(loud(format!("unpushed work: {}", listed(&unpushed, 5)))),
             None => return Err(loud("couldn't check the stack".to_string())),
         }
-    }
-    if !merged_only {
-        let lost =
-            untracked_work(&d).map_err(|e| loud(format!("couldn't list untracked files: {e}")))?;
-        if !lost.is_empty() {
-            return Err(loud(format!("untracked files: {}", listed(&lost, 5))));
+        let rest = jj
+            .unpushed(true)
+            .map_err(|e| loud(format!("couldn't list unpushed work: {e}")))?;
+        if !rest.is_empty() {
+            return Err(loud(format!("unpushed work: {}", listed(&rest, 5))));
         }
+    }
+    let lost =
+        untracked_work(&d).map_err(|e| loud(format!("couldn't list untracked files: {e}")))?;
+    if !lost.is_empty() {
+        return Err(loud(format!("untracked files: {}", listed(&lost, 5))));
     }
     if dry_run {
         return Ok(vec![]);
@@ -200,7 +198,7 @@ fn retire(
         ask_lost(&d, false, false, &[])?
     };
     let killed = stop_sessions(&d, idle)?;
-    match remove_retired(home, name, &d, &jj, &before, yes, &asked) {
+    match remove_retired(&d, &jj, &before, yes, &asked) {
         Ok(()) => Ok(killed),
         Err(mut e) => {
             e.killed = killed;
@@ -209,31 +207,20 @@ fn retire(
     }
 }
 
-fn remove_retired(
-    home: &str,
-    name: &str,
-    d: &str,
-    jj: &Jj,
-    before: &str,
-    yes: bool,
-    asked: &[String],
-) -> Result<(), Kept> {
-    ask_lost(d, yes, true, asked)?;
+fn remove_retired(d: &str, jj: &Jj, before: &str, yes: bool, asked: &[String]) -> Result<(), Kept> {
+    if yes {
+        jj.status()?;
+        let lost = untracked_work(d)?;
+        if !lost.is_empty() {
+            return Err(loud(format!("untracked files: {}", listed(&lost, 5))));
+        }
+    } else {
+        ask_lost(d, false, true, asked)?;
+    }
     if jj.commit_id()? != before {
         return Err(kept("changed while removing"));
     }
-    let heads = jj.heads_outside().unwrap_or_default();
-    if !heads.is_empty() {
-        eprintln!(
-            "jw: {name}: heads outside the workspaces: {}",
-            listed(&heads, 10)
-        );
-    }
-    remove(home, name).map_err(|error| Kept {
-        loud: !error.is_empty(),
-        error,
-        killed: vec![],
-    })
+    fs::remove_dir_all(d).map_err(|e| loud(e.to_string()))
 }
 
 fn killed_note(killed: &[Stopped]) -> String {
@@ -272,90 +259,54 @@ fn live_workspaces(records: &[(String, Record)]) -> HashSet<PathBuf> {
 }
 
 struct Candidate {
-    repo: String,
-    home: String,
     name: String,
+    dir: String,
     loads: bool,
 }
 
-impl Candidate {
-    fn dir(&self) -> String {
-        format!("{}.agents/{}", self.home, self.name)
-    }
-}
-
 fn candidates(kept: &HashSet<String>, skip: &HashSet<PathBuf>, age: Duration) -> Vec<Candidate> {
+    let Ok(root) = sessions_root() else {
+        return vec![];
+    };
     let mut found = vec![];
-    for repo in repos() {
-        let home = format!("{}/{repo}", root());
-        let Ok(entries) = fs::read_dir(format!("{home}.agents")) else {
+    for name in clone_names() {
+        let dir = root.join(&name).to_string_lossy().into_owned();
+        if kept.contains(&name) || skip.contains(&realpath(&dir)) || recent(&dir, age) {
             continue;
-        };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        names.sort();
-        for name in names {
-            let d = format!("{home}.agents/{name}");
-            if kept.contains(&name)
-                || !is_dir(&format!("{d}/.jj"))
-                || skip.contains(&realpath(&d))
-                || recent(&d, age)
-            {
-                continue;
-            }
-            found.push(Candidate {
-                repo: repo.clone(),
-                home: home.clone(),
-                name,
-                loads: Jj::in_dir(&d).loads(),
-            });
         }
+        found.push(Candidate {
+            loads: Jj::in_dir(&dir).loads(),
+            name,
+            dir,
+        });
     }
     found
 }
 
-#[derive(Default)]
-struct Fetched(HashMap<String, bool>);
-
-impl Fetched {
-    fn ok(&mut self, home: &str) -> bool {
-        *self.0.entry(home.to_string()).or_insert_with(|| {
-            let ok = fetch(home);
-            if !ok {
-                eprintln!("jw: fetch failed in {home}, keeping its workspaces");
-            }
-            ok
-        })
+fn fetched(name: &str, dir: &str) -> bool {
+    let ok = fetch(dir);
+    if !ok {
+        eprintln!("jw: fetch failed in {name}, keeping it");
     }
+    ok
 }
 
 pub fn cmd_prune(a: PruneArgs) -> Result<(), String> {
     let records = Records::open()?.load_all()?;
     let live = live_workspaces(&records);
-    let mut fetched = Fetched::default();
-    let mut broken: Vec<(String, String, String, Vec<String>)> = vec![];
+    let mut broken: Vec<Candidate> = vec![];
     for c in candidates(&kept_sessions(&records), &HashSet::new(), PRUNE_AGE) {
-        let d = c.dir();
-        if !c.loads && !in_use(&d, &HashSet::new()) {
-            if let Ok(known) = Jj::in_dir(&c.home).workspace_names() {
-                broken.push((c.repo, c.home, c.name, known));
-            }
+        if !c.loads && !in_use(&c.dir, &HashSet::new()) {
+            broken.push(c);
             continue;
         }
-        let merged_only = live.contains(&realpath(&d));
-        if !merged_only && !fetched.ok(&c.home) {
+        let merged_only = live.contains(&realpath(&c.dir));
+        if !merged_only && !fetched(&c.name, &c.dir) {
             continue;
         }
-        match retire(&c.home, &c.name, a.yes, 3600, merged_only, false) {
+        match retire(&c.name, a.yes, 3600, merged_only, false) {
             Ok(killed) => {
-                eprintln!(
-                    "jw: removed {}.agents/{}{}",
-                    c.repo,
-                    c.name,
-                    killed_note(&killed)
-                );
+                eprintln!("jw: removed {}{}", c.name, killed_note(&killed));
             }
             Err(e) => {
                 let why = if e.error.is_empty() {
@@ -363,12 +314,7 @@ pub fn cmd_prune(a: PruneArgs) -> Result<(), String> {
                 } else {
                     format!(": {}", e.error)
                 };
-                eprintln!(
-                    "jw: kept {}.agents/{}{why}{}",
-                    c.repo,
-                    c.name,
-                    killed_note(&e.killed)
-                );
+                eprintln!("jw: kept {}{why}{}", c.name, killed_note(&e.killed));
             }
         }
     }
@@ -376,22 +322,25 @@ pub fn cmd_prune(a: PruneArgs) -> Result<(), String> {
         return Ok(());
     }
     if a.yes {
-        for (repo, _, name, _) in &broken {
-            eprintln!("jw: kept {repo}.agents/{name}: jj can't load it; run jw prune interactively to delete");
+        for c in &broken {
+            eprintln!(
+                "jw: kept {}: jj can't load it; run jw prune interactively to delete",
+                c.name
+            );
         }
         return Ok(());
     }
-    eprintln!("jw: broken workspaces (jj cannot read them, so it cannot tell what is in them):");
-    for (repo, _, name, _) in &broken {
-        eprintln!("  {repo}.agents/{name}");
+    eprintln!("jw: broken clones (jj cannot read them, so it cannot tell what is in them):");
+    for c in &broken {
+        eprintln!("  {}", c.name);
     }
     if let Err(e) = confirm(&format!("Delete these {}? [y/N] ", broken.len()), false) {
         eprintln!("jw: kept them: {e}");
         return Ok(());
     }
-    for (repo, home, name, known) in &broken {
-        remove_broken(home, name, known)?;
-        eprintln!("jw: removed {repo}.agents/{name}");
+    for c in &broken {
+        fs::remove_dir_all(&c.dir).map_err(|e| format!("{}: {e}", c.dir))?;
+        eprintln!("jw: removed {}", c.name);
     }
     Ok(())
 }
@@ -455,7 +404,6 @@ struct Run {
     dry_run: bool,
     deadline: Instant,
     seen: HashSet<String>,
-    fetched: Fetched,
 }
 
 fn reap_record(
@@ -466,17 +414,16 @@ fn reap_record(
     run: &mut Run,
 ) -> Option<String> {
     let done = r.status.as_deref() == Some("done");
-    let (home, ws_name, path) = agent_workspace(r.workspace.as_deref())?;
+    if !owned_name(name) {
+        return None;
+    }
+    let path = session_dir(name, r)?;
     if r.reaped.is_some() || !(done || !r.mrs.is_empty()) {
         return None;
     }
-    let removed = format!(
-        "{} {}.agents/{ws_name}",
-        removal(run.dry_run),
-        basename(&home)
-    );
+    let removed = format!("{} {name}", removal(run.dry_run));
     if done {
-        if !run.fetched.ok(&home) {
+        if !fetched(name, &path) {
             return Some(path);
         }
         if !run.dry_run {
@@ -486,7 +433,7 @@ fn reap_record(
             }
             drop_worktrees(&r.worktrees, workspaces, run.deadline);
         }
-        match retire(&home, &ws_name, true, FINISHED_IDLE, false, run.dry_run) {
+        match retire(name, true, FINISHED_IDLE, false, run.dry_run) {
             Ok(killed) => {
                 report_stopped(&killed, &path, &mut run.seen);
                 println!("{removed}");
@@ -508,7 +455,7 @@ fn reap_record(
     if !claude_sessions(&path).is_empty() {
         return Some(path);
     }
-    match retire(&home, &ws_name, true, FINISHED_IDLE, true, run.dry_run) {
+    match retire(name, true, FINISHED_IDLE, true, run.dry_run) {
         Ok(killed) => {
             report_stopped(&killed, &path, &mut run.seen);
             println!("{removed}");
@@ -551,29 +498,22 @@ fn reap_orphans(skip: &HashSet<PathBuf>, kept: &HashSet<String>, run: &mut Run) 
         if !c.loads {
             continue;
         }
-        let d = c.dir();
         if Instant::now() > run.deadline {
-            eprintln!("jw: reap: out of time, workspaces left for the next run");
+            eprintln!("jw: reap: out of time, clones left for the next run");
             return false;
         }
-        if worktree::is_agent(&d) {
-            if !run.dry_run && !in_use(&d, &HashSet::new()) {
-                drop_worktree(&d);
-            }
+        if !fetched(&c.name, &c.dir) {
             continue;
         }
-        if !run.fetched.ok(&c.home) {
-            continue;
-        }
-        match retire(&c.home, &c.name, true, FINISHED_IDLE, false, run.dry_run) {
+        match retire(&c.name, true, FINISHED_IDLE, false, run.dry_run) {
             Ok(killed) => {
-                report_stopped(&killed, &d, &mut run.seen);
-                println!("{} {}.agents/{}", removal(run.dry_run), c.repo, c.name);
+                report_stopped(&killed, &c.dir, &mut run.seen);
+                println!("{} {}", removal(run.dry_run), c.name);
             }
             Err(e) => {
-                report_stopped(&e.killed, &d, &mut run.seen);
+                report_stopped(&e.killed, &c.dir, &mut run.seen);
                 if e.loud {
-                    println!("kept {}.agents/{}: {}", c.repo, c.name, e.error);
+                    println!("kept {}: {}", c.name, e.error);
                 }
             }
         }
@@ -664,7 +604,6 @@ pub fn cmd_reap(a: ReapArgs) -> Result<(), String> {
         dry_run: a.dry_run,
         deadline: Instant::now() + REAP_DEADLINE,
         seen: HashSet::new(),
-        fetched: Fetched::default(),
     };
     let mut skip = live_workspaces(&records);
     for (i, (name, record)) in records.iter().enumerate() {

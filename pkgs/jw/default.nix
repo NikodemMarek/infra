@@ -11,9 +11,9 @@
   coreutils,
   forge,
   event-bus,
-  projectsRoot ? "~/projects",
+  sessionsRoot ? "~/sessions",
 }:
-assert lib.assertMsg (builtins.match "[~/][A-Za-z0-9._/-]*" projectsRoot != null) "jw: projectsRoot must be ~/... or an absolute path of [A-Za-z0-9._/-]";
+assert lib.assertMsg (builtins.match "[~/][A-Za-z0-9._/-]*" sessionsRoot != null) "jw: sessionsRoot must be ~/... or an absolute path of [A-Za-z0-9._/-]";
   rustPlatform.buildRustPackage {
     pname = "jw";
     version = "0.1.0";
@@ -35,16 +35,16 @@ assert lib.assertMsg (builtins.match "[~/][A-Za-z0-9._/-]*" projectsRoot != null
 
     postInstall = ''
       wrapProgram $out/bin/jw \
-        --set JW_PROJECTS_ROOT '${projectsRoot}' \
+        --set JW_SESSIONS_ROOT '${sessionsRoot}' \
         --suffix PATH : ${lib.makeBinPath [fzf shpool direnv coreutils forge event-bus]}
       install -Dm644 ${./jw.fish} $out/share/fish/vendor_functions.d/jw.fish
       install -Dm644 ${./completions.fish} $out/share/fish/vendor_completions.d/jw.fish
       substituteInPlace $out/share/fish/vendor_completions.d/jw.fish \
-        --replace-fail '~/projects/*/.jj' '${projectsRoot}/*/.jj'
+        --replace-fail '@sessionsRoot@' '${sessionsRoot}'
     '';
 
     meta = {
-      description = "Quick jj workspaces for the repos under one root, and Claude sessions in them";
+      description = "Claude sessions, each in its own jj clone under one root";
       mainProgram = "jw";
     };
   }
