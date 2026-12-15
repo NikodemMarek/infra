@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -83,7 +83,7 @@ impl Env {
     }
 
     pub fn start_server(&self, unset: &[&str], envs: &[(&str, &str)]) -> Server {
-        for _ in 0..3 {
+        for _ in 0..10 {
             let addr = free_addr();
             let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_plan-review"));
             c.current_dir(&self.work)
@@ -96,7 +96,7 @@ impl Env {
                 .arg("serve")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null());
+                .stderr(Stdio::piped());
             for k in unset {
                 c.env_remove(k);
             }
@@ -105,15 +105,12 @@ impl Env {
                 child: c.spawn().unwrap(),
                 addr,
             };
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(3) {
-                if server.child.try_wait().unwrap().is_some() {
-                    break;
-                }
-                if TcpStream::connect(&server.addr).is_ok() {
-                    return server;
-                }
-                std::thread::sleep(Duration::from_millis(10));
+            let mut stderr = BufReader::new(server.child.stderr.take().unwrap());
+            let mut line = String::new();
+            stderr.read_line(&mut line).unwrap();
+            if line.starts_with("plan-review: listening on ") {
+                std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
+                return server;
             }
         }
         panic!("plan-review serve did not start");

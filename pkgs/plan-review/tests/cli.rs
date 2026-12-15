@@ -38,7 +38,7 @@ fn event_with(fields: Value) -> String {
 }
 
 fn dead_addr() -> String {
-    common::free_addr()
+    "127.0.0.1:1".to_string()
 }
 
 fn publish_one(e: &Env) -> String {
