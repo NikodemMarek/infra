@@ -6,6 +6,9 @@ use crate::target::{Kind, Target};
 
 mod github;
 mod gitlab;
+mod owned;
+
+use owned::Owned;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,10 +74,11 @@ pub struct Draft {
     side: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thread: Option<String>,
+    #[serde(skip)]
+    summary: bool,
 }
 
-#[derive(Serialize)]
-pub struct Drafts {
+struct Drafts {
     digest: String,
     drafts: Vec<Draft>,
 }
@@ -108,18 +112,114 @@ fn fnv1a(bytes: &[u8]) -> String {
 }
 
 #[derive(Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    draft: Draft,
+    own: bool,
+}
+
+#[derive(Serialize)]
+pub struct Listing {
+    digest: String,
+    drafts: Vec<Listed>,
+}
+
+impl Listing {
+    fn new(drafts: Drafts, owned: &Owned) -> Listing {
+        Listing {
+            digest: drafts.digest,
+            drafts: drafts
+                .drafts
+                .into_iter()
+                .map(|draft| Listed {
+                    own: owned.owns(&draft),
+                    draft,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Deleted {
+    deleted: String,
+}
+
+#[derive(Serialize)]
 pub struct Submitted {
     url: String,
     drafts: usize,
 }
 
-pub fn drafts(target: &Target, number: u64) -> Result<Drafts> {
+fn fetch(api: &Api, target: &Target, number: u64) -> Result<Vec<Draft>> {
+    match target.kind {
+        Kind::GitLab => gitlab::drafts(api, target, number),
+        Kind::GitHub => github::drafts(api, target, number),
+    }
+}
+
+pub fn drafts(target: &Target, number: u64) -> Result<Listing> {
     let api = Api::connect(target)?;
-    let drafts = match target.kind {
-        Kind::GitLab => gitlab::drafts(&api, target, number)?,
-        Kind::GitHub => github::drafts(&api, target, number)?,
+    let drafts = Drafts::new(fetch(&api, target, number)?);
+    let mut owned = Owned::load(target, number)?;
+    owned.retain(&drafts.drafts);
+    owned.save()?;
+    Ok(Listing::new(drafts, &owned))
+}
+
+pub fn edit_draft(target: &Target, number: u64, id: &str, body: &str) -> Result<Listed> {
+    if blank(body) {
+        return Err("empty body".to_string());
+    }
+    let api = Api::connect(target)?;
+    let mut owned = Owned::load(target, number)?;
+    let mut draft = own_draft(&api, target, number, id, &owned)?;
+    draft.body = match target.kind {
+        Kind::GitLab => gitlab::edit(&api, target, number, id, body)?,
+        Kind::GitHub => github::edit(&api, &draft, body)?,
     };
-    Ok(Drafts::new(drafts))
+    owned.record(id, &draft.body);
+    owned
+        .save()
+        .map_err(|e| format!("draft {id} edited but not recorded as forge's: {e}"))?;
+    Ok(Listed { draft, own: true })
+}
+
+pub fn delete_draft(target: &Target, number: u64, id: &str) -> Result<Deleted> {
+    let api = Api::connect(target)?;
+    let mut owned = Owned::load(target, number)?;
+    let draft = own_draft(&api, target, number, id, &owned)?;
+    match target.kind {
+        Kind::GitLab => gitlab::delete(&api, target, number, id)?,
+        Kind::GitHub => github::delete(&api, &draft)?,
+    }
+    owned.forget(id);
+    owned
+        .save()
+        .map_err(|e| format!("draft {id} deleted but the record was not removed: {e}"))?;
+    Ok(Deleted {
+        deleted: id.to_string(),
+    })
+}
+
+fn own_draft(api: &Api, target: &Target, number: u64, id: &str, owned: &Owned) -> Result<Draft> {
+    let draft = fetch(api, target, number)?
+        .into_iter()
+        .find(|d| d.id == id)
+        .ok_or_else(|| format!("no draft {id} on {}", mr_label(target.kind, number)))?;
+    if !owned.owns(&draft) {
+        return Err(format!(
+            "draft {id} was not created by forge or was edited since: only the user changes it"
+        ));
+    }
+    Ok(draft)
+}
+
+fn mr_label(kind: Kind, number: u64) -> String {
+    match kind {
+        Kind::GitLab => format!("!{number}"),
+        Kind::GitHub => format!("#{number}"),
+    }
 }
 
 pub fn submit(
@@ -131,21 +231,29 @@ pub fn submit(
 ) -> Result<Submitted> {
     let review = validate(input, target.kind)?;
     let api = Api::connect(target)?;
+    let mut owned = Owned::load(target, number)?;
     let (host, project) = (&target.host, &target.project);
-    let url = match target.kind {
-        Kind::GitLab => {
-            gitlab::submit(&api, target, number, commit, read, &review)?;
-            format!("https://{host}/{project}/-/merge_requests/{number}")
-        }
-        Kind::GitHub => {
-            github::submit(&api, target, number, commit, read, &review)?;
-            format!("https://{host}/{project}/pull/{number}")
-        }
+    let (written, url) = match target.kind {
+        Kind::GitLab => (
+            gitlab::submit(&api, target, number, commit, read, &review, &mut owned),
+            format!("https://{host}/{project}/-/merge_requests/{number}"),
+        ),
+        Kind::GitHub => (
+            github::submit(&api, target, number, commit, read, &review, &mut owned),
+            format!("https://{host}/{project}/pull/{number}"),
+        ),
     };
-    Ok(Submitted {
-        url,
-        drafts: review.total(),
-    })
+    let total = review.total();
+    match (written, owned.save()) {
+        (Ok(()), Ok(())) => Ok(Submitted { url, drafts: total }),
+        (Err(e), Ok(())) => Err(e),
+        (Ok(()), Err(e)) => Err(format!(
+            "{total} drafts created but not recorded as forge's: {e}"
+        )),
+        (Err(written), Err(e)) => Err(format!(
+            "{written}; the drafts created are not recorded as forge's either: {e}"
+        )),
+    }
 }
 
 fn validate(input: &str, kind: Kind) -> Result<Review> {

@@ -83,6 +83,10 @@ impl Api {
     }
 
     pub fn send<T: DeserializeOwned>(&self, method: &str, path: &str, body: &Value) -> Result<T> {
+        self.decode(&self.send_text(method, path, body)?)
+    }
+
+    pub fn send_text(&self, method: &str, path: &str, body: &Value) -> Result<String> {
         let out = run_with_input(
             &[
                 self.bin,
@@ -100,7 +104,23 @@ impl Api {
             Some(body.to_string().as_str()),
             true,
         )?;
-        self.decode(&out.stdout)
+        Ok(out.stdout)
+    }
+
+    pub fn delete(&self, path: &str) -> Result<()> {
+        run(
+            &[
+                self.bin,
+                "api",
+                "--hostname",
+                &self.host,
+                "-X",
+                "DELETE",
+                path,
+            ],
+            true,
+        )?;
+        Ok(())
     }
 
     pub fn post_file<T: DeserializeOwned>(&self, path: &str, file: &Path) -> Result<T> {
@@ -121,7 +141,7 @@ impl Api {
         self.decode(&out.stdout)
     }
 
-    fn decode<T: DeserializeOwned>(&self, stdout: &str) -> Result<T> {
+    pub fn decode<T: DeserializeOwned>(&self, stdout: &str) -> Result<T> {
         serde_json::from_str(stdout)
             .map_err(|e| format!("`{}` returned an unexpected response: {e}", self.bin))
     }

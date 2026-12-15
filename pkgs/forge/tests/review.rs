@@ -11,7 +11,6 @@ const GL_DISC: &str = "projects/g%2Fp/merge_requests/7/discussions?per_page=100"
 const GL_VERS: &str = "projects/g%2Fp/merge_requests/7/versions?per_page=100";
 const GL_VER_12: &str = "projects/g%2Fp/merge_requests/7/versions/12";
 const GL_VER_11: &str = "projects/g%2Fp/merge_requests/7/versions/11";
-const GH_REVIEWS: &str = "repos/o/r/pulls/3/reviews";
 
 const DIFF: &str = "@@ -1,3 +1,4 @@\n ctx1\n-old2\n+new2\n+new3\n ctx4\n";
 const HUNKS: &str = "@@ -1,2 +1,2 @@\n a\n-b\n+B\n@@ -10,2 +10,3 @@\n x\n-y\n+Y\n+Z\n";
@@ -30,7 +29,7 @@ fn gh() -> Env {
 }
 
 fn gl_ready(e: &mut Env) {
-    e.route(&format!("POST {GL_DRAFTS}"), json!({"id": 1}));
+    e.route(&format!("POST {GL_DRAFTS}"), json!({"id": 1, "note": "n"}));
     e.route(&format!("GET {GL_DRAFTS}"), json!([]));
     e.route(
         &format!("GET {GL_VERS}"),
@@ -61,6 +60,7 @@ fn gl_ready(e: &mut Env) {
 
 fn gh_lookup(reviews: Value, head: &str) -> Value {
     json!({"data": {"repository": {"pullRequest": {
+    "id": "PR_1",
     "headRefOid": head,
     "reviews": {"nodes": reviews},
     "reviewThreads": {"nodes": [
@@ -71,21 +71,21 @@ fn gh_lookup(reviews: Value, head: &str) -> Value {
 
 fn gh_ready(e: &mut Env) {
     e.route(
-        &format!("POST {GH_REVIEWS}"),
-        json!({"id": 9, "node_id": "PRR_9"}),
+        "POST graphql AddReview",
+        json!({"data": {"addPullRequestReview": {"pullRequestReview": {"id": "PRR_9", "body": ""}}}}),
     );
     e.route("POST graphql Review", gh_lookup(json!([]), "abc"));
     e.route(
         "POST graphql AddReply",
-        json!({"data": {"addPullRequestReviewThreadReply": {"comment": {"id": "C1"}}}}),
+        json!({"data": {"addPullRequestReviewThreadReply": {"comment": {"id": "C1", "body": "r"}}}}),
     );
     e.route(
         "POST graphql UpdateReview",
-        json!({"data": {"updatePullRequestReview": {"pullRequestReview": {"id": "PRR_P"}}}}),
+        json!({"data": {"updatePullRequestReview": {"pullRequestReview": {"id": "PRR_P", "body": "s"}}}}),
     );
     e.route(
         "POST graphql AddThread",
-        json!({"data": {"addPullRequestReviewThread": {"thread": {"id": "T1"}}}}),
+        json!({"data": {"addPullRequestReviewThread": {"thread": {"id": "T1", "comments": {"nodes": [{"id": "C2", "body": "c"}]}}}}}),
     );
 }
 
@@ -161,7 +161,11 @@ fn expected(mut drafts: Vec<Draft>) -> (String, Value) {
     drafts.sort_by(|a, b| a.id.cmp(&b.id));
     let list = serde_json::to_string(&drafts).unwrap();
     let digest = fnv1a(list.as_bytes());
-    let v = json!({"digest": digest, "drafts": serde_json::from_str::<Value>(&list).unwrap()});
+    let mut drafts_v: Value = serde_json::from_str(&list).unwrap();
+    for d in drafts_v.as_array_mut().unwrap() {
+        d["own"] = json!(false);
+    }
+    let v = json!({"digest": digest, "drafts": drafts_v});
     (digest, v)
 }
 
@@ -737,7 +741,7 @@ fn gitlab_write_failure_reports_progress() {
     gl_ready(&mut e);
     e.route_seq(
         &format!("POST {GL_DRAFTS}"),
-        vec![json!({"id": 1}), json!({"__error": "boom"})],
+        vec![json!({"id": 1, "note": "n"}), json!({"__error": "boom"})],
     );
     let input = json!({"summary": "s", "comments": [{"path": "a.rs", "line": 2, "body": "c"}],
                        "replies": []})
@@ -814,36 +818,59 @@ fn github_review_with_summary_and_comments() {
     .to_string();
     let out = e.forge_stdin(&["pr", "review", GH_URL], &input);
     assert_eq!(out.json(), json!({"url": GH_URL, "drafts": 3}));
-    assert_eq!(ops(&e), ["Review", GH_REVIEWS]);
-    let w = writes(&e);
-    assert_eq!(w.len(), 1);
-    assert_eq!(w[0]["path"], GH_REVIEWS);
-    assert_eq!(w[0]["host"], "github.com");
     assert_eq!(
-        body(&w[0]),
-        json!({"body": "overall", "comments": [
-            {"path": "a.rs", "line": 5, "side": "RIGHT", "body": "/merge stays"},
-            {"path": "b.rs", "line": 2, "side": "LEFT", "body": "gone"}
-        ]})
+        ops(&e),
+        [
+            "Review",
+            "AddReview",
+            "UpdateReview",
+            "AddThread",
+            "AddThread"
+        ]
     );
-    assert!(body(&w[0]).get("event").is_none());
+    let calls = e.api_calls();
+    assert!(calls.iter().all(|c| c["path"] == "graphql"));
+    assert!(calls.iter().all(|c| c["host"] == "github.com"));
+    assert_eq!(
+        body(&calls[1])["variables"],
+        json!({"pr": "PR_1", "commit": "abc"})
+    );
+    assert_eq!(
+        body(&calls[2])["variables"],
+        json!({"review": "PRR_9", "body": "overall"})
+    );
+    assert_eq!(
+        body(&calls[3])["variables"],
+        json!({"review": "PRR_9", "path": "a.rs", "line": 5, "side": "RIGHT", "body": "/merge stays"})
+    );
+    assert_eq!(
+        body(&calls[4])["variables"],
+        json!({"review": "PRR_9", "path": "b.rs", "line": 2, "side": "LEFT", "body": "gone"})
+    );
 }
 
 #[test]
 fn github_review_without_summary_and_commit() {
     let mut e = gh();
     gh_ready(&mut e);
+    e.route("POST graphql Review", gh_lookup(json!([]), "headc"));
     let input = json!({"comments": [{"path": "a.rs", "line": 5, "body": "c"}]}).to_string();
     let out = e.forge_stdin(&["pr", "review", GH_URL, "--commit", "abc"], &input);
     assert_eq!(out.json(), json!({"url": GH_URL, "drafts": 1}));
-    let b = body(&writes(&e)[0]);
-    assert_eq!(b["commit_id"], "abc");
-    assert!(b.get("body").is_none(), "{b}");
+    assert_eq!(ops(&e), ["Review", "AddReview", "AddThread"]);
+    assert_eq!(
+        body(&e.api_calls()[1])["variables"],
+        json!({"pr": "PR_1", "commit": "abc"})
+    );
 
     let mut e = gh();
     gh_ready(&mut e);
+    e.route("POST graphql Review", gh_lookup(json!([]), "headc"));
     e.forge_stdin(&["pr", "review", GH_URL], &input).json();
-    assert!(body(&writes(&e)[0]).get("commit_id").is_none());
+    assert_eq!(
+        body(&e.api_calls()[1])["variables"],
+        json!({"pr": "PR_1", "commit": "headc"})
+    );
 }
 
 #[test]
@@ -857,41 +884,33 @@ fn github_replies() {
     .to_string();
     let out = e.forge_stdin(&["pr", "review", GH_URL], &input);
     assert_eq!(out.json(), json!({"url": GH_URL, "drafts": 3}));
-    let calls = e.api_calls();
-    let paths: Vec<String> = calls
-        .iter()
-        .map(|c| {
-            format!(
-                "{} {}",
-                c["method"].as_str().unwrap(),
-                c["path"].as_str().unwrap()
-            )
-        })
-        .collect();
     assert_eq!(
-        paths,
+        ops(&e),
         [
-            "POST graphql",
-            &format!("POST {GH_REVIEWS}"),
-            "POST graphql",
-            "POST graphql"
+            "Review",
+            "AddReview",
+            "UpdateReview",
+            "AddReply",
+            "AddReply"
         ]
     );
+    let calls = e.api_calls();
     let lookup = body(&calls[0]);
     assert_eq!(lookup["operationName"], "Review");
     assert_eq!(
         lookup["variables"],
         json!({"owner": "o", "name": "r", "number": 3})
     );
-    assert_eq!(body(&calls[1]), json!({"body": "s", "comments": []}));
-    let r1 = body(&calls[2]);
-    assert_eq!(r1["operationName"], "AddReply");
     assert_eq!(
-        r1["variables"],
-        json!({"review": "PRR_9", "thread": "PRRT_b", "body": "one"})
+        body(&calls[2])["variables"],
+        json!({"review": "PRR_9", "body": "s"})
     );
     assert_eq!(
         body(&calls[3])["variables"],
+        json!({"review": "PRR_9", "thread": "PRRT_b", "body": "one"})
+    );
+    assert_eq!(
+        body(&calls[4])["variables"],
         json!({"review": "PRR_9", "thread": "PRRT_a", "body": "two"})
     );
 }
@@ -914,17 +933,17 @@ fn github_reply_thread_not_found() {
 fn github_review_failure_is_zero_of_n() {
     let mut e = gh();
     gh_ready(&mut e);
-    e.route_error(&format!("POST {GH_REVIEWS}"), "Unprocessable Entity");
+    e.route_error("POST graphql AddReview", "Unprocessable Entity");
     let input =
         json!({"summary": "s", "comments": [{"path": "a.rs", "line": 5, "body": "c"}]}).to_string();
     let out = e.forge_stdin(&["pr", "review", GH_URL], &input);
     out.fails();
     assert!(
-        out.stderr
-            .contains("(0 of 2 drafts created; publish or delete them in the web UI)"),
+        out.stderr.contains("Unprocessable Entity"),
         "{}",
         out.stderr
     );
+    assert!(!out.stderr.contains("drafts created"), "{}", out.stderr);
 }
 
 #[test]
@@ -948,7 +967,7 @@ fn github_partial_failure_reports_progress() {
     out.fails();
     assert!(
         out.stderr
-            .contains("pending review created with 3 of 4 drafts"),
+            .contains("(3 of 4 drafts created; publish or delete them in the web UI)"),
         "{}",
         out.stderr
     );
@@ -980,7 +999,7 @@ fn github_graphql_lookup_errors_fail() {
     let out = e.forge_stdin(&["pr", "review", GH_URL], &input);
     out.fails();
     assert!(out.stderr.contains("no such repo"), "{}", out.stderr);
-    assert!(!writes(&e).iter().any(|c| c["path"] == GH_REVIEWS));
+    assert!(writes(&e).is_empty(), "{:?}", writes(&e));
 }
 
 #[test]
@@ -998,10 +1017,11 @@ fn github_lookup_errors_without_replies_fail_before_writes() {
 }
 
 #[test]
-fn github_reviews_null_or_missing_uses_rest() {
+fn github_reviews_null_or_missing_creates_review() {
     let null_reviews =
-        json!({"headRefOid": "abc", "reviews": null, "reviewThreads": {"nodes": []}});
-    let missing_reviews = json!({"headRefOid": "abc", "reviewThreads": {"nodes": []}});
+        json!({"id": "PR_1", "headRefOid": "abc", "reviews": null, "reviewThreads": {"nodes": []}});
+    let missing_reviews =
+        json!({"id": "PR_1", "headRefOid": "abc", "reviewThreads": {"nodes": []}});
     for pr in [null_reviews, missing_reviews] {
         let mut e = gh();
         gh_ready(&mut e);
@@ -1011,7 +1031,7 @@ fn github_reviews_null_or_missing_uses_rest() {
         );
         let out = e.forge_stdin(&["pr", "review", GH_URL], r#"{"summary":"s"}"#);
         assert_eq!(out.json()["drafts"], 1);
-        assert_eq!(ops(&e), ["Review", GH_REVIEWS]);
+        assert_eq!(ops(&e), ["Review", "AddReview", "UpdateReview"]);
     }
 }
 
@@ -1272,7 +1292,7 @@ fn github_drafts_flag_ignored_without_drafts() {
         r#"{"summary":"s"}"#,
     );
     assert_eq!(out.json()["drafts"], 1);
-    assert_eq!(ops(&e), ["Review", GH_REVIEWS]);
+    assert_eq!(ops(&e), ["Review", "AddReview", "UpdateReview"]);
 }
 
 #[test]
@@ -1388,7 +1408,14 @@ fn github_pending_review_of_someone_else_is_ignored() {
         &input.to_string(),
     );
     assert_eq!(out.json()["drafts"], 2);
-    assert_eq!(ops(&e), ["Review", GH_REVIEWS]);
+    assert_eq!(
+        ops(&e),
+        ["Review", "AddReview", "UpdateReview", "AddThread"]
+    );
+    assert_eq!(
+        body(&e.api_calls()[1])["variables"],
+        json!({"pr": "PR_1", "commit": "zzz"})
+    );
 }
 
 #[test]

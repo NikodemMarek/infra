@@ -59,6 +59,8 @@
     "Bash(forge pr comments:*)"
     "Bash(forge pr drafts:*)"
     "Bash(forge pr review:*)"
+    "Bash(forge pr draft edit:*)"
+    "Bash(forge pr draft delete:*)"
     "Bash(forge upload:*)"
 
     "Bash(tm:*)"
