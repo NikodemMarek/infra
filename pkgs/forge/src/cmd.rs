@@ -6,6 +6,7 @@ pub type Result<T> = std::result::Result<T, String>;
 pub struct Output {
     pub ok: bool,
     pub stdout: String,
+    pub stderr: String,
 }
 
 pub fn run(cmd: &[&str], check: bool) -> Result<Output> {
@@ -41,8 +42,8 @@ pub fn run_with_input(cmd: &[&str], input: Option<&str>, check: bool) -> Result<
     })
     .map_err(fail)?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     if check && !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
         let detail: Vec<&str> = [stderr.trim(), stdout.trim()]
             .into_iter()
             .filter(|s| !s.is_empty())
@@ -56,5 +57,6 @@ pub fn run_with_input(cmd: &[&str], input: Option<&str>, check: bool) -> Result<
     Ok(Output {
         ok: out.status.success(),
         stdout,
+        stderr,
     })
 }

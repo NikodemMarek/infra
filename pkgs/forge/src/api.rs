@@ -12,18 +12,37 @@ pub struct Api {
     host: String,
 }
 
+// glab auth status calls the server, so an outage fails it too; only this phrase means no login.
+fn glab_auth_error(host: &str, stderr: &str) -> String {
+    let detail: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let detail = detail.join("\n");
+    if detail.contains("has not been authenticated") {
+        format!("no glab credential for {host}:\n{detail}")
+    } else {
+        format!("cannot check the glab login for {host} (is the server reachable?):\n{detail}")
+    }
+}
+
 impl Api {
     pub fn connect(target: &Target) -> Result<Api> {
         let host = target.host.as_str();
-        let ok = match target.kind {
+        match target.kind {
             Kind::GitHub => {
                 let out = run(&["gh", "auth", "token", "--hostname", host], false)?;
-                out.ok && !out.stdout.trim().is_empty()
+                if !out.ok || out.stdout.trim().is_empty() {
+                    return Err(format!("no gh credential for {host}"));
+                }
             }
-            Kind::GitLab => run(&["glab", "auth", "status", "--hostname", host], false)?.ok,
-        };
-        if !ok {
-            return Err(format!("no {} credential for {host}", target.kind.bin()));
+            Kind::GitLab => {
+                let out = run(&["glab", "auth", "status", "--hostname", host], false)?;
+                if !out.ok {
+                    return Err(glab_auth_error(host, &out.stderr));
+                }
+            }
         }
         Ok(Api {
             bin: target.kind.bin(),

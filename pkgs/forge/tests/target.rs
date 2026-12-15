@@ -374,6 +374,46 @@ fn url_without_gitlab_credential_fails_before_any_api_call() {
 }
 
 #[test]
+fn missing_gitlab_login_passes_on_glab_message() {
+    let e = Env::outside().cred(&[]);
+    let out = e.forge(&[
+        "pr",
+        "view",
+        "https://gitlab.example.com/g/p/-/merge_requests/1",
+    ]);
+    out.fails();
+    assert!(
+        out.stderr
+            .contains("no glab credential for gitlab.example.com")
+            && out
+                .stderr
+                .contains("glab auth login --hostname gitlab.example.com"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn unreachable_gitlab_is_not_reported_as_missing_login() {
+    let e = Env::outside().cred(&["gitlab.example.com"]).unreachable();
+    let out = e.forge(&[
+        "pr",
+        "view",
+        "https://gitlab.example.com/g/p/-/merge_requests/1",
+    ]);
+    out.fails();
+    assert!(!out.stderr.contains("no glab credential"), "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("cannot check the glab login for gitlab.example.com")
+            && out.stderr.contains("TLS handshake timeout"),
+        "{}",
+        out.stderr
+    );
+    assert!(e.api_calls().is_empty());
+}
+
+#[test]
 fn remote_target_without_credential_fails_before_any_api_call() {
     let e = Env::in_repo(&[("origin", "git@gitlab.example.com:g/p.git")], "").cred(&[]);
     let out = e.forge(&["pr", "view", "7"]);
