@@ -364,10 +364,9 @@ fn page_with_snapshot_shows_every_section() {
         "s-1215-999999",
         "Owned change title",
         "Approved owned change",
-        "failed",
-        "success",
-        "2 left",
-        "approved",
+        "pipeline failed",
+        "2 approvals left",
+        "3 threads",
         "draft",
         "Please review me",
         "alice",
@@ -380,16 +379,15 @@ fn page_with_snapshot_shows_every_section() {
     ] {
         assert!(b.contains(needle), "missing {needle:?} in {b}");
     }
-    assert!(b.contains("running"), "{b}");
-    assert!(b.contains("stopped"), "{b}");
 }
 
 #[test]
-fn page_lists_requests_before_unowned_and_doing_todos_first() {
+fn page_lists_requests_in_act_now_and_doing_todos_first() {
     let e = Env::new();
     assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
     let b = get(&e.addr, "/").body;
-    assert!(b.find("Please review me").unwrap() < b.find("Nobody owns this change").unwrap());
+    assert!(b.find("Review requests").unwrap() < b.find("Please review me").unwrap());
+    assert!(b.find("Please review me").unwrap() < b.find("sse-swap=\"sessions\"").unwrap());
     assert!(b.find("active todo item").unwrap() < b.find("plain todo item").unwrap());
 }
 
@@ -435,7 +433,11 @@ fn page_shows_open_reviews_of_the_store() {
 #[test]
 fn assets_are_served_as_javascript() {
     let e = Env::new();
-    for p in ["/assets/htmx.min.js", "/assets/htmx-ext-sse.js"] {
+    for p in [
+        "/assets/htmx.min.js",
+        "/assets/htmx-ext-sse.js",
+        "/assets/dashboard.js",
+    ] {
         let r = get(&e.addr, p);
         assert_eq!(r.status, 200, "{p}");
         assert!(
@@ -445,8 +447,14 @@ fn assets_are_served_as_javascript() {
             "{p}: {:?}",
             r.header("content-type")
         );
-        assert!(r.body.len() > 1000, "{p}");
+        assert!(!r.body.is_empty(), "{p}");
     }
+}
+
+#[test]
+fn page_references_the_dashboard_script() {
+    let e = Env::new();
+    assert!(get(&e.addr, "/").body.contains("/assets/dashboard.js"));
 }
 
 #[test]
@@ -469,7 +477,8 @@ fn events_stream_sends_every_section_on_connect() {
     assert!(section(&ev, "sessions").contains("s-1215-104657"));
     assert!(section(&ev, "sessions").contains("Owned change title"));
     assert!(section(&ev, "sessions").contains("busy"));
-    assert!(section(&ev, "others").contains("Please review me"));
+    assert!(section(&ev, "waiting").contains("Please review me"));
+    assert!(!section(&ev, "others").contains("Please review me"));
     assert!(section(&ev, "others").contains("Nobody owns this change"));
     let todos = section(&ev, "todos");
     assert!(todos.find("active todo item").unwrap() < todos.find("plain todo item").unwrap());
@@ -645,7 +654,7 @@ fn events_waiting_drops_a_questions_page_once_its_questions_are_removed() {
     let waiting = wait_waiting(&mut sse, |w| !w.is_empty() && !w.contains("Rename it"));
     assert!(!waiting.contains("Rename it"), "{waiting}");
     assert!(!waiting.contains("Questions"), "{waiting}");
-    assert!(waiting.contains("nothing is waiting"), "{waiting}");
+    assert!(waiting.contains("nothing needs you"), "{waiting}");
     let page = get(&e.addr, "/").body;
     assert!(!page.contains("Rename it"), "{page}");
 }
@@ -1043,4 +1052,534 @@ fn sse_sections_do_not_contain_the_tell_form() {
         assert!(!d.contains("<textarea"), "{name}: {d}");
         assert!(!d.contains("Tell the mate"), "{name}: {d}");
     }
+}
+
+fn sse_sections(e: &Env, s: &Value) -> Vec<(String, String)> {
+    assert_eq!(post_snapshot(&e.addr, s).status, 204);
+    Sse::connect(&e.addr).initial()
+}
+
+fn base(sessions: Value, unowned: Value) -> Value {
+    json!({"generated_at": 1797339217, "usage": null, "sessions": sessions,
+           "unowned_mrs": unowned, "review_requests": [], "todos": [], "errors": []})
+}
+
+fn mr_with(
+    title: &str,
+    pipeline: Value,
+    approvals: Value,
+    threads: u32,
+    mergeable: Value,
+    draft: bool,
+) -> Value {
+    json!({"forge": "gitlab", "host": "gitlab.example.com", "project": "grp/proj", "number": 1,
+           "ref": "grp/proj!1", "url": "https://gitlab.example.com/grp/proj/-/merge_requests/1",
+           "title": title, "draft": draft, "updated_at": 1797339000,
+           "status": {"pipeline": pipeline, "approvals": approvals,
+                      "unresolved_threads": threads, "mergeable": mergeable}})
+}
+
+fn approved() -> Value {
+    json!({"approved": true, "given": 2, "left": 0})
+}
+
+fn left(n: u32) -> Value {
+    json!({"approved": false, "given": 0, "left": n})
+}
+
+fn session_with(name: &str, status: &str, running: bool, mrs: Vec<Value>) -> Value {
+    json!({"name": name, "kind": "task", "title": null, "status": status,
+           "running": running, "reports_to": null, "mrs": mrs})
+}
+
+fn row_pills(m: Value) -> String {
+    let e = Env::new();
+    let s = base(
+        json!([session_with("s-row", "busy", true, vec![m])]),
+        json!([]),
+    );
+    section(&sse_sections(&e, &s), "sessions").to_string()
+}
+
+#[test]
+fn waiting_has_act_now_blocks_in_order_with_owner_of_failing() {
+    let e = Env::new();
+    let failing = mr_with(
+        "Broken change",
+        json!("failed"),
+        left(1),
+        0,
+        json!(false),
+        false,
+    );
+    let ready = mr_with(
+        "Shippable change",
+        json!("success"),
+        approved(),
+        0,
+        json!(true),
+        false,
+    );
+    let mut s = base(
+        json!([session_with("s-owner", "busy", true, vec![failing, ready])]),
+        json!([mr_with(
+            "Unowned broken",
+            json!("failed"),
+            left(1),
+            0,
+            json!(false),
+            false
+        )]),
+    );
+    s["review_requests"] = json!([{"forge": "gitlab", "host": "gitlab.example.com", "project": "grp/other",
+        "number": 4, "ref": "grp/other!4", "url": "https://gitlab.example.com/grp/other/-/merge_requests/4",
+        "title": "Please review me", "author": "alice", "draft": false}]);
+    let ev = sse_sections(&e, &s);
+    let w = section(&ev, "waiting");
+    let pos = |n: &str| w.find(n).unwrap_or_else(|| panic!("no {n:?} in {w}"));
+    assert!(w.contains("Act now"), "{w}");
+    assert!(
+        !w.contains("Questions") && !w.contains("Plan reviews"),
+        "{w}"
+    );
+    assert!(!w.contains("nothing needs you"), "{w}");
+    assert!(pos("Failing") < pos("Broken change"), "{w}");
+    assert!(pos("Broken change") < pos("Ready to merge"), "{w}");
+    assert!(pos("Unowned broken") < pos("Ready to merge"), "{w}");
+    assert!(pos("Ready to merge") < pos("Shippable change"), "{w}");
+    assert!(pos("Shippable change") < pos("Review requests"), "{w}");
+    assert!(pos("Review requests") < pos("Please review me"), "{w}");
+    assert!(w.contains("s-owner"), "{w}");
+}
+
+#[test]
+fn waiting_with_nothing_to_do_says_nothing_needs_you() {
+    let e = Env::new();
+    let ev = sse_sections(&e, &base(json!([]), json!([])));
+    let w = section(&ev, "waiting");
+    assert!(w.contains("nothing needs you"), "{w}");
+    for h in [
+        "Questions",
+        "Plan reviews",
+        "Failing",
+        "Ready to merge",
+        "Review requests",
+    ] {
+        assert!(!w.contains(h), "{h}: {w}");
+    }
+}
+
+#[test]
+fn ready_to_merge_excludes_mrs_that_are_not_fully_ready() {
+    let e = Env::new();
+    let unowned = json!([
+        mr_with(
+            "Is draft",
+            json!("success"),
+            approved(),
+            0,
+            json!(true),
+            true
+        ),
+        mr_with(
+            "Has threads",
+            json!("success"),
+            approved(),
+            2,
+            json!(true),
+            false
+        ),
+        mr_with(
+            "Not mergeable",
+            json!("success"),
+            approved(),
+            0,
+            json!(false),
+            false
+        ),
+        mr_with(
+            "Pending pipeline",
+            json!("pending"),
+            approved(),
+            0,
+            json!(true),
+            false
+        ),
+        mr_with(
+            "Needs approval",
+            json!("success"),
+            left(1),
+            0,
+            json!(true),
+            false
+        ),
+    ]);
+    let ev = sse_sections(&e, &base(json!([]), unowned));
+    let w = section(&ev, "waiting");
+    assert!(!w.contains("Ready to merge"), "{w}");
+    assert!(w.contains("nothing needs you"), "{w}");
+}
+
+#[test]
+fn mr_row_shows_problem_pills_with_singular_forms() {
+    let d = row_pills(mr_with(
+        "T",
+        json!("failed"),
+        left(1),
+        1,
+        json!(false),
+        true,
+    ));
+    for p in ["pipeline failed", "1 approval left", "1 thread", "draft"] {
+        assert!(d.contains(p), "{p}: {d}");
+    }
+    assert!(
+        !d.contains("1 approvals left") && !d.contains("1 threads"),
+        "{d}"
+    );
+    assert!(!d.contains("not mergeable"), "{d}");
+    let d = row_pills(mr_with(
+        "T",
+        json!("pending"),
+        left(2),
+        4,
+        json!(true),
+        false,
+    ));
+    for p in ["pipeline pending", "2 approvals left", "4 threads"] {
+        assert!(d.contains(p), "{p}: {d}");
+    }
+    assert!(!d.contains(">ready<"), "{d}");
+}
+
+#[test]
+fn mr_row_other_pipeline_state_is_a_pill_and_empty_pipeline_is_not() {
+    let d = row_pills(mr_with(
+        "T",
+        json!("canceled"),
+        approved(),
+        0,
+        json!(true),
+        false,
+    ));
+    assert!(d.contains("pipeline canceled"), "{d}");
+    let d = row_pills(mr_with("T", Value::Null, approved(), 0, json!(true), false));
+    assert!(!d.contains("pipeline"), "{d}");
+}
+
+#[test]
+fn mr_row_is_ready_for_none_or_empty_pipeline_and_unknown_mergeable() {
+    for pipeline in [json!(""), json!("none"), Value::Null] {
+        let d = row_pills(mr_with(
+            "T",
+            pipeline.clone(),
+            approved(),
+            0,
+            json!(true),
+            false,
+        ));
+        assert_eq!(d.matches(">ready<").count(), 1, "{pipeline}: {d}");
+        assert!(!d.contains("pipeline"), "{pipeline}: {d}");
+    }
+    let d = row_pills(mr_with(
+        "T",
+        json!("success"),
+        approved(),
+        0,
+        Value::Null,
+        false,
+    ));
+    assert_eq!(d.matches(">ready<").count(), 1, "{d}");
+    assert!(!d.contains("not mergeable"), "{d}");
+}
+
+#[test]
+fn ready_to_merge_lists_the_mrs_whose_row_is_ready() {
+    let e = Env::new();
+    let unowned = json!([
+        mr_with(
+            "Ready none",
+            json!("none"),
+            approved(),
+            0,
+            Value::Null,
+            false
+        ),
+        mr_with(
+            "Ready success",
+            json!("success"),
+            approved(),
+            0,
+            json!(true),
+            false
+        ),
+    ]);
+    let ev = sse_sections(&e, &base(json!([]), unowned));
+    let w = section(&ev, "waiting");
+    assert!(w.contains("Ready to merge"), "{w}");
+    assert!(
+        w.contains("Ready none") && w.contains("Ready success"),
+        "{w}"
+    );
+}
+
+#[test]
+fn unowned_mrs_sort_failed_then_problems_then_ready() {
+    let e = Env::new();
+    let unowned = json!([
+        mr_with(
+            "mr-ready",
+            json!("success"),
+            approved(),
+            0,
+            json!(true),
+            false
+        ),
+        mr_with(
+            "mr-problem",
+            json!("pending"),
+            approved(),
+            0,
+            json!(true),
+            false
+        ),
+        mr_with(
+            "mr-failed",
+            json!("failed"),
+            approved(),
+            0,
+            json!(true),
+            false
+        ),
+    ]);
+    let ev = sse_sections(&e, &base(json!([]), unowned));
+    let d = section(&ev, "others");
+    let pos = |n: &str| d.find(n).unwrap_or_else(|| panic!("no {n:?} in {d}"));
+    assert!(pos("mr-failed") < pos("mr-problem"), "{d}");
+    assert!(pos("mr-problem") < pos("mr-ready"), "{d}");
+}
+
+#[test]
+fn mr_row_not_approved_when_approvals_left_unknown() {
+    let d = row_pills(mr_with(
+        "T",
+        json!("success"),
+        json!({"approved": false, "given": 0, "left": null}),
+        0,
+        json!(true),
+        false,
+    ));
+    assert!(d.contains("not approved"), "{d}");
+    assert!(!d.contains(">ready<"), "{d}");
+}
+
+#[test]
+fn mr_row_not_mergeable_only_when_nothing_else_explains_it() {
+    let d = row_pills(mr_with(
+        "T",
+        json!("success"),
+        approved(),
+        0,
+        json!(false),
+        false,
+    ));
+    assert!(d.contains("not mergeable"), "{d}");
+    assert!(!d.contains(">ready<"), "{d}");
+    let d = row_pills(mr_with(
+        "T",
+        json!("success"),
+        approved(),
+        0,
+        json!(false),
+        true,
+    ));
+    assert!(d.contains("draft") && !d.contains("not mergeable"), "{d}");
+    assert!(!d.contains(">ready<"), "{d}");
+    for (pipeline, appr, threads) in [
+        ("failed", approved(), 0),
+        ("success", left(1), 0),
+        ("success", approved(), 2),
+    ] {
+        let d = row_pills(mr_with(
+            "T",
+            json!(pipeline),
+            appr,
+            threads,
+            json!(false),
+            false,
+        ));
+        assert!(!d.contains("not mergeable"), "{d}");
+    }
+}
+
+#[test]
+fn mr_row_with_no_problem_shows_a_single_ready_pill() {
+    let d = row_pills(mr_with(
+        "T",
+        json!("success"),
+        approved(),
+        0,
+        json!(true),
+        false,
+    ));
+    assert_eq!(d.matches(">ready<").count(), 1, "{d}");
+    for p in ["pipeline", "left", "thread", "draft", "not "] {
+        assert!(!d.contains(p), "{p}: {d}");
+    }
+}
+
+#[test]
+fn mr_row_has_the_full_title_in_a_title_attribute() {
+    let t = "A very long merge request title that should be fully available on hover";
+    let d = row_pills(mr_with(t, json!("failed"), left(1), 0, json!(false), false));
+    assert!(d.contains(&format!("title=\"{t}\"")), "{d}");
+}
+
+#[test]
+fn sessions_active_first_by_urgency_and_idle_in_details() {
+    let e = Env::new();
+    let sessions = json!([
+        session_with("s-idle-1", "idle", false, vec![]),
+        session_with("s-busy", "busy", true, vec![]),
+        session_with("s-idle-2", "idle", false, vec![]),
+        session_with("s-running", "idle", true, vec![]),
+        session_with("s-waiting", "waiting", true, vec![]),
+        session_with("s-died", "died", false, vec![]),
+    ]);
+    let ev = sse_sections(&e, &base(sessions, json!([])));
+    let d = section(&ev, "sessions");
+    let pos = |n: &str| d.find(n).unwrap_or_else(|| panic!("no {n:?} in {d}"));
+    let idle = pos("<details id=\"sessions-idle\"");
+    assert!(pos("s-died") < pos("s-waiting"), "{d}");
+    assert!(pos("s-waiting") < pos("s-busy"), "{d}");
+    assert!(pos("s-busy") < pos("s-running"), "{d}");
+    assert!(pos("s-running") < idle, "{d}");
+    assert!(idle < pos("s-idle-1") && idle < pos("s-idle-2"), "{d}");
+    assert!(d.contains("2 idle sessions"), "{d}");
+}
+
+#[test]
+fn sessions_with_mrs_are_active_and_one_idle_is_singular() {
+    let e = Env::new();
+    let m = mr_with(
+        "Held MR",
+        json!("success"),
+        approved(),
+        0,
+        json!(true),
+        false,
+    );
+    let sessions = json!([
+        session_with("s-idle", "idle", false, vec![]),
+        session_with("s-has-mr", "idle", false, vec![m]),
+    ]);
+    let ev = sse_sections(&e, &base(sessions, json!([])));
+    let d = section(&ev, "sessions");
+    let idle = d
+        .find("<details id=\"sessions-idle\"")
+        .expect("idle details");
+    assert!(d.find("s-has-mr").unwrap() < idle, "{d}");
+    assert!(d.find("s-idle").unwrap() > idle, "{d}");
+    assert!(
+        d.contains("1 idle session") && !d.contains("1 idle sessions"),
+        "{d}"
+    );
+}
+
+#[test]
+fn others_shows_six_mrs_and_folds_the_rest() {
+    let e = Env::new();
+    let unowned: Vec<Value> = (1..=8)
+        .map(|i| {
+            mr_with(
+                &format!("orphan-mr-{i}"),
+                json!("success"),
+                approved(),
+                0,
+                json!(true),
+                false,
+            )
+        })
+        .collect();
+    let ev = sse_sections(&e, &base(json!([]), json!(unowned)));
+    let d = section(&ev, "others");
+    assert!(d.contains("My MRs without a session"), "{d}");
+    assert!(d.contains('8'), "{d}");
+    let more = d.find("<details id=\"mrs-more\"").expect("mrs-more");
+    for i in 1..=6 {
+        assert!(
+            d.find(&format!("orphan-mr-{i}")).unwrap() < more,
+            "{i}: {d}"
+        );
+    }
+    for i in 7..=8 {
+        assert!(
+            d.find(&format!("orphan-mr-{i}")).unwrap() > more,
+            "{i}: {d}"
+        );
+    }
+}
+
+#[test]
+fn others_with_few_mrs_has_no_fold() {
+    let e = Env::new();
+    let one = vec![mr_with(
+        "orphan-only",
+        json!("success"),
+        approved(),
+        0,
+        json!(true),
+        false,
+    )];
+    let ev = sse_sections(&e, &base(json!([]), json!(one)));
+    assert!(!section(&ev, "others").contains("mrs-more"));
+}
+
+#[test]
+fn todos_show_count_doing_first_and_fold_after_ten() {
+    let e = Env::new();
+    let mut todos: Vec<Value> = (1..=11)
+        .map(|i| json!({"line": i, "status": "todo", "text": format!("todo-item-{i:02}"), "due": null}))
+        .collect();
+    todos.push(json!({"line": 20, "status": "doing", "text": "doing-item", "due": null}));
+    let mut s = base(json!([]), json!([]));
+    s["todos"] = json!(todos);
+    let ev = sse_sections(&e, &s);
+    let d = section(&ev, "todos");
+    assert!(d.contains("12"), "{d}");
+    assert!(d.contains("1 doing"), "{d}");
+    let more = d.find("<details id=\"todos-more\"").expect("todos-more");
+    assert!(
+        d.find("doing-item").unwrap() < d.find("todo-item-01").unwrap(),
+        "{d}"
+    );
+    assert!(d.find("doing-item").unwrap() < more, "{d}");
+    assert!(d.find("todo-item-09").unwrap() < more, "{d}");
+    assert!(d.find("todo-item-10").unwrap() > more, "{d}");
+    assert!(d.find("todo-item-11").unwrap() > more, "{d}");
+}
+
+#[test]
+fn feed_errors_are_folded_in_status_with_a_count_pill() {
+    let e = Env::new();
+    let mut s = base(json!([]), json!([]));
+    s["errors"] = json!([{"source": "forge a", "message": "first-problem"}]);
+    let ev = sse_sections(&e, &s);
+    let d = section(&ev, "status");
+    let at = d.find("<details id=\"feed-errors\"").expect("feed-errors");
+    assert!(
+        d.contains("1 feed error") && !d.contains("1 feed errors"),
+        "{d}"
+    );
+    assert!(d.find("first-problem").unwrap() > at, "{d}");
+
+    let e2 = Env::new();
+    s["errors"] = json!([{"source": "a", "message": "m1"}, {"source": "b", "message": "m2"}]);
+    let ev = sse_sections(&e2, &s);
+    assert!(section(&ev, "status").contains("2 feed errors"));
+
+    let e3 = Env::new();
+    s["errors"] = json!([]);
+    let ev = sse_sections(&e3, &s);
+    assert!(!section(&ev, "status").contains("feed-errors"));
 }

@@ -24,6 +24,7 @@ const PANEL: &str = include_str!("../assets/panel.html");
 const OVERLAY: &str = include_str!("../assets/overlay.js");
 const HTMX: &str = include_str!("../assets/htmx.min.js");
 const HTMX_SSE: &str = include_str!("../assets/htmx-ext-sse.js");
+const DASHBOARD_JS: &str = include_str!("../assets/dashboard.js");
 
 const MAX_BODY: usize = 1_048_576;
 const MAX_PUBLISH_BODY: usize = 8_388_608;
@@ -214,6 +215,7 @@ pub fn handle(
             "/" => return dashboard_page(store).into(),
             "/assets/htmx.min.js" => return script(HTMX).into(),
             "/assets/htmx-ext-sse.js" => return script(HTMX_SSE).into(),
+            "/assets/dashboard.js" => return script(DASHBOARD_JS).into(),
             _ => {}
         }
     }
