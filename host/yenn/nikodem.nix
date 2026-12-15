@@ -200,6 +200,7 @@ in {
       user = "nikodem";
       ghPackage = gh;
       glabPackage = glab;
+      reviewRequestsPackage = pkgs.review-requests.override {dataDir = "${generated}/review-requests";};
       jwPackage = jw;
       forgeHosts = ["github.com"];
     };
