@@ -356,9 +356,22 @@ fn launch(
         let started = Shpool.start(&name, &dir, &job, (!mate).then_some("1d"));
         if !matches!(started, Ok(true)) {
             let _ = fs::remove_file(&job);
-            return Err(match started {
+            let e = match started {
                 Err(e) => e,
                 Ok(_) => format!("shpool attach failed for session {name}"),
+            };
+            if !matches!(naming, Naming::New) {
+                return Err(e);
+            }
+            let marked = records.update(&name, |r| {
+                r.status = Some("done".to_string());
+                r.status_at = Some(now());
+                r.waiting_for = None;
+                true
+            });
+            return Err(match marked {
+                Ok(_) => format!("{e}; record {name} marked done"),
+                Err(m) => format!("{e}; record {name} not marked done: {m}"),
             });
         }
         name
@@ -674,6 +687,24 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
 }
 
 pub fn cmd_mate() -> Result<(), String> {
+    let existing = Records::open()?
+        .load_all()?
+        .into_iter()
+        .filter(|(_, r)| {
+            r.kind.as_deref() == Some(MATE_KIND)
+                && r.status.as_deref() != Some("done")
+                && r.reaped.is_none()
+        })
+        .map(|(name, _)| name)
+        .min();
+    if let Some(name) = existing {
+        let hint = if Shpool.list()?.contains_key(&name) {
+            format!("attach to it with `jw attach {name}`")
+        } else {
+            format!("resume it with `jw resume --session {name}`")
+        };
+        return Err(format!("a first mate already exists: {name}; {hint}"));
+    }
     let home = format!("{}/mate", root());
     let jj = Jj::in_dir(&home);
     if !is_dir(&format!("{home}/.jj")) {

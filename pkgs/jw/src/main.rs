@@ -90,7 +90,9 @@ enum Command {
         about = "check out an MR/PR head in the workspace <repo>.agents/r-<number> (reused on a rerun) and print its directory"
     )]
     Review(ReviewArgs),
-    #[command(about = "start a new first mate, a session that supervises the others")]
+    #[command(
+        about = "start a new first mate, a session that supervises the others; refuses while one exists (attach or resume it)"
+    )]
     Mate,
     #[command(
         about = "attach to a Claude shpool session (default: pick one, this repo's first); a unique prefix of the name is enough"
