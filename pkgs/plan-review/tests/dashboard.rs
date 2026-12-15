@@ -821,3 +821,226 @@ fn post_dashboard_over_2_mib_is_413() {
     assert!(text.starts_with("HTTP/1.1 413"), "{text:.100}");
     assert_eq!(get(&e.addr, "/api/dashboard").status, 404);
 }
+
+const FORM: (&str, &str) = ("Content-Type", "application/x-www-form-urlencoded");
+
+fn enc(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out += &format!("%{b:02X}"),
+        }
+    }
+    out
+}
+
+fn form(fields: &[(&str, &str)]) -> String {
+    fields
+        .iter()
+        .map(|(k, v)| format!("{}={}", enc(k), enc(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn action(e: &Env, fields: &[(&str, &str)]) -> Resp {
+    let o = e.origin();
+    request(
+        &e.addr,
+        "POST",
+        "/action",
+        &[FORM, ("Origin", &o)],
+        &form(fields),
+    )
+}
+
+fn published(e: &Env) -> Vec<(String, Value)> {
+    let log = e.log("event-pub.log");
+    let mut out = vec![];
+    let mut kind = String::new();
+    for line in log.lines() {
+        if let Some(t) = line.strip_prefix("type=") {
+            kind = t.to_string();
+        } else if let Some(s) = line.strip_prefix("stdin=") {
+            out.push((kind.clone(), serde_json::from_str(s).unwrap()));
+        }
+    }
+    out
+}
+
+#[test]
+fn action_tell_with_origin_publishes_mate_task() {
+    let e = Env::new();
+    let r = action(&e, &[("kind", "tell"), ("text", "please do the thing")]);
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.header("content-type").unwrap().starts_with("text/html"));
+    assert!(r.body.contains("Sent to the mate."), "{}", r.body);
+    assert!(r.body.contains("<textarea"), "{}", r.body);
+    assert_eq!(
+        published(&e),
+        vec![(
+            "mate.task".to_string(),
+            json!({"prompt": "please do the thing", "images": []})
+        )]
+    );
+}
+
+#[test]
+fn action_tell_trims_text_and_keeps_special_characters() {
+    let e = Env::new();
+    let text = "a & b <c> \"d\" ünï 100%";
+    let r = action(&e, &[("kind", "tell"), ("text", &format!("  \t{text}  "))]);
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        published(&e),
+        vec![(
+            "mate.task".to_string(),
+            json!({"prompt": text, "images": []})
+        )]
+    );
+}
+
+#[test]
+fn action_tell_accepts_8000_chars_and_refuses_8001() {
+    let e = Env::new();
+    let ok = "x".repeat(8000);
+    assert_eq!(action(&e, &[("kind", "tell"), ("text", &ok)]).status, 200);
+    assert_eq!(published(&e).len(), 1);
+    let long = "x".repeat(8001);
+    assert_eq!(action(&e, &[("kind", "tell"), ("text", &long)]).status, 400);
+    assert_eq!(published(&e).len(), 1);
+}
+
+#[test]
+fn action_tell_empty_or_blank_or_missing_text_is_400() {
+    let e = Env::new();
+    for fields in [
+        vec![("kind", "tell"), ("text", "")],
+        vec![("kind", "tell"), ("text", "  \t ")],
+        vec![("kind", "tell")],
+    ] {
+        let r = action(&e, &fields);
+        assert_eq!(r.status, 400, "{fields:?}: {}", r.body);
+        assert!(r.header("content-type").unwrap().starts_with("text/html"));
+        assert!(!r.body.is_empty());
+    }
+    assert_eq!(e.log("event-pub.log"), "");
+}
+
+#[test]
+fn action_bad_or_missing_kind_is_400() {
+    let e = Env::new();
+    for fields in [
+        vec![("kind", "delete"), ("text", "x")],
+        vec![("kind", "continue"), ("session", "s-1")],
+        vec![("kind", ""), ("text", "x")],
+        vec![("kind", "TELL"), ("text", "x")],
+        vec![("text", "x")],
+        vec![],
+    ] {
+        let r = action(&e, &fields);
+        assert_eq!(r.status, 400, "{fields:?}: {}", r.body);
+    }
+    assert_eq!(e.log("event-pub.log"), "");
+}
+
+#[test]
+fn action_without_origin_is_403() {
+    let e = Env::new();
+    let body = form(&[("kind", "tell"), ("text", "hi")]);
+    let r = request(&e.addr, "POST", "/action", &[FORM], &body);
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(e.log("event-pub.log"), "");
+}
+
+#[test]
+fn action_with_foreign_origin_is_403() {
+    let e = Env::new();
+    let port = e.addr.rsplit(':').next().unwrap();
+    for origin in [
+        "http://evil.example.com".to_string(),
+        format!("http://evil.example.com:{port}"),
+        "null".to_string(),
+        format!("https://{}", e.addr),
+        format!("http://localhost:{port}"),
+    ] {
+        let r = request(
+            &e.addr,
+            "POST",
+            "/action",
+            &[FORM, ("Origin", &origin)],
+            &form(&[("kind", "tell"), ("text", "hi")]),
+        );
+        assert_eq!(r.status, 403, "origin {origin}: {}", r.body);
+    }
+    assert_eq!(e.log("event-pub.log"), "");
+}
+
+#[test]
+fn action_with_wrong_host_is_403_even_with_matching_origin() {
+    let e = Env::new();
+    let r = request(
+        &e.addr,
+        "POST",
+        "/action",
+        &[
+            FORM,
+            ("Host", "evil.example.com"),
+            ("Origin", "http://evil.example.com"),
+        ],
+        &form(&[("kind", "tell"), ("text", "hi")]),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(e.log("event-pub.log"), "");
+}
+
+#[test]
+fn action_event_pub_failure_is_502_with_error_fragment() {
+    let e = Env::new();
+    e.set_flag("event-pub.fail", "");
+    let r = action(&e, &[("kind", "tell"), ("text", "hi")]);
+    assert_eq!(r.status, 502, "{}", r.body);
+    assert!(r.header("content-type").unwrap().starts_with("text/html"));
+    assert!(r.body.contains("could not send"), "{}", r.body);
+    assert!(r.body.contains("event-pub failed"), "{}", r.body);
+}
+
+#[test]
+fn page_has_tell_form_above_the_sse_sections() {
+    let e = Env::new();
+    for with_snapshot in [false, true] {
+        if with_snapshot {
+            assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+        }
+        let b = get(&e.addr, "/").body;
+        assert!(b.contains("hx-post=\"/action\""), "{b}");
+        assert!(b.contains("hx-swap=\"outerHTML\""), "{b}");
+        assert!(b.contains("<textarea"), "{b}");
+        assert!(b.contains("name=\"text\""), "{b}");
+        assert!(b.contains("Tell the mate"), "{b}");
+        assert!(b.contains("value=\"tell\""), "{b}");
+        assert!(
+            b.find("<textarea").unwrap() < b.find("sse-swap=\"sessions\"").unwrap(),
+            "{b}"
+        );
+    }
+}
+
+#[test]
+fn page_configures_htmx_to_swap_error_responses() {
+    let e = Env::new();
+    let b = get(&e.addr, "/").body;
+    assert!(b.contains("responseHandling"), "{b}");
+}
+
+#[test]
+fn sse_sections_do_not_contain_the_tell_form() {
+    let e = Env::new();
+    assert_eq!(post_snapshot(&e.addr, &snap()).status, 204);
+    let mut sse = Sse::connect(&e.addr);
+    for (name, d) in sse.initial() {
+        assert!(!d.contains("<textarea"), "{name}: {d}");
+        assert!(!d.contains("Tell the mate"), "{name}: {d}");
+    }
+}

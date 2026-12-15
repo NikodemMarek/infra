@@ -1,0 +1,6 @@
+<form class="tell" hx-post="/action" hx-swap="outerHTML">
+<input type="hidden" name="kind" value="tell">
+<textarea name="text" rows="3" maxlength="8000" placeholder="Message for the mate" required>{{ text }}</textarea>
+<div class="head"><button type="submit">Tell the mate</button>
+{% if let Some(note) = note %}<span class="pill {{ note.class }}">{{ note.text }}</span>{% endif %}</div>
+</form>

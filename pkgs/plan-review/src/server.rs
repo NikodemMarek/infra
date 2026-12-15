@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -7,6 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -26,6 +28,8 @@ const HTMX_SSE: &str = include_str!("../assets/htmx-ext-sse.js");
 const MAX_BODY: usize = 1_048_576;
 const MAX_PUBLISH_BODY: usize = 8_388_608;
 const MAX_DASHBOARD_BODY: usize = 2_097_152;
+const MAX_ACTION_BODY: usize = 65_536;
+const MAX_TELL_CHARS: usize = 8000;
 const MAX_STREAMS: usize = 32;
 const PING_EVERY: Duration = Duration::from_secs(15);
 const KEEP_ALIVE: Duration = Duration::from_secs(30);
@@ -201,6 +205,9 @@ pub fn handle(
     let (path, query) = req.url.split_once('?').unwrap_or((&req.url, ""));
     if let Some(api) = path.strip_prefix("/api/") {
         return handle_api(store, req, api, publish).into();
+    }
+    if req.method == "POST" && path == "/action" {
+        return action(req, publish).into();
     }
     if req.method == "GET" {
         match path {
@@ -423,6 +430,64 @@ fn refresh(store: &Store) {
 fn dashboard_page(store: &Store) -> Response {
     let sections = store.dashboard.sections(&waiting(store), now());
     Response::new(200, "text/html; charset=utf-8", dashboard::page(&sections)).csp(DASHBOARD_CSP)
+}
+
+fn fragment(status: u16, html: String) -> Response {
+    Response::new(status, "text/html; charset=utf-8", html)
+}
+
+fn form_fields(body: &[u8]) -> Option<BTreeMap<String, String>> {
+    let decode = |s: &str| {
+        percent_decode_str(&s.replace('+', " "))
+            .decode_utf8()
+            .ok()
+            .map(Cow::into_owned)
+    };
+    std::str::from_utf8(body)
+        .ok()?
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            Some((decode(name)?, decode(value)?))
+        })
+        .collect()
+}
+
+fn action(req: &Request, publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>) -> Response {
+    if req.origin.as_deref() != Some(origin().as_str()) {
+        return error(403, "forbidden");
+    }
+    if req.body.len() > MAX_ACTION_BODY {
+        return fragment(
+            413,
+            dashboard::status_pill("bad", "the request is too large"),
+        );
+    }
+    let fields = form_fields(&req.body).unwrap_or_default();
+    let field = |name: &str| fields.get(name).map_or("", String::as_str);
+    match field("kind") {
+        "tell" => tell(field("text"), publish),
+        _ => fragment(400, dashboard::status_pill("bad", "unknown action")),
+    }
+}
+
+fn tell(text: &str, publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>) -> Response {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > MAX_TELL_CHARS {
+        let note = format!("the message needs 1 to {MAX_TELL_CHARS} characters");
+        return fragment(400, dashboard::tell_form(text, Some(("bad", &note))));
+    }
+    match publish("mate.task", &json!({"prompt": text, "images": []})) {
+        Ok(()) => fragment(
+            200,
+            dashboard::tell_form("", Some(("ok", "Sent to the mate."))),
+        ),
+        Err(e) => {
+            let note = format!("could not send: {e}");
+            fragment(502, dashboard::tell_form(text, Some(("bad", &note))))
+        }
+    }
 }
 
 fn script(source: &'static str) -> Response {
