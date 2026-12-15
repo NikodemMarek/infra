@@ -89,6 +89,8 @@ pub struct Record {
     pub turn_base: Option<u64>,
     #[serde(skip_serializing_if = "is_zero")]
     pub result_seq: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_session: Option<String>,
 }
 
 impl Record {
@@ -169,6 +171,7 @@ impl Record {
                 .get("result_seq")
                 .and_then(Value::as_u64)
                 .unwrap_or_default(),
+            claude_session: text("claude_session"),
         })
     }
 
@@ -199,6 +202,7 @@ impl Record {
         self.notified = None;
         self.reaped = None;
         self.turn_base = None;
+        self.claude_session = None;
     }
 }
 

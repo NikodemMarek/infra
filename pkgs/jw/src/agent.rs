@@ -558,13 +558,6 @@ fn resume_rows(
     Ok(rows)
 }
 
-pub(crate) fn latest_transcript(home: &str, workspace: &str) -> Result<Option<String>, String> {
-    Ok(resume_rows(home, true, Some(workspace), false)?
-        .into_iter()
-        .next()
-        .map(|row| row.id))
-}
-
 pub(crate) fn session_repo(name: &str) -> Result<(String, String), String> {
     let record = Records::open()?
         .read(name)?

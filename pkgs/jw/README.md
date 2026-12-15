@@ -24,7 +24,7 @@ Resuming continues a Claude transcript in its workspace. A session that jw stopp
 A session that reports to a supervisor is a headless worker by default; one that does not is interactive and reports to the user.
 
 - Interactive: Claude runs in a shpool session, the user can attach, and a turn end that nobody is attached to is relayed to the supervisor (if any).
-- Headless: there is no long-running process. Each turn is one `claude -p` run, resumed from the workspace's newest transcript, inside a transient user unit; the unit runs queued messages until the queue is empty and then exits. Not a long-lived stream-json host per worker, because that adds a daemon and IPC to buy live permission prompts, and workers deny and report instead.
+- Headless: there is no long-running process. Each turn is one `claude -p` run, resumed from the Claude session id the previous run reported (`claude_session` in the record; the newest transcript in the workspace may be another session that cd'd there), inside a transient user unit; the unit runs queued messages until the queue is empty and then exits. Not a long-lived stream-json host per worker, because that adds a daemon and IPC to buy live permission prompts, and workers deny and report instead.
 
 A turn is open from the moment the runner claims messages until it closes. The record shows that a turn is open; whether it is still running is asked of systemd, and an open turn with no unit means it died.
 
