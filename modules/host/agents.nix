@@ -52,6 +52,15 @@ in {
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [pkgs.shpool pkgs.natscli pkgs.plan-review];
 
+    networking.nftables.ruleset = ''
+      table inet agents-loopback {
+        chain output {
+          type filter hook output priority 0; policy accept;
+          oifname "lo" meta skgid ${toString config.ids.gids.nixbld} drop comment "Fixed-output builds must not reach loopback services"
+        }
+      }
+    '';
+
     virtualisation.oci-containers = {
       backend = "podman";
       containers = {
