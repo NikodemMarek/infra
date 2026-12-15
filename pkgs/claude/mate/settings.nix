@@ -35,6 +35,7 @@
       "Bash(tm:*)"
       "Bash(plan-review list:*)"
       "Bash(plan-review ask:*)"
+      "Bash(curl -s http://127.0.0.1:4388/api/dashboard)"
 
       "Bash(jj log:*)"
       "Bash(jj status:*)"
