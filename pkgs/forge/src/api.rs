@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cmd::{run, run_with_input, Result};
@@ -145,6 +146,33 @@ impl Api {
         serde_json::from_str(stdout)
             .map_err(|e| format!("`{}` returned an unexpected response: {e}", self.bin))
     }
+}
+
+#[derive(Deserialize)]
+struct GraphqlResponse<T> {
+    data: Option<T>,
+    #[serde(default)]
+    errors: Vec<GraphqlError>,
+}
+
+#[derive(Deserialize)]
+struct GraphqlError {
+    message: String,
+}
+
+pub fn graphql<T: DeserializeOwned>(api: &Api, body: &Value) -> Result<T> {
+    let response: GraphqlResponse<T> = api.send("POST", "graphql", body)?;
+    if !response.errors.is_empty() {
+        return Err(response
+            .errors
+            .into_iter()
+            .map(|e| e.message)
+            .collect::<Vec<_>>()
+            .join("; "));
+    }
+    response
+        .data
+        .ok_or_else(|| "GraphQL response has no data".to_string())
 }
 
 pub fn quote(s: &str) -> String {

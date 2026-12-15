@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::{Checks, Comment, FailedJob, Pr, Requested};
+use super::{Approvals, Checks, Comment, FailedJob, Mine, Pr, Requested, Status};
 use crate::api::{quote, Api};
 use crate::cmd::Result;
 use crate::target::{Kind, Target};
@@ -108,6 +108,7 @@ struct HeadPipeline {
 struct MrPipeline {
     sha: Option<String>,
     head_pipeline: Option<HeadPipeline>,
+    detailed_merge_status: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +118,15 @@ struct Job {
     web_url: Option<String>,
     #[serde(default)]
     allow_failure: bool,
+}
+
+fn pipeline_state(status: &str) -> &'static str {
+    match status {
+        "success" => "success",
+        "failed" => "failed",
+        "canceled" | "skipped" => "canceled",
+        _ => "pending",
+    }
 }
 
 pub fn checks(api: &Api, project: &str, number: u64) -> Result<Checks> {
@@ -129,12 +139,7 @@ pub fn checks(api: &Api, project: &str, number: u64) -> Result<Checks> {
             failed: Vec::new(),
         });
     };
-    let state = match pipeline.status.as_str() {
-        "success" => "success",
-        "failed" => "failed",
-        "canceled" | "skipped" => "canceled",
-        _ => "pending",
-    };
+    let state = pipeline_state(&pipeline.status);
     let failed = if state == "failed" {
         let path = format!(
             "projects/{}/pipelines/{}/jobs?scope%5B%5D=failed&per_page=100",
@@ -246,6 +251,15 @@ struct References {
     full: String,
 }
 
+impl References {
+    fn project(&self) -> Result<String> {
+        self.full
+            .rsplit_once('!')
+            .map(|(project, _)| project.to_string())
+            .ok_or_else(|| format!("unexpected MR reference '{}'", self.full))
+    }
+}
+
 #[derive(Deserialize)]
 struct RequestedMr {
     iid: u64,
@@ -271,12 +285,7 @@ pub fn requested(api: &Api, host: &str) -> Result<Vec<Requested>> {
     ))?;
     let mut waiting = Vec::new();
     for mr in mrs {
-        let project = mr
-            .references
-            .full
-            .rsplit_once('!')
-            .map(|(project, _)| project.to_string())
-            .ok_or_else(|| format!("unexpected MR reference '{}'", mr.references.full))?;
+        let project = mr.references.project()?;
         let reviewers: Vec<Reviewer> =
             api.get(&format!("{}/reviewers", view_path(&project, mr.iid)))?;
         let pending = reviewers.iter().any(|r| {
@@ -298,4 +307,93 @@ pub fn requested(api: &Api, host: &str) -> Result<Vec<Requested>> {
         }
     }
     Ok(waiting)
+}
+
+#[derive(Deserialize)]
+struct MineMr {
+    iid: u64,
+    project_id: u64,
+    web_url: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    work_in_progress: bool,
+    title: String,
+    updated_at: String,
+    references: References,
+}
+
+#[derive(Deserialize)]
+struct MrApprovals {
+    approved: bool,
+    approvals_left: u64,
+    approved_by: Vec<Approver>,
+}
+
+#[derive(Deserialize)]
+struct Approver {
+    user: User,
+}
+
+#[derive(Deserialize)]
+struct Thread {
+    notes: Vec<ThreadNote>,
+}
+
+#[derive(Deserialize)]
+struct ThreadNote {
+    #[serde(default)]
+    resolvable: bool,
+    resolved: Option<bool>,
+}
+
+impl Thread {
+    fn is_unresolved(&self) -> bool {
+        self.notes.first().is_some_and(|n| n.resolvable)
+            && self.notes.iter().any(|n| n.resolved == Some(false))
+    }
+}
+
+pub fn mine(api: &Api, host: &str, limit: u8) -> Result<Vec<Mine>> {
+    let mrs: Vec<MineMr> = api.get(&format!(
+        "merge_requests?scope=created_by_me&state=opened&order_by=updated_at&per_page={limit}"
+    ))?;
+    mrs.into_iter()
+        .map(|mr| -> Result<Mine> {
+            let project = mr.references.project()?;
+            let path = view_path(&mr.project_id.to_string(), mr.iid);
+            let detail: MrPipeline = api.get(&path)?;
+            let pipeline = detail
+                .head_pipeline
+                .map_or("none", |p| pipeline_state(&p.status));
+            let approvals: MrApprovals = api.get(&format!("{path}/approvals"))?;
+            let threads: Vec<Thread> =
+                api.get_ndjson(&format!("{path}/discussions?per_page=100"))?;
+            Ok(Mine {
+                forge: Kind::GitLab,
+                host: host.to_string(),
+                project,
+                number: mr.iid,
+                reference: format!("!{}", mr.iid),
+                url: mr.web_url,
+                title: mr.title,
+                draft: mr.draft || mr.work_in_progress,
+                updated_at: mr.updated_at,
+                status: Status {
+                    pipeline,
+                    approvals: Approvals {
+                        approved: approvals.approved,
+                        given: approvals
+                            .approved_by
+                            .into_iter()
+                            .map(|a| a.user.username)
+                            .collect(),
+                        left: Some(approvals.approvals_left),
+                    },
+                    unresolved_threads: threads.iter().filter(|t| t.is_unresolved()).count(),
+                    mergeable: detail.detailed_merge_status.as_deref() == Some("mergeable"),
+                },
+            })
+        })
+        .collect()
 }
