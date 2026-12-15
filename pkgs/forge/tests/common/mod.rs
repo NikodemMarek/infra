@@ -16,6 +16,7 @@ pub struct Env {
     pub cwd: PathBuf,
     cred: Vec<String>,
     empty_token: bool,
+    unreachable: bool,
     routes: Map<String, Value>,
 }
 
@@ -96,6 +97,7 @@ impl Env {
             dir,
             cred: vec![],
             empty_token: false,
+            unreachable: false,
             routes: Map::new(),
         };
         e.write_routes();
@@ -123,6 +125,11 @@ impl Env {
 
     pub fn cred(mut self, hosts: &[&str]) -> Env {
         self.cred = hosts.iter().map(|h| h.to_string()).collect();
+        self
+    }
+
+    pub fn unreachable(mut self) -> Env {
+        self.unreachable = true;
         self
     }
 
@@ -170,6 +177,9 @@ impl Env {
             .env("GIT_CONFIG_NOSYSTEM", "1");
         if self.empty_token {
             c.env("FAKE_EMPTY_TOKEN", "1");
+        }
+        if self.unreachable {
+            c.env("FAKE_UNREACHABLE", "1");
         }
         c
     }

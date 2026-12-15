@@ -16,6 +16,11 @@ if [ "${1:-}" = auth ]; then
       exit 99
       ;;
   esac
+  if [ -n "${FAKE_UNREACHABLE:-}" ]; then
+    echo "  x $host: API call failed: Get \"https://$host/api/v4/user\": net/http: TLS handshake timeout" >&2
+    echo "  x could not authenticate to one or more of the configured GitLab instances." >&2
+    exit 1
+  fi
   for h in ${FAKE_CRED:-}; do
     if [ "$h" = "$host" ]; then
       if [ "$sub" = token ] && [ -z "${FAKE_EMPTY_TOKEN:-}" ]; then
@@ -24,7 +29,7 @@ if [ "${1:-}" = auth ]; then
       exit 0
     fi
   done
-  echo "fake $tool: no credential for $host" >&2
+  echo "  x $host has not been authenticated with $tool; run \`$tool auth login --hostname $host\` to authenticate." >&2
   exit 1
 fi
 
