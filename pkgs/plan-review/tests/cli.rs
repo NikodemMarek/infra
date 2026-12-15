@@ -1008,7 +1008,7 @@ fn notice_full_text_exact() {
          - [#a > p:nth-of-type(2) \"some words\"] fix this\n\
          - [table \"Costs\" row \"Rent\" col \"Q1\"] wrong number\n\
          - [#b] no excerpt\n\
-         Page answers (set by the page's controls, possibly without the user): alpha=yes, mid=x y, zeta=1\n\
+         Page answers (chosen by the user): alpha=yes, mid=x y, zeta=1\n\
          Message typed by the user:\n  > first\n  >\n  > third",
         header(&e)
     );
@@ -1075,7 +1075,7 @@ fn notice_answers_only_label_and_sorted() {
     assert_eq!(
         t.trim_end_matches('\n'),
         format!(
-            "{}\nPage answers (set by the page's controls, possibly without the user): a=1, b=2, c=3",
+            "{}\nPage answers (chosen by the user): a=1, b=2, c=3",
             header(&e)
         )
     );
@@ -1157,7 +1157,7 @@ fn notice_oneline_on_answers() {
     );
     assert!(
         t.trim_end_matches('\n')
-            .ends_with("possibly without the user): k ey x=v a l ue"),
+            .ends_with("(chosen by the user): k ey x=v a l ue"),
         "{t:?}"
     );
     assert_eq!(t.lines().count(), 4, "{t:?}");

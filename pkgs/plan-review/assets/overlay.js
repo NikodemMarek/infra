@@ -97,10 +97,15 @@
   }
 
   for (const type of ["input", "change"]) {
-    document.addEventListener(type, (e) => {
-      const question = e.target.closest?.("[data-question]");
-      if (question) answer(question.dataset.question);
-    });
+    document.addEventListener(
+      type,
+      (e) => {
+        if (!e.isTrusted) return;
+        const question = e.target.closest?.("[data-question]");
+        if (question) answer(question.dataset.question);
+      },
+      true,
+    );
   }
 
   addEventListener("message", (e) => {
@@ -111,7 +116,4 @@
 
   document.documentElement.style.cursor = "crosshair";
   post({ type: "ready" });
-  for (const key of new Set([...document.querySelectorAll("[data-question]")].map((el) => el.dataset.question))) {
-    answer(key);
-  }
 })();

@@ -27,7 +27,7 @@ pub fn render(origin: &str, id: &str, revision: u64, meta: &Meta, feedback: &Sub
             .map(|(key, value)| format!("{}={}", oneline(key), oneline(value)))
             .collect();
         lines.push(format!(
-            "Page answers (set by the page's controls, possibly without the user): {}",
+            "Page answers (chosen by the user): {}",
             answers.join(", ")
         ));
     }
