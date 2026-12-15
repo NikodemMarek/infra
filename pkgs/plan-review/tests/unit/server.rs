@@ -301,7 +301,6 @@ fn not_found_cases_share_one_body() {
         format!("/r/{ID}/-1?t={TOKEN}"),
         format!("/r/{ID}/1/extra?t={TOKEN}"),
         format!("/r/{ID}/1/submit?t={TOKEN}"),
-        format!("/?t={TOKEN}"),
         format!("/other?t={TOKEN}"),
         format!("/r/?t={TOKEN}"),
     ];

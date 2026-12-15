@@ -11,11 +11,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::ask;
+use crate::dashboard::{Dashboard, Snapshot};
 
 pub const MAX_HTML: u64 = 2_097_152;
 const MAX_TITLE_CHARS: usize = 200;
 const KEEP_SECS: u64 = 604_800;
 const DEFAULT_ADDR: &str = "127.0.0.1:4388";
+const DASHBOARD_FILE: &str = "dashboard.json";
 
 pub fn addr() -> String {
     env::var("PLAN_REVIEW_ADDR")
@@ -32,6 +34,7 @@ pub struct Store {
     pub root: PathBuf,
     generation: Mutex<u64>,
     changed: Condvar,
+    pub dashboard: Dashboard,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -67,10 +70,12 @@ pub struct Requested {
 
 impl Store {
     pub fn new(root: PathBuf) -> Store {
+        let dashboard = Dashboard::load(&root.join(DASHBOARD_FILE));
         Store {
             root,
             generation: Mutex::new(0),
             changed: Condvar::new(),
+            dashboard,
         }
     }
 
@@ -172,10 +177,27 @@ impl Store {
         })
     }
 
+    pub fn store_dashboard(&self, snapshot: Snapshot, raw: &[u8]) -> Result<(), String> {
+        let _lock = self.lock()?;
+        let tmp = self.root.join(format!("{DASHBOARD_FILE}.tmp"));
+        write_private(&tmp, raw)?;
+        let target = self.root.join(DASHBOARD_FILE);
+        fs::rename(&tmp, &target).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        self.dashboard.set(snapshot, raw.to_vec());
+        Ok(())
+    }
+
+    pub fn open(&self) -> Result<Vec<(String, Meta)>, String> {
+        Ok(self
+            .newest_first()?
+            .into_iter()
+            .filter(|(id, m)| ask::is_ask(&m.path) || !self.feedback_path(id, m.revision).exists())
+            .collect())
+    }
+
     pub fn list(&self, origin: &str) -> Result<String, String> {
-        let mut reviews = self.reviews()?;
-        reviews.sort_by(|a, b| b.1.updated.cmp(&a.1.updated).then_with(|| a.0.cmp(&b.0)));
-        Ok(reviews
+        Ok(self
+            .newest_first()?
             .into_iter()
             .map(|(id, m)| {
                 let sent = self.feedback_path(&id, m.revision).exists();
@@ -228,6 +250,12 @@ impl Store {
 
     pub fn questions_path(&self, id: &str) -> PathBuf {
         self.root.join(id).join("questions.json")
+    }
+
+    fn newest_first(&self) -> Result<Vec<(String, Meta)>, String> {
+        let mut reviews = self.reviews()?;
+        reviews.sort_by(|a, b| b.1.updated.cmp(&a.1.updated).then_with(|| a.0.cmp(&b.0)));
+        Ok(reviews)
     }
 
     fn reviews(&self) -> Result<Vec<(String, Meta)>, String> {

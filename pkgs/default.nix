@@ -29,6 +29,7 @@
   jj-upload = pkgs.callPackage ./jj-upload {inherit (prev) jujutsu;};
   jw = pkgs.callPackage ./jw {inherit (prev) jujutsu;};
   plan-review = pkgs.callPackage ./plan-review {};
+  dashboard-feed = pkgs.callPackage ./dashboard-feed {};
   plan-review-image = pkgs.callPackage ./plan-review/image.nix {};
   nats-server-image = pkgs.callPackage ./nats-server/image.nix {};
   forge = pkgs.callPackage ./forge {inherit (prev) jujutsu;};

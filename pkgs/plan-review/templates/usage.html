@@ -1,0 +1,17 @@
+{% if let Some(message) = empty %}
+<p class="empty">{{ message }}</p>
+{% else %}
+<div class="tiles">
+{% for t in tiles %}
+<div class="tile">
+<div class="label">{{ t.label }}</div>
+<div class="big">{{ t.pct }}</div>
+<div class="bar"><div class="fill {{ t.class }}" style="width:{{ t.width }}"></div></div>
+<div class="meta">{{ t.resets }}</div>
+</div>
+{% endfor %}
+{% if let Some(limited) = limited %}
+<div class="tile"><span class="pill bad">{{ limited }}</span></div>
+{% endif %}
+</div>
+{% endif %}

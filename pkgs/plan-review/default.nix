@@ -17,6 +17,7 @@ rustPlatform.buildRustPackage {
       ./Cargo.lock
       ./src
       ./assets
+      ./templates
       ./tests
     ];
   };
