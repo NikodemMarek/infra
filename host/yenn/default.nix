@@ -31,7 +31,11 @@
     isCrypted = true;
   };
 
-  nix.settings.trusted-users = ["root" "nikodem"];
+  nix.settings = {
+    trusted-users = ["root"];
+    extra-substituters = ["https://devenv.cachix.org"];
+    extra-trusted-public-keys = ["devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLD6c6/Nu8X+1OQJE="];
+  };
   secrets.users_nikodem_password.neededForUsers = true;
 
   users.users = {
