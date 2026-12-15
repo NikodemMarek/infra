@@ -3,6 +3,7 @@ echo "$*" >> "$FAKE_LOG_DIR/shpool.log"
 [ "$1" = --no-daemonize ] && shift
 cmd=$1
 shift
+[ -e "$SHPOOL_STATE.hang" ] && exec sleep 60
 case "$cmd" in
 list)
 	[ -e "$SHPOOL_STATE.fail" ] && exit 1

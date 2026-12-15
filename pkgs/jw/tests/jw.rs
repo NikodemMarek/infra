@@ -1347,6 +1347,14 @@ fn l6_list_shpool_failure() {
     assert_eq!(o.stdout, "");
 }
 
+#[test]
+fn l7_list_shpool_hang_times_out() {
+    let e = list_env(None);
+    fs::write(e.dir.join("shpool-state.hang"), "").unwrap();
+    e.jw(&e.root, &["session", "list"])
+        .fail("shpool not responding after 10s; restart shpool.service");
+}
+
 fn notice(e: &Env, event: &str) -> Out {
     e.jw_stdin(&e.home, event, &["report-notice"])
 }
