@@ -239,6 +239,7 @@ dependencies = [
  "askama",
  "clap",
  "libc",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tiny_http",

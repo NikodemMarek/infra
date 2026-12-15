@@ -269,9 +269,23 @@ struct StatusTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "tell.html")]
+struct TellTemplate<'a> {
+    text: &'a str,
+    note: Option<Pill>,
+}
+
+#[derive(Template)]
+#[template(path = "pill.html")]
+struct PillTemplate {
+    pill: Pill,
+}
+
+#[derive(Template)]
 #[template(path = "page.html")]
 struct PageTemplate<'a> {
     sections: &'a Sections,
+    tell: String,
 }
 
 fn html(template: impl Template) -> String {
@@ -293,7 +307,23 @@ pub fn render(snapshot: Option<&Snapshot>, waiting: &[Waiting], now: u64) -> Sec
 }
 
 pub fn page(sections: &Sections) -> String {
-    html(PageTemplate { sections })
+    html(PageTemplate {
+        sections,
+        tell: tell_form("", None),
+    })
+}
+
+pub fn tell_form(text: &str, note: Option<(&'static str, &str)>) -> String {
+    html(TellTemplate {
+        text,
+        note: note.map(|(class, message)| pill(class, message)),
+    })
+}
+
+pub fn status_pill(class: &'static str, text: &str) -> String {
+    html(PillTemplate {
+        pill: pill(class, text),
+    })
 }
 
 pub fn frame(name: &str, html: &str) -> String {
