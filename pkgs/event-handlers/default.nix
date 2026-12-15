@@ -87,8 +87,5 @@ in
           exit 1
         }
       done < <(awk '!/^[[:space:]]*(#|$)/ {print $2}' ${handlers} | sort -u)
-
-      mkdir -p $out/lib/systemd/user
-      substitute ${./event-handlers.service} $out/lib/systemd/user/event-handlers.service --subst-var out
     '';
   }

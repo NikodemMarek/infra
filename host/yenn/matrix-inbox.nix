@@ -8,22 +8,18 @@
     matrix.command.${config.networking.hostName} ${pkgs.matrix-inbox}/bin/matrix-inbox-command
   '';
 in {
-  systemd.user.services.matrix-inbox = {
-    description = "Run signed commands from the matrix-gateway";
-    wantedBy = ["default.target"];
-    unitConfig = {
-      ConditionUser = "nikodem";
+  home-manager.users.nikodem.systemd.user.services.matrix-inbox = {
+    Unit = {
+      Description = "Run signed commands from the matrix-gateway";
       StartLimitIntervalSec = 0;
     };
-    environment = {
-      PATH = lib.mkForce config.systemd.user.services.event-handlers.environment.PATH;
-      inherit (config.systemd.user.services.event-handlers.environment) SSH_AUTH_SOCK;
-    };
-    serviceConfig = {
+    Service = {
       ExecStart = lib.getExe (pkgs.event-handlers.override {inherit handlers;});
+      Environment = config.home-manager.users.nikodem.systemd.user.services.event-handlers.Service.Environment;
       Restart = "always";
       RestartSec = 2;
       KillMode = "process";
     };
+    Install.WantedBy = ["default.target"];
   };
 }

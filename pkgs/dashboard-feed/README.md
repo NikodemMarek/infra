@@ -14,7 +14,7 @@ dashboard-feed [--host HOST]... [--server URL]
 | `NATS_URL` | default `nats://127.0.0.1:4222` |
 | `XDG_STATE_HOME` | the usage file is `$XDG_STATE_HOME/claude-usage.json` (else `~/.local/state/`) |
 
-Logs go to stderr. The NixOS module `services.agents` runs it as the user service `dashboard-feed` (`Restart=always`) on every host with `services.agents.forgeHosts` set; `TM_FILE` is set on the unit by the host config (`host/yenn/nikodem.nix`).
+Logs go to stderr. The home-manager module `services.agents` (`modules/home/agents.nix`) runs it as the user service `dashboard-feed` (`Restart=always`) on every host with `services.agents.forgeHosts` set; `TM_FILE` is the module's `tmFile`.
 
 ## Sources
 

@@ -91,8 +91,8 @@ secretspec.toml        inventory of secrets: a profile per host, plus dijkstra, 
 .sops.yaml             age recipients, one per host
 host/<name>/           per-host config, hardware, ssh_host_ed25519_key.pub
 host/features/         default.nix, global/ (always on), optional/ (k3s, tailscale, docker, wolf, ...), disko/
-modules/host/          own NixOS modules: persist, secrets, eso-bws-token, agents, battery-notifier
-modules/home/          home-manager modules for non-NixOS machines (dotfiles): build-caches
+modules/host/          own NixOS modules: persist, secrets, eso-bws-token, battery-notifier
+modules/home/          home-manager modules shared with non-NixOS machines (dotfiles) and imported by yenn through home-manager: agents, agent-servers (needs agents), build-caches
 pkgs/                  wrapped packages and own tools
 clusters/dijkstra/     Kubernetes manifests, reconciled by Flux
 tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud
@@ -262,13 +262,13 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | Package | What it is |
 |---------|------------|
 | `jj-upload`, `forge` | stacked MRs from jj; GitLab/GitHub client (`forge pr list --mine --host HOST...` lists your open MRs with pipeline, approvals, unresolved threads and mergeability) |
-| `review-requests` | `review-requests [--exclude PROJECT]... HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`), skipping the excluded projects (e.g. ones a bot approves); timer on `yenn` |
+| `review-requests` | `review-requests [--exclude PROJECT]... HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`), skipping the excluded projects (e.g. ones a bot approves); timer of `modules/home/agents.nix` |
 | `jw` | agent workspaces and sessions (`jw --help`); `jw review <MR url>` checks out an MR head in the workspace `r-<number>` |
 | `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS |
-| `event-handlers` | user service running `pkgs/event-handlers/handlers` |
+| `event-handlers` | the command the `event-handlers` user unit (`modules/home/agents.nix`) runs: subscribers for `pkgs/event-handlers/handlers` |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | `plan-review` | HTML plan reviews in the browser |
-| `dashboard-feed` | user service on `yenn` (when `services.agents.forgeHosts` is set) posting snapshots of sessions, MRs, to-dos and Claude usage to the plan-review dashboard, see `pkgs/dashboard-feed/README.md` |
+| `dashboard-feed` | user service of `modules/home/agents.nix` (when `services.agents.forgeHosts` is set) posting snapshots of sessions, MRs, to-dos and Claude usage to the plan-review dashboard, see `pkgs/dashboard-feed/README.md` |
 | `browser-bridge` | zen extension for desktop actions; its button opens an MR/PR with `jw review` |
 | `matrix-gateway`, `matrix-inbox` | Matrix bridge of the hub; signed `!host` commands on `yenn` |
 
@@ -309,7 +309,7 @@ flowchart LR
   gw -->|"post"| syn
 ```
 
-- Leaf link (`pkgs/nats-server/nats.conf`) denies `events.>`, `$SYS.>`, `$JS.>`, `$KV.>`, `$O.>`, `_INBOX.>`: events stay on `yenn`.
+- Leaf link (`pkgs/nats-server/leafnode.conf`, appended to the base `nats.conf` in the image; `yenn` only) denies `events.>`, `$SYS.>`, `$JS.>`, `$KV.>`, `$O.>`, `_INBOX.>`: events stay on `yenn`.
 - `matrix-inbox` is a second `event-handlers` instance (`matrix.command.yenn`), verifies `pkgs/matrix-inbox/gateway.pub`.
 
 | Subject | Handler | Does |
@@ -322,7 +322,7 @@ flowchart LR
 | `events.forge.pipeline_failed`, `events.forge.comment`, `events.forge.merged` | `forge` | message to the MR's session |
 | `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
 | `events.review.requested` | `review-intake` | notification that opens the review |
-| `events.forge.review_requested` | `mr-review` | `jw review` for a merge/pull request whose review is requested (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), then `task.new` with a review prompt |
+| `events.forge.review_requested` | `mr-review` | `jw review` for a merge/pull request whose review is requested (published by `review-requests` from `forge pr requested`, a timer polling the hosts in the home module's option `services.agents.forgeHosts`), then `task.new` with a review prompt |
 | `events.review.submitted` | `review` | feedback message to the session |
 | `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |
 
@@ -344,7 +344,7 @@ flowchart LR
 ```
 
 - `plan-review publish <file> "<title>"` (session `$AGENT_SESSION`); `plan-review list` shows reviews. `plan-review ask` adds questions (JSON on stdin: `questions` with `question`, `session`, `options`, `free_text`) to the session's one standing questions page and prints its URL (the same every time) and every open question with its id and options; the answers come back as the page's feedback and answered questions leave the page. `plan-review ask --remove <id>...` withdraws questions, `plan-review ask --list` prints the open ones.
-- Server: `podman-plan-review.service`, `127.0.0.1:4388`, volume `plan-review`; API `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`; the questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events). It must run, else `cannot reach the plan-review server`.
+- Server: `127.0.0.1:4388`; on `yenn` the rootless podman container `podman-plan-review.service` (`host/yenn/agent-servers.nix`, volume `plan-review`), elsewhere the `plan-review` user unit of `modules/home/agent-servers.nix`; API `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`; the questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events). It must run, else `cannot reach the plan-review server`.
 - Full feedback: `curl -s http://127.0.0.1:4388/api/feedback/<review>/<revision> | jq -r .text`.
 
 ## External infrastructure

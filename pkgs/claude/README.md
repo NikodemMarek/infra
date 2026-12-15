@@ -20,7 +20,7 @@ The wrapper takes `claude-hooks`, `claude-statusline`, `forge` and `jj-upload` f
 
 ## Using it in this flake
 
-On a NixOS host `pkgs` already has the `additions` overlay (see `flake.nix`), so just add the package, as `host/yenn/nikodem.nix` does:
+On a NixOS host `pkgs` already has the `additions` overlay (see `flake.nix`), so just add the package (yenn gets it through `services.agents.claudePackage` of `modules/home/agents.nix`):
 
 ```nix
 environment.systemPackages = [

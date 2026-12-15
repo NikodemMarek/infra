@@ -2,6 +2,8 @@
   config,
   lib,
   pkgs,
+  inputs,
+  outputs,
   ...
 }: let
   projects = "/persist/data/home/nikodem/projects";
@@ -9,7 +11,6 @@
   bitwarden = "${generated}/bitwarden";
   gh = pkgs.gh.override {dataDir = "${generated}/gh";};
   glab = pkgs.glab.override {dataDir = "${generated}/glab";};
-  jw = pkgs.jw.override {projectsRoot = projects;};
   agentTasks = "/home/nikodem/omniverse/tasks/ai-tasks.md";
 
   wake-geralt = pkgs.writeShellApplication {
@@ -19,9 +20,11 @@
   };
 in {
   imports = [
+    inputs.home-manager.nixosModules.home-manager
     ../features/optional/syncthing.nix
     ../features/optional/docker.nix
     ./persist.nix
+    ./agent-servers.nix
   ];
 
   services.outlay.enable = true;
@@ -29,23 +32,12 @@ in {
   environment = {
     systemPackages = [
       pkgs.antigravity-cli
-      pkgs.jujutsu
       pkgs.zellij
       wake-geralt
 
-      (pkgs.claude.extend {
-        projectsDir = projects;
-        knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
-        headlessTokenFile = config.secrets.claude_code_oauth_token.path;
-        settings.env.TM_FILE = agentTasks;
-      })
-      pkgs.agent-task
       pkgs.stay-awake
-      pkgs.tm
-      pkgs.jj-upload
       gh
       glab
-      jw
       (pkgs.bitwarden-cli.override {dataDir = bitwarden;})
       pkgs.git
 
@@ -188,22 +180,35 @@ in {
       "d /home/nikodem/.ssh 0700 nikodem users -"
       "L+ /home/nikodem/.ssh/id_ed25519.pub 0400 nikodem users - ${./user_nikodem_ssh_id_ed25519.pub}"
     ];
-    user.services = {
-      event-handlers.environment.TM_FILE = agentTasks;
-      dashboard-feed.environment.TM_FILE = agentTasks;
+    services.home-manager-nikodem.before = ["user@${toString config.users.users.nikodem.uid}.service"];
+  };
+
+  stylix.homeManagerIntegration.autoImport = false;
+
+  home-manager = {
+    useGlobalPkgs = true;
+    useUserPackages = true;
+    users.nikodem = {
+      imports = [outputs.homeModules.agents];
+
+      home.stateVersion = "26.05";
+
+      services.agents = {
+        projectsDir = projects;
+        tmFile = agentTasks;
+        claudePackage = pkgs.claude.extend {
+          knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
+          headlessTokenFile = config.secrets.claude_code_oauth_token.path;
+        };
+        reviewRequestsPackage = pkgs.review-requests.override {dataDir = "${generated}/review-requests";};
+        forgeHosts = ["github.com"];
+      };
+
+      systemd.user.services.event-handlers.Service.Environment = ["PATH=/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin"];
     };
   };
 
   services = {
-    agents = {
-      enable = true;
-      user = "nikodem";
-      ghPackage = gh;
-      glabPackage = glab;
-      reviewRequestsPackage = pkgs.review-requests.override {dataDir = "${generated}/review-requests";};
-      jwPackage = jw;
-      forgeHosts = ["github.com"];
-    };
     hypridle.enable = lib.mkForce false;
     syncthing.user = "nikodem";
   };

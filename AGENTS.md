@@ -5,6 +5,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 ## Repo
 
 - Keep the repo generic. Workflow-specific config belongs in dotfiles.
+- User config shared with non-NixOS machines lives in `modules/home` (home-manager); yenn imports it through home-manager.
 - Manifests carry no explanatory comments: the why goes in the commit message. Elsewhere comment only a non-obvious why.
 - No test suites for small glue scripts (wrappers, handlers, loops). Libraries and CLIs (Rust, Python) get tests.
 - One-time data migrations are done by hand (`kubectl exec`/`cp`), not with initContainers, hooks or jobs in the repo.
@@ -57,7 +58,7 @@ Rules:
 Agents prepare changes and stacked PRs. Deploying and merging is the user's call unless asked. In a plan, list the user's steps in order.
 
 - Merging to `main` deploys `geralt`, `regis` and `triss` (CI); changes under `tofu/` are applied by CI, the cluster by Flux.
-- Hosts: `host-switch` (the current host, `yenn`) or `host-deploy <node>...` (deploy-rs as `maintenance`), only from a checkout at `trunk()`: an older one silently reverts what CI deployed to `geralt`, `regis`, `triss`. A switch does not start or restart user units: `systemctl --user restart <unit>` (e.g. `matrix-inbox`).
+- Hosts: `host-switch` (the current host, `yenn`) or `host-deploy <node>...` (deploy-rs as `maintenance`), only from a checkout at `trunk()`: an older one silently reverts what CI deployed to `geralt`, `regis`, `triss`. A switch does not start or restart user units declared in NixOS: `systemctl --user restart <unit>`. The home-manager units (`modules/home`, `matrix-inbox`) are started and restarted by a switch, except `shpool` (`X-SwitchMethod = "keep-old"`: restarting it kills every pooled session).
 - Only `roach` and `yenn` are deployed by hand (`host-deploy`/`host-switch`) by design, not by CI. Everything else is never deployed by hand, neither by sessions nor by the user: every other host, cluster and tofu change goes through the pipeline. When asked to deploy, merge the PR after the checks and watch the run.
 - Cluster: Flux applies merged changes (`flux reconcile kustomization flux-system -n flux-system --with-source` to hurry). The Kustomization has no health checks, so check the pods yourself.
 - `matrix-gateway`: `images.yml` pushes `ghcr.io/nikodemmarek/matrix-gateway:main` on merge; the deployment pins its digest, which Renovate bumps (or bump it by hand after the run).
@@ -81,6 +82,8 @@ NixOS:
 - The `services.nats` module sets `settings.jetstream` itself: disable it with `lib.mkForce false`.
 - nats-server 2.14.7 refuses `lame_duck_duration` under 30s. A leafnode remote has no allow list, only deny lists.
 - Strings joined raw into a unit's `ExecStart` (e.g. `services.k3s.extraFlags`) go through systemd specifier expansion: write a literal `%` as `%%`.
+- home-manager as a NixOS module orders `home-manager-<user>` only before `systemd-user-sessions`; on yenn's wiped home it needs `before = ["user@<uid>.service"]` so the lingering user manager finds the units.
+- impermanence adds its home-manager module via `sharedModules` once home-manager is present: don't import it by hand.
 - `networking.nftables.ruleset` makes `flushRuleset` default to true, so every reload drops the tables other services created (docker, libvirt, kube-proxy, tailscale). Only `k3s.nix` sets `flushRuleset = false`; `tailscale.nix` and `libvirt.nix` declare their tables through `ruleset`, so hosts without k3s (`yenn`) still flush on a switch.
 
 `geralt`:
