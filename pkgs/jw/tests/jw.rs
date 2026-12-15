@@ -2460,16 +2460,50 @@ fn wt1_turn_runs_claude_and_writes_the_result() {
 }
 
 #[test]
-fn wt2_turn_resumes_the_latest_transcript() {
+fn wt2_turn_resumes_the_stored_session_not_the_newest_transcript() {
     let e = Env::new();
-    let (home, ws) = headless(&e, json!({"status": "idle"}));
-    write_transcript(&e, &home, "old-id", &ws);
+    let (home, ws) = headless(&e, json!({"status": "idle", "claude_session": "own-id"}));
+    write_transcript(&e, &home, "own-id", &ws);
+    write_transcript(&e, &home, "other-id", &ws);
     add_queue(&e, "C", "1-1.txt", "next");
     claude_out(&e, &[result_event("ok")]);
     turn(&e).ok();
     let log = run_log(&e, 1);
     let args = claude_args(&log);
-    assert_eq!(&args[..3], ["-p", "--resume", "old-id"], "{args:?}");
+    assert_eq!(&args[..3], ["-p", "--resume", "own-id"], "{args:?}");
+}
+
+#[test]
+fn wt2b_first_turn_starts_fresh_and_stores_the_session() {
+    let e = Env::new();
+    let (home, ws) = headless(&e, json!({"status": "idle"}));
+    write_transcript(&e, &home, "other-id", &ws);
+    add_queue(&e, "C", "1-1.txt", "first");
+    claude_out(
+        &e,
+        &[
+            json!({"type":"system","subtype":"init","session_id":"new-id"}),
+            result_event("ok"),
+        ],
+    );
+    turn(&e).ok();
+    let log = run_log(&e, 1);
+    let args = claude_args(&log);
+    assert!(!args.contains(&"--resume"), "{args:?}");
+    assert_eq!(e.record("C")["claude_session"], "new-id");
+}
+
+#[test]
+fn wt2c_died_turn_stores_the_session() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle", "claude_session": "old-id"}));
+    add_queue(&e, "C", "1-1.txt", "first");
+    claude_out(
+        &e,
+        &[json!({"type":"system","subtype":"init","session_id":"new-id"})],
+    );
+    turn(&e);
+    assert_eq!(e.record("C")["claude_session"], "new-id");
 }
 
 #[test]

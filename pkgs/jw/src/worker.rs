@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent::{latest_transcript, session_repo};
+use crate::agent::session_repo;
 use crate::cmd::event_pub;
 use crate::kv::nats_url;
 use crate::record::{now, Queued, Record, Records, ResultKind};
@@ -327,7 +327,7 @@ fn run_claude(
     resume: Option<&str>,
     ask_permissions: bool,
     input: String,
-) -> Result<(Value, u64), String> {
+) -> (Result<(Value, u64), String>, Option<String>) {
     let mut cmd = Command::new("direnv");
     cmd.args(["exec", ".", "claude", "-p"]);
     if let Some(id) = resume {
@@ -353,9 +353,15 @@ fn run_claude(
             Ok(())
         });
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| died_text(name, &format!("cannot start: {e}"), &[]))?;
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            return (
+                Err(died_text(name, &format!("cannot start: {e}"), &[])),
+                None,
+            )
+        }
+    };
     let stdin = child.stdin.take();
     thread::spawn(move || {
         if let Some(mut stdin) = stdin {
@@ -379,6 +385,7 @@ fn run_claude(
     let mut result = None;
     let mut context = 0;
     let mut usage = None;
+    let mut session = None;
     let stdout = child.stdout.take();
     let lines = stdout
         .into_iter()
@@ -388,6 +395,9 @@ fn run_claude(
         let Ok(event) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
+        if let Some(id) = event.get("session_id").and_then(Value::as_str) {
+            session = Some(id.to_string());
+        }
         match event.get("type").and_then(Value::as_str) {
             Some("assistant") => {
                 context = context_tokens(&event);
@@ -439,7 +449,7 @@ fn run_claude(
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default()
         .into();
-    result.map(|event| (event, context)).ok_or_else(|| {
+    let outcome = result.map(|event| (event, context)).ok_or_else(|| {
         let ended = match status {
             Ok(s) => match (s.code(), s.signal()) {
                 (Some(code), _) => format!("exit status {code}"),
@@ -449,12 +459,13 @@ fn run_claude(
             Err(e) => e.to_string(),
         };
         died_text(name, &ended, &tail)
-    })
+    });
+    (outcome, session)
 }
 
-fn prepare(name: &str) -> Result<(String, Option<String>), String> {
-    let (home, workspace) = session_repo(name)?;
-    let resume = latest_transcript(&home, &workspace)?;
+fn prepare(records: &Records, name: &str) -> Result<(String, Option<String>), String> {
+    let (_, workspace) = session_repo(name)?;
+    let resume = records.read(name)?.and_then(|r| r.claude_session);
     Ok((workspace, resume))
 }
 
@@ -484,15 +495,16 @@ fn compact_session(records: &Records, name: &str, seq: u64) -> Result<(), String
     if !idle {
         return Ok(());
     }
-    let compacted = prepare(name).and_then(|(workspace, resume)| {
-        run_claude(
+    let (compacted, session) = match prepare(records, name) {
+        Ok((workspace, resume)) => run_claude(
             name,
             &workspace,
             resume.as_deref(),
             ask_permissions,
             COMPACT_INSTRUCTIONS.to_string(),
-        )
-    });
+        ),
+        Err(e) => (Err(e), None),
+    };
     records.update(name, |r| {
         let ours =
             r.turn_base == Some(seq) && r.result_seq == seq && r.status.as_deref() != Some("done");
@@ -500,7 +512,11 @@ fn compact_session(records: &Records, name: &str, seq: u64) -> Result<(), String
             r.status = status.clone();
             r.status_at = status_at;
         }
-        ours
+        let new_session = session.is_some() && r.claude_session != session;
+        if new_session {
+            r.claude_session = session.clone();
+        }
+        ours || new_session
     })?;
     compacted.map(|_| ())
 }
@@ -522,22 +538,28 @@ fn run_turn(
         .map(|q| q.text.as_str())
         .collect::<Vec<_>>()
         .join("\n\n");
-    let (kind, text, tokens) = match prepare(name) {
+    let (kind, text, tokens, session) = match prepare(records, name) {
         Ok((workspace, resume)) => {
             match run_claude(name, &workspace, resume.as_deref(), ask_permissions, input) {
-                Ok((event, tokens)) => (ResultKind::Result, result_text(&event), tokens),
-                Err(text) => (ResultKind::Died, text, 0),
+                (Ok((event, tokens)), session) => {
+                    (ResultKind::Result, result_text(&event), tokens, session)
+                }
+                (Err(text), session) => (ResultKind::Died, text, 0, session),
             }
         }
         Err(e) => (
             ResultKind::Died,
             format!("{e}\nLog: journalctl --user -u {}", unit(name)),
             0,
+            None,
         ),
     };
     let written = finish_retrying(&nats_url(), name, kind, &text, |r| {
         if r.turn_base != Some(base) {
             return false;
+        }
+        if session.is_some() {
+            r.claude_session = session.clone();
         }
         if r.status.as_deref() != Some("done") {
             r.status = Some("idle".to_string());
