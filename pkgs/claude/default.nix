@@ -137,13 +137,9 @@
         lib.filterAttrs (_: t: t == "directory") (builtins.readDir ./mate/skills)
       );
 
-      mateEditRule = "Edit(${lib.optionalString (lib.hasPrefix "/" prettyProjectsDir) "/"}${prettyProjectsDir}/**)";
-
       mateSettingsFile = writeText "claude-mate-settings.json" (
         builtins.toJSON (
-          deepMerge (builtins.removeAttrs settings ["enabledPlugins"]) (
-            deepMerge (import ./mate/settings.nix) {permissions.deny = [mateEditRule];}
-          )
+          deepMerge (builtins.removeAttrs settings ["enabledPlugins" "permissions" "skipDangerousModePermissionPrompt"]) (import ./mate/settings.nix)
         )
       );
 

@@ -9,5 +9,5 @@ argument-hint: "[standing instructions for while I'm away]"
 
 Only for the first mate (role "first mate" in CLAUDE.md); anywhere else, say so and stop.
 
-1. Write the user's instructions (the arguments, verbatim; empty if none) to `${XDG_STATE_HOME:-$HOME/.local/state}/jw/$AGENT_SESSION.away`, creating the directory. Running it again replaces them.
+1. Write the user's instructions (the arguments, verbatim; empty if none) to `~/.local/state/mate/$AGENT_SESSION.away` with the Write tool (`$AGENT_SESSION` expanded). Running it again replaces them.
 2. Reply in one line that away mode is on, then follow "Away mode" in your CLAUDE.md until the user returns.

@@ -290,7 +290,7 @@ fn fresh_name(home: &str, in_use: impl Fn(&str) -> Result<bool, String>) -> Resu
 
 fn claude_argv(mate: bool, ask_permissions: bool, args: &[&str]) -> Vec<String> {
     let mut argv = vec![if mate { "claude-mate" } else { "claude" }.to_string()];
-    if !ask_permissions {
+    if !mate && !ask_permissions {
         argv.extend([
             "--permission-mode".to_string(),
             "bypassPermissions".to_string(),

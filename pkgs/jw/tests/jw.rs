@@ -1726,9 +1726,7 @@ fn m1_mate_fresh_start() {
     let log = e.log("claude-mate.log");
     assert!(claude_args(&log).is_empty(), "{:?}", claude_args(&log));
     assert!(!claude_argv(&log).contains(&"--append-system-prompt-file"));
-    assert!(claude_argv(&log)
-        .windows(2)
-        .any(|w| w == ["--permission-mode", "bypassPermissions"]));
+    assert!(!claude_argv(&log).contains(&"--permission-mode"));
     assert!(!e.logs.join("claude.log").exists());
     assert_eq!(
         log.lines().find_map(|l| l.strip_prefix("pwd=")),
