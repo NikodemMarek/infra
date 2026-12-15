@@ -25,6 +25,8 @@
     "Bash(jw msg:*)"
     "Bash(jw session:*)"
     "Bash(jw done:*)"
+    "Bash(plan-review publish:*)"
+    "Bash(plan-review list:*)"
 
     "Read(//run/user/*/agent-task/**)"
 
