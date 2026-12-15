@@ -1759,25 +1759,93 @@ fn m2_mate_uses_existing_repo() {
 }
 
 #[test]
-fn m4_several_mates() {
+fn m4_second_mate_refused() {
     let e = Env::new();
-    e.jw(&e.root, &["mate"]).ok();
-    e.jw(&e.root, &["mate"]).ok();
-    let starts = shpool_starts(&e);
-    assert_eq!(starts.len(), 2, "{:?}", shpool_lines(&e));
-    let names: Vec<&str> = starts
-        .iter()
-        .map(|s| s.split_whitespace().last().unwrap())
-        .collect();
-    assert_ne!(names[0], names[1]);
-    for (s, name) in starts.iter().zip(&names) {
-        assert!(!s.contains("--ttl"), "{s}");
-        let r = e.record(name);
-        assert_eq!(r["kind"], "mate");
-        assert_eq!(
-            r["workspace"],
-            e.root.join("mate.agents").join(name).to_str().unwrap()
-        );
+    e.write_record(
+        "s-old",
+        r#"{"kind": "mate", "status": "idle", "workspace": "/old/ws"}"#,
+    );
+    let out = e.jw(&e.root, &["mate"]);
+    assert_ne!(
+        out.code, 0,
+        "stdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr.contains("a first mate already exists: s-old"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("jw resume --session s-old"),
+        "{}",
+        out.stderr
+    );
+    assert!(shpool_starts(&e).is_empty(), "{:?}", shpool_lines(&e));
+    assert!(!mate_home(&e).exists());
+    assert_eq!(e.record_names(), vec!["s-old".to_string()]);
+}
+
+#[test]
+fn m4c_refusal_hints_attach_when_shpool_session_runs() {
+    let e = Env::new();
+    e.write_record(
+        "s-old",
+        r#"{"kind": "mate", "status": "idle", "workspace": "/old/ws"}"#,
+    );
+    fs::write(e.dir.join("shpool-state"), "s-old attached\n").unwrap();
+    let out = e.jw(&e.root, &["mate"]);
+    assert_ne!(
+        out.code, 0,
+        "stdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr.contains("a first mate already exists: s-old"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("jw attach s-old"), "{}", out.stderr);
+    assert!(!out.stderr.contains("jw resume"), "{}", out.stderr);
+    assert!(shpool_starts(&e).is_empty(), "{:?}", shpool_lines(&e));
+    assert!(!mate_home(&e).exists());
+    assert_eq!(e.record_names(), vec!["s-old".to_string()]);
+}
+
+#[test]
+fn m4d_non_mate_records_do_not_block() {
+    for (name, record) in [
+        ("s-task", r#"{"kind": "task", "status": "idle"}"#),
+        (
+            "s-worker",
+            r#"{"kind": "task", "status": "idle", "headless": true}"#,
+        ),
+    ] {
+        let e = Env::new();
+        e.write_record(name, record);
+        e.jw(&e.root, &["mate"]).ok();
+        let starts = shpool_starts(&e);
+        assert_eq!(starts.len(), 1, "{record}: {:?}", shpool_lines(&e));
+        let started = starts[0].split_whitespace().last().unwrap().to_string();
+        assert_ne!(started, name);
+        assert_eq!(e.record(&started)["kind"], "mate");
+    }
+}
+
+#[test]
+fn m4b_done_or_reaped_mate_does_not_block() {
+    for record in [
+        r#"{"kind": "mate", "status": "done", "workspace": "/old/ws"}"#,
+        r#"{"kind": "mate", "status": "idle", "reaped": 1700000000, "workspace": "/old/ws"}"#,
+    ] {
+        let e = Env::new();
+        e.write_record("s-old", record);
+        e.jw(&e.root, &["mate"]).ok();
+        let starts = shpool_starts(&e);
+        assert_eq!(starts.len(), 1, "{record}: {:?}", shpool_lines(&e));
+        let name = starts[0].split_whitespace().last().unwrap().to_string();
+        assert_ne!(name, "s-old");
+        assert_eq!(e.record(&name)["kind"], "mate");
     }
 }
 
@@ -2019,6 +2087,9 @@ fn m14_mate_without_remote_has_no_fetch_error() {
     let out = e.jw(&e.root, &["mate"]);
     out.ok();
     assert!(!out.stderr.contains("fetch failed"), "{}", out.stderr);
+    for name in e.record_names() {
+        e.write_record(&name, r#"{"kind": "mate", "status": "done"}"#);
+    }
     let out = e.jw(&e.root, &["mate"]);
     out.ok();
     assert!(!out.stderr.contains("fetch failed"), "{}", out.stderr);

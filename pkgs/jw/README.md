@@ -17,7 +17,7 @@ jw does not own the event bus, the handlers that route events, or forge access (
 
 Resuming continues a Claude transcript in its workspace. A session that jw stopped (reap, idle kill) is brought back the same way.
 
-`jw mate` starts the first mate, a supervisor: an ordinary session of record kind `mate` in its own repo. A mate does no project work; it dispatches sessions that report to it. It is exempt from the idle kill, reaping and record pruning until it runs `jw done`.
+`jw mate` starts the first mate, a supervisor; there is one at a time, and `jw mate` refuses while a mate record exists that is not done or reaped (attach to it with `jw attach NAME` if it is running, else resume it with `jw resume --session NAME`). It is an ordinary session of record kind `mate` in its own repo. A mate does no project work; it dispatches sessions that report to it. It is exempt from the idle kill, reaping and record pruning until it runs `jw done`.
 
 ## Interactive sessions and headless workers
 
