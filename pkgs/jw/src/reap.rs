@@ -505,7 +505,7 @@ fn reap_record(
         }
         return Some(path);
     }
-    if r.notified.is_none() && !claude_sessions(&path).is_empty() {
+    if !claude_sessions(&path).is_empty() {
         return Some(path);
     }
     match retire(&home, &ws_name, true, FINISHED_IDLE, true, run.dry_run) {
