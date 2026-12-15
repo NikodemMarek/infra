@@ -1,6 +1,4 @@
 use std::env;
-use std::fs;
-use std::path::Path;
 
 use serde::Serialize;
 
@@ -29,7 +27,7 @@ pub fn session_name(name: Option<&str>) -> Result<String, String> {
     Ok(name)
 }
 
-fn agent_session_name() -> Result<String, String> {
+pub(crate) fn agent_session_name() -> Result<String, String> {
     let name = env::var("AGENT_SESSION")
         .ok()
         .filter(|name| !name.is_empty())
@@ -163,27 +161,6 @@ pub fn cmd_session_status(a: SessionStatusArgs) -> Result<(), String> {
     )
 }
 
-pub fn track_worktree(records: &Records, dir: &str) -> Result<(), String> {
-    let name = agent_session_name()?;
-    let real = Some(Path::new(dir))
-        .filter(|d| d.is_absolute())
-        .and_then(|d| fs::canonicalize(d).ok())
-        .filter(|d| d.is_dir())
-        .and_then(|d| d.into_os_string().into_string().ok())
-        .ok_or_else(|| format!("not an absolute directory: {dir}"))?;
-    records.update(&name, |r| {
-        let known = r.worktrees.len();
-        r.worktrees.retain(|w| Path::new(w).exists());
-        let pruned = r.worktrees.len() != known;
-        if r.worktrees.contains(&real) {
-            return pruned;
-        }
-        r.worktrees.push(real.clone());
-        true
-    })?;
-    Ok(())
-}
-
 pub fn cmd_done() -> Result<(), String> {
     let name = agent_session_name()?;
     Records::open()?.update(&name, |r| {
@@ -192,10 +169,6 @@ pub fn cmd_done() -> Result<(), String> {
         r.waiting_for = None;
         true
     })?;
-    eprintln!("jw: {name} is done; it is stopped once it is idle and detached, and the worktrees it created are removed");
+    eprintln!("jw: {name} is done; it is stopped once it is idle and detached");
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/session.rs"]
-mod tests;

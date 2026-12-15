@@ -111,3 +111,55 @@ fn usage_event_ignores_other_line_types() {
 fn usage_event_ignores_unparseable_input() {
     assert_eq!(usage_event("not json {"), None);
 }
+
+fn argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
+    crate::agent::launch_argv(role, headless, ask).join(" ")
+}
+
+#[test]
+fn launch_argv_per_role() {
+    use crate::agent::Role;
+    let prefix = "direnv exec . claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion";
+    assert_eq!(argv(&Role::Mate, false, false), "claude-mate");
+    assert_eq!(
+        argv(&Role::Coordinator, false, true),
+        "claude --permission-mode dontAsk --setting-sources user"
+    );
+    assert_eq!(
+        argv(&Role::Coordinator, true, false),
+        "claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --permission-mode dontAsk --setting-sources user"
+    );
+    assert_eq!(
+        argv(&Role::Worker("coder"), true, false),
+        format!("{prefix} --agent coder --permission-mode bypassPermissions")
+    );
+    assert_eq!(
+        argv(&Role::Worker("tester"), true, true),
+        format!("{prefix} --agent tester --permission-prompts none")
+    );
+    assert_eq!(
+        argv(&Role::Worker("tester"), false, true),
+        "direnv exec . claude --agent tester"
+    );
+}
+
+#[test]
+fn role_of_a_record() {
+    use crate::agent::Role;
+    let worker = Record {
+        agent: Some("coder".into()),
+        ..Record::default()
+    };
+    assert!(matches!(Role::of(&worker), Role::Worker("coder")));
+    let mate = Record {
+        kind: Some("mate".into()),
+        ..Record::default()
+    };
+    assert!(matches!(Role::of(&mate), Role::Mate));
+    let task = Record {
+        kind: Some("task".into()),
+        ..Record::default()
+    };
+    assert!(matches!(Role::of(&task), Role::Coordinator));
+    assert!(matches!(Role::of(&Record::default()), Role::Coordinator));
+}

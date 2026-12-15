@@ -36,10 +36,6 @@ fi
 [ -z "$dir" ] && dir=$(pwd)
 short_dir="${dir/#"$HOME"/\~}"
 
-if [ -n "$session_name" ]; then
-	case "$dir" in */*.agents/s-*) printf '%s' "$input" | jw hook title >/dev/null 2>&1 & ;; esac
-fi
-
 jj_info=""
 if info=$(cd "$dir" 2>/dev/null && jw info 2>/dev/null); then
 	{

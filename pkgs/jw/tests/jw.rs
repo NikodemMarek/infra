@@ -45,7 +45,11 @@ fn claude_args(log: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < all.len() {
-        if all[i] == "--permission-mode" && all.get(i + 1) == Some(&"bypassPermissions") {
+        let pair = |f: &str, v: &str| all[i] == f && all.get(i + 1) == Some(&v);
+        if pair("--permission-mode", "bypassPermissions")
+            || pair("--permission-mode", "dontAsk")
+            || pair("--setting-sources", "user")
+        {
             i += 2;
         } else {
             out.push(all[i]);
@@ -564,73 +568,8 @@ fn p1_prune_merged_and_unmerged() {
     assert!(keep.join(".jj").is_dir());
 }
 
-fn s1_env() -> [(&'static str, &'static str); 1] {
-    [("AGENT_SESSION", "s1")]
-}
-
 fn dir_str(p: &Path) -> &str {
     p.to_str().unwrap()
-}
-
-#[test]
-fn w5_wrong_typed_worktrees_ignored_record_kept() {
-    let e = Env::new();
-    e.write_record(
-        "odd",
-        r#"{"title": "Keep", "workspace": "/ws", "worktrees": 5}"#,
-    );
-    let got = e.jw(&e.home, &["session", "get", "-s", "odd"]).ok().json();
-    assert_eq!(got["title"], "Keep");
-    assert!(
-        got.get("worktrees").is_none_or(|w| w == &json!([])),
-        "{got}"
-    );
-
-    e.jw(
-        &e.home,
-        &["session", "set", "-s", "odd", "--description", "d"],
-    )
-    .ok();
-    let r = e.record("odd");
-    assert_eq!(r["title"], "Keep");
-    assert_eq!(r["workspace"], "/ws");
-    assert_eq!(r["description"], "d");
-
-    let repo = e.repo();
-    let input = json!({"cwd": repo, "name": "agent-0123abcd"}).to_string();
-    let out = e.jw_stdin_env(
-        &repo,
-        &[("AGENT_SESSION", "odd")],
-        &input,
-        &["hook", "create"],
-    );
-    out.ok();
-    let d = out.stdout.trim_end().to_string();
-    let r = e.record("odd");
-    assert_eq!(r["title"], "Keep");
-    assert_eq!(r["worktrees"], json!([d]));
-}
-
-#[test]
-fn w6_done_message_mentions_worktrees() {
-    let e = Env::new();
-    let out = e.jw_env(&e.home, &s1_env(), &["done"]);
-    out.ok();
-    assert!(
-        out.stderr.contains(
-            "jw: s1 is done; it is stopped once it is idle and detached, and the worktrees it created are removed"
-        ),
-        "{}",
-        out.stderr
-    );
-}
-
-fn hook_ws(e: &Env, hex: &str) -> std::path::PathBuf {
-    let repo = e.root.join("repo");
-    let input = json!({"cwd": repo, "name": format!("agent-{hex}")}).to_string();
-    let out = e.jw_stdin(&repo, &input, &["hook", "create"]);
-    out.ok();
-    std::path::PathBuf::from(out.stdout.trim_end())
 }
 
 fn stdout_has(out: &Out, line: &str) {
@@ -640,127 +579,6 @@ fn stdout_has(out: &Out, line: &str) {
         out.stdout,
         out.stderr
     );
-}
-
-#[test]
-fn r1_reap_done_record_drops_worktrees() {
-    let e = Env::new();
-    e.repo();
-    let own = e.session("s-0101-130001");
-    let other = e.session("s-other");
-    e.write_record(
-        "s-other",
-        &json!({"workspace": dir_str(&other), "status": "idle"}).to_string(),
-    );
-
-    let a1 = hook_ws(&e, "000000a1");
-    let a2 = hook_ws(&e, "000000a2");
-    fs::write(a2.join("work"), "holds work\n").unwrap();
-    let a4 = e.workspace("a-4");
-    let a5 = hook_ws(&e, "000000a5");
-    let missing = e.dir.join("wt/missing");
-    let mut sleeper = e
-        .command("sleep", &a5)
-        .arg("60")
-        .spawn()
-        .expect("spawn sleep");
-
-    let wts = [
-        dir_str(&a1),
-        dir_str(&a2),
-        dir_str(&a4),
-        dir_str(&missing),
-        "relative/dir",
-        dir_str(&other),
-        dir_str(&a5),
-        dir_str(&own),
-    ];
-    e.write_record(
-        "s-0101-130001",
-        &json!({"workspace": dir_str(&own), "status": "done", "worktrees": wts}).to_string(),
-    );
-
-    let out = e.jw(&e.root, &["reap"]);
-    let _ = sleeper.kill();
-    let _ = sleeper.wait();
-    out.ok();
-
-    let lines: Vec<&str> = out
-        .stdout
-        .lines()
-        .filter(|l| l.starts_with("kept ") || l.starts_with("removed "))
-        .collect();
-    let want = vec![
-        format!("removed {}", a1.display()),
-        format!("kept {}: holds work", a2.display()),
-        format!("kept {}: not a hook-created workspace", a4.display()),
-        format!("kept {}: workspace of session s-other", other.display()),
-        format!("kept {}: in use by other processes", a5.display()),
-        format!("kept {}: workspace of session s-0101-130001", own.display()),
-        "removed s-0101-130001".to_string(),
-    ];
-    assert_eq!(lines, want, "stderr: {}", out.stderr);
-    assert!(!a1.exists());
-    assert!(a2.join("work").exists());
-    assert!(a4.join(".jj").is_dir());
-    assert!(other.join(".jj").is_dir());
-    assert!(a5.exists());
-    assert!(
-        !out.stdout.contains("relative/dir") && !out.stdout.contains("wt/missing"),
-        "{}",
-        out.stdout
-    );
-
-    let listed = e.jj(
-        &e.root.join("repo"),
-        &["workspace", "list", "-T", "name ++ \"\\n\""],
-    );
-    assert!(!listed.lines().any(|l| l == "a-000000a1"), "{listed}");
-    assert!(listed.lines().any(|l| l == "a-000000a2"), "{listed}");
-
-    assert!(!own.exists(), "own workspace should be removed");
-    assert!(e.record("s-0101-130001")["reaped"].is_number());
-}
-
-#[test]
-fn r2_reap_leaves_worktrees_of_not_done_record() {
-    let e = Env::new();
-    e.repo();
-    let own = e.session("s1");
-    let a1 = hook_ws(&e, "000000a1");
-    e.write_record(
-        "s1",
-        &json!({"workspace": dir_str(&own), "status": "idle", "worktrees": [dir_str(&a1)]})
-            .to_string(),
-    );
-    let out = e.jw(&e.root, &["reap"]);
-    out.ok();
-    assert!(a1.exists());
-    assert!(own.join(".jj").is_dir());
-    assert!(e.record("s1").get("reaped").is_none());
-    assert_eq!(e.record("s1")["worktrees"], json!([dir_str(&a1)]));
-}
-
-#[test]
-fn r3_reap_merged_branch_leaves_worktrees() {
-    let e = Env::new();
-    e.repo();
-    let m = e.session("s-0101-130003");
-    let a9 = hook_ws(&e, "000000a9");
-    e.write_record(
-        "s-0101-130003",
-        &json!({
-            "workspace": dir_str(&m),
-            "mrs": ["https://x/1"],
-            "notified": 1,
-            "worktrees": [dir_str(&a9)]
-        })
-        .to_string(),
-    );
-    let out = e.jw(&e.root, &["reap"]);
-    out.ok();
-    assert!(!m.exists(), "workspace should be removed: {}", out.stdout);
-    assert!(a9.exists());
 }
 
 #[test]
@@ -816,99 +634,6 @@ fn r11_reap_keeps_live_session_after_merge_until_done() {
     );
 }
 
-#[test]
-fn r4_reap_keeps_hook_workspace_with_work() {
-    let e = Env::new();
-    e.repo();
-    let own = e.session("s-0101-130001");
-    let a1 = hook_ws(&e, "000000a1");
-    fs::write(a1.join("work"), "w\n").unwrap();
-    e.write_record(
-        "s-0101-130001",
-        &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
-            .to_string(),
-    );
-    let out = e.jw(&e.root, &["reap"]);
-    out.ok();
-    stdout_has(&out, &format!("kept {}: holds work", a1.display()));
-    assert_eq!(fs::read_to_string(a1.join("work")).unwrap(), "w\n");
-}
-
-#[test]
-fn r5_reap_keeps_non_hook_workspace() {
-    let e = Env::new();
-    e.repo();
-    let own = e.session("s-0101-130001");
-    let a1 = e.workspace("a-1");
-    e.write_record(
-        "s-0101-130001",
-        &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
-            .to_string(),
-    );
-    let out = e.jw(&e.root, &["reap"]);
-    out.ok();
-    stdout_has(
-        &out,
-        &format!("kept {}: not a hook-created workspace", a1.display()),
-    );
-    assert!(a1.join(".jj").is_dir());
-}
-
-#[test]
-fn r9_reap_keeps_hook_workspace_with_committed_work() {
-    let e = Env::new();
-    e.repo();
-    let own = e.session("s-0101-130001");
-    let a1 = hook_ws(&e, "000000a1");
-    fs::write(a1.join("work"), "w\n").unwrap();
-    e.jj(&a1, &["commit", "-m", "agent work"]);
-    e.write_record(
-        "s-0101-130001",
-        &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
-            .to_string(),
-    );
-    let out = e.jw(&e.root, &["reap"]);
-    out.ok();
-    stdout_has(&out, &format!("kept {}: holds work", a1.display()));
-    assert_eq!(fs::read_to_string(a1.join("work")).unwrap(), "w\n");
-}
-
-#[test]
-fn r10_reap_reports_deletion_failure() {
-    use std::os::unix::fs::PermissionsExt;
-    let e = Env::new();
-    e.repo();
-    let own = e.session("s-0101-130001");
-    let a1 = hook_ws(&e, "000000a1");
-    let ro = a1.join("ro");
-    fs::create_dir(&ro).unwrap();
-    fs::write(ro.join(".gitignore"), "*\n").unwrap();
-    fs::write(ro.join("f"), "x\n").unwrap();
-    fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
-    e.write_record(
-        "s-0101-130001",
-        &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
-            .to_string(),
-    );
-    let out = e.jw(&e.root, &["reap"]);
-    fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).unwrap();
-    out.ok();
-    let prefix = format!("kept {}: ", a1.display());
-    let line = out
-        .stdout
-        .lines()
-        .find(|l| l.starts_with(&prefix))
-        .unwrap_or_else(|| {
-            panic!(
-                "no kept line\nstdout: {}\nstderr: {}",
-                out.stdout, out.stderr
-            )
-        });
-    assert!(!line.contains("holds work"), "{line}");
-    assert!(line.len() > prefix.len(), "{line}");
-    assert!(a1.exists());
-}
-
 fn which(tool: &str) -> Option<std::path::PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|d| d.join(tool))
@@ -939,51 +664,6 @@ fn r8_reap_missing_tools_on_path() {
     let out = e.jw_env(&e.root, &[("PATH", &path)], &["reap"]);
     out.ok();
     assert!(!out.stderr.contains("missing on PATH"), "{}", out.stderr);
-}
-
-#[test]
-fn r6_reap_busy_done_record_keeps_everything() {
-    let e = Env::new();
-    e.repo();
-    let own = e.session("s1");
-    let a1 = hook_ws(&e, "000000a1");
-    e.write_record(
-        "s1",
-        &json!({"workspace": dir_str(&own), "status": "done", "worktrees": [dir_str(&a1)]})
-            .to_string(),
-    );
-    let mut sleeper = e
-        .command("sleep", &own)
-        .arg("60")
-        .spawn()
-        .expect("spawn sleep");
-    let out = e.jw(&e.root, &["reap"]);
-    let _ = sleeper.kill();
-    let _ = sleeper.wait();
-    out.ok();
-    assert!(a1.exists());
-    assert!(own.join(".jj").is_dir());
-    assert!(e.record("s1").get("reaped").is_none());
-}
-
-#[test]
-fn r7_reap_already_reaped_record_not_dropped_again() {
-    let e = Env::new();
-    e.repo();
-    let own = e.session("s1");
-    let a1 = hook_ws(&e, "000000a1");
-    e.write_record(
-        "s1",
-        &json!({
-            "workspace": dir_str(&own),
-            "status": "done",
-            "reaped": 1,
-            "worktrees": [dir_str(&a1)]
-        })
-        .to_string(),
-    );
-    e.jw(&e.root, &["reap"]).ok();
-    assert!(a1.exists());
 }
 
 const MR: &str = "https://github.com/o/r/pull/1";
@@ -2501,7 +2181,8 @@ fn wt2_turn_resumes_the_stored_session_not_the_newest_transcript() {
     turn(&e).ok();
     let log = run_log(&e, 1);
     let args = claude_args(&log);
-    assert_eq!(&args[..3], ["-p", "--resume", "own-id"], "{args:?}");
+    assert_eq!(args[0], "-p", "{args:?}");
+    assert_eq!(&args[args.len() - 2..], ["--resume", "own-id"], "{args:?}");
 }
 
 #[test]
@@ -3845,41 +3526,35 @@ fn ic16_busy_during_compact_is_restored() {
 }
 
 #[test]
-fn pm1_interactive_agent_bypasses_permissions() {
+fn pm1_interactive_coordinator_runs_in_dont_ask() {
     let e = Env::new();
     e.repo();
     let out = e.jw(&e.root, &["agent", "-d", "repo", "--", "x"]);
     out.ok();
-    let name = started(&out);
+    started(&out);
     let log = e.log("claude.log");
     let args = claude_argv(&log);
-    assert!(
-        has_pair(&args, "--permission-mode", "bypassPermissions"),
-        "{args:?}"
-    );
-    assert!(!args.contains(&"--permission-prompts"), "{args:?}");
-    assert!(e.record(&name).get("ask_permissions").is_none());
+    assert!(has_pair(&args, "--permission-mode", "dontAsk"), "{args:?}");
+    assert!(has_pair(&args, "--setting-sources", "user"), "{args:?}");
+    assert!(!args.contains(&"--strict-mcp-config"), "{args:?}");
+    assert!(!args.contains(&"bypassPermissions"), "{args:?}");
+    assert!(!args.contains(&"--agent"), "{args:?}");
 }
 
 #[test]
-fn pm2_ask_permissions_drops_the_flag_and_is_recorded() {
+fn pm2_ask_permissions_needs_an_agent() {
     let e = Env::new();
     e.repo();
-    let out = e.jw(
+    e.jw(
         &e.root,
         &["agent", "-d", "--ask-permissions", "repo", "--", "x"],
-    );
-    out.ok();
-    let name = started(&out);
-    let log = e.log("claude.log");
-    let args = claude_argv(&log);
-    assert!(!args.contains(&"--permission-mode"), "{args:?}");
-    assert!(!args.contains(&"--permission-prompts"), "{args:?}");
-    assert_eq!(e.record(&name)["ask_permissions"], true);
+    )
+    .fail("--ask-permissions: only with --agent");
+    assert!(!e.logs.join("shpool.log").exists());
 }
 
 #[test]
-fn pm3_headless_turn_bypasses_permissions_by_default() {
+fn pm3_headless_coordinator_turn_runs_in_dont_ask() {
     let e = Env::new();
     headless(&e, json!({"status": "idle"}));
     add_queue(&e, "C", "1-1.txt", "go");
@@ -3887,11 +3562,10 @@ fn pm3_headless_turn_bypasses_permissions_by_default() {
     turn(&e).ok();
     let log = run_log(&e, 1);
     let args = claude_argv(&log);
-    assert!(
-        has_pair(&args, "--permission-mode", "bypassPermissions"),
-        "{args:?}"
-    );
+    assert!(has_pair(&args, "--permission-mode", "dontAsk"), "{args:?}");
+    assert!(has_pair(&args, "--setting-sources", "user"), "{args:?}");
     assert!(!args.contains(&"--permission-prompts"), "{args:?}");
+    assert!(!args.contains(&"bypassPermissions"), "{args:?}");
     assert!(
         has_pair(&args, "--disallowedTools", "AskUserQuestion"),
         "{args:?}"
@@ -3899,21 +3573,35 @@ fn pm3_headless_turn_bypasses_permissions_by_default() {
 }
 
 #[test]
-fn pm4_headless_turn_with_ask_permissions_denies_prompts() {
+fn pm4_worker_turn_bypasses_permissions_or_denies_prompts() {
     let e = Env::new();
-    headless(&e, json!({"status": "idle", "ask_permissions": true}));
+    headless(&e, json!({"status": "idle", "agent": "coder"}));
     add_queue(&e, "C", "1-1.txt", "go");
     claude_out(&e, &[result_event("ok")]);
     turn(&e).ok();
     let log = run_log(&e, 1);
     let args = claude_argv(&log);
-    assert!(has_pair(&args, "--permission-prompts", "none"), "{args:?}");
-    assert!(!args.contains(&"--permission-mode"), "{args:?}");
-    assert!(!args.contains(&"bypassPermissions"), "{args:?}");
+    assert!(has_pair(&args, "--agent", "coder"), "{args:?}");
     assert!(
-        has_pair(&args, "--disallowedTools", "AskUserQuestion"),
+        has_pair(&args, "--permission-mode", "bypassPermissions"),
         "{args:?}"
     );
+    assert!(!args.contains(&"--permission-prompts"), "{args:?}");
+    assert!(!args.contains(&"--setting-sources"), "{args:?}");
+
+    let e = Env::new();
+    headless(
+        &e,
+        json!({"status": "idle", "agent": "tester", "ask_permissions": true}),
+    );
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    turn(&e).ok();
+    let log = run_log(&e, 1);
+    let args = claude_argv(&log);
+    assert!(has_pair(&args, "--agent", "tester"), "{args:?}");
+    assert!(has_pair(&args, "--permission-prompts", "none"), "{args:?}");
+    assert!(!args.contains(&"--permission-mode"), "{args:?}");
 }
 
 fn resume_task_log(e: &Env, extra: &str) -> String {
@@ -3930,20 +3618,12 @@ fn resume_task_log(e: &Env, extra: &str) -> String {
 }
 
 #[test]
-fn pm5_resume_takes_permissions_from_the_record() {
-    let e = Env::new();
-    let log = resume_task_log(&e, "");
-    let a = claude_argv(&log);
-    assert!(
-        has_pair(&a, "--permission-mode", "bypassPermissions"),
-        "{a:?}"
-    );
-
+fn pm5_resume_of_a_coordinator_ignores_ask_permissions() {
     let e = Env::new();
     let log = resume_task_log(&e, r#","ask_permissions":true"#);
     let a = claude_argv(&log);
-    assert!(!a.contains(&"--permission-mode"), "{a:?}");
-    assert!(!a.contains(&"bypassPermissions"), "{a:?}");
+    assert!(has_pair(&a, "--permission-mode", "dontAsk"), "{a:?}");
+    assert!(has_pair(&a, "--setting-sources", "user"), "{a:?}");
     assert!(a.contains(&"--resume"), "{a:?}");
 }
 

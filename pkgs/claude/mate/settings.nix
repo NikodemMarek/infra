@@ -1,18 +1,6 @@
 {
   disableBypassPermissionsMode = "disable";
 
-  hooks.SessionStart = [
-    {
-      hooks = [
-        {
-          type = "command";
-          command = "echo \"Your session name (AGENT_SESSION): $AGENT_SESSION\"";
-          timeout = 10;
-        }
-      ];
-    }
-  ];
-
   permissions = {
     defaultMode = "dontAsk";
 
@@ -89,7 +77,6 @@
       "Bash(rg:*)"
       "Bash(wc:*)"
       "Bash(cut:*)"
-      "Bash(sort:*)"
       "Bash(tr:*)"
       "Bash(jq:*)"
       "Bash(echo:*)"
@@ -104,8 +91,6 @@
       "AskUserQuestion"
 
       "Bash(rg *--pre*)"
-      "Bash(sort *-o*)"
-      "Bash(sort *--output*)"
 
       "Bash(glab api *-X*)"
       "Bash(glab api *--method*)"

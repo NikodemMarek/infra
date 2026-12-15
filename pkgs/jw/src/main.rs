@@ -2,7 +2,6 @@ mod agent;
 mod clone;
 mod cmd;
 mod forge;
-mod hook;
 mod jj;
 mod kv;
 mod msg;
@@ -16,9 +15,9 @@ mod review;
 mod session;
 mod shpool;
 mod systemd;
+mod take;
 mod worker;
 mod workspace;
-mod worktree;
 
 use std::process;
 
@@ -52,7 +51,7 @@ enum Command {
     )]
     Prune(PruneArgs),
     #[command(
-        about = "stop the finished sessions (jw done) once idle and detached, and remove their clones unless local-only work would be lost; remove the clones of stopped MR sessions not done once merged (after jw done also the worktrees the session created, unless they hold work); remove the clones without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their clones stay; resume with jw resume --session NAME); delete the session records untouched for 7 days"
+        about = "stop the finished sessions (jw done) once idle and detached, and remove their clones unless local-only work would be lost; remove the clones of stopped MR sessions not done once merged; remove the clones of released workers (taken or discarded, or whose supervisor is done) whole; remove the clones without a live session untouched for 7 days the same way (checked once a day); stop the detached Claude shpool sessions idle or stuck on a permission prompt for 4 hours (their clones stay; resume with jw resume --session NAME); delete the session records untouched for 7 days"
     )]
     Reap(ReapArgs),
     #[command(
@@ -72,7 +71,7 @@ enum Command {
     #[command(about = "print the jj clone and stack of the current directory as JSON")]
     Info,
     #[command(
-        about = "run Claude in a new clone of a repo (a registered name or a clone URL; default: this one; outside a repo the one the prompt starts with, else pick one): in a shpool session, or with --reports-to as a headless worker that needs a prompt"
+        about = "run Claude in a new clone of a repo (a registered name or a clone URL; default: this one; outside a repo the one the prompt starts with, else pick one): in a shpool session, or with --reports-to or --agent as a headless session that needs a prompt"
     )]
     #[command(visible_alias = "a")]
     Agent(AgentArgs),
@@ -98,24 +97,16 @@ enum Command {
     )]
     Msg(MsgArgs),
     #[command(
-        about = "read, list or update the records of agent sessions (kind, title, description, url, workspace, mrs, worktrees that jw hook create records), an entry of the NATS KV bucket `sessions` ($NATS_URL) that the notifications show"
+        about = "read, list or update the records of agent sessions (kind, title, description, url, workspace, mrs), an entry of the NATS KV bucket `sessions` ($NATS_URL) that the notifications show"
     )]
     Session {
         #[command(subcommand)]
         action: SessionAction,
     },
     #[command(
-        about = "mark this agent session finished: it is stopped once it is idle and detached, and the worktrees it created are removed"
+        about = "mark this agent session finished: it is stopped once it is idle and detached"
     )]
     Done,
-    #[command(
-        about = "Claude Code hooks (a hook's JSON object on stdin) that run isolated worktrees in jj workspaces"
-    )]
-    #[command(hide = true)]
-    Hook {
-        #[command(subcommand)]
-        action: HookAction,
-    },
     #[command(about = "the runner of headless sessions (the jw-worker-NAME unit runs it)")]
     #[command(hide = true)]
     Worker {
@@ -139,24 +130,6 @@ enum WorkerAction {
         about = "start a compaction turn for the headless session NAME if it has been idle since result SEQ"
     )]
     Compact { name: String, seq: u64 },
-}
-
-#[derive(Subcommand)]
-enum HookAction {
-    #[command(
-        about = "WorktreeCreate: create the workspace (git worktree outside a jj repo) and print its directory"
-    )]
-    Create,
-    #[command(
-        about = "SubagentStop: squash the stopping agent's work into its base change, or report a conflict or problem"
-    )]
-    Stop,
-    #[command(
-        about = "WorktreeRemove: integrate an agent workspace and delete it, keeping one that holds changes"
-    )]
-    Remove,
-    #[command(about = "statusline: name a session's jj workspace after the session title")]
-    Title,
 }
 
 #[derive(Args)]
@@ -192,10 +165,15 @@ struct AgentArgs {
     #[arg(short, long)]
     revision: Option<String>,
     #[arg(
-        help = "the session this one reports to: its turn ends reach NAME as messages (default: it reports to the user)"
+        help = "the session this one reports to: its turn ends reach NAME as messages (default: with --agent $AGENT_SESSION, else it reports to the user)"
     )]
     #[arg(long, value_name = "NAME")]
     reports_to: Option<String>,
+    #[arg(
+        help = "run the headless worker session as the Claude agent NAME (coder, tester, verifier) in a clone of the current repo made at -r; its work is integrated with `jw session take`"
+    )]
+    #[arg(long, value_name = "NAME")]
+    agent: Option<String>,
     #[arg(
         help = "the tm task this session is for: `event-handler-tm` ticks it done when all the session's MRs are merged, only if the session is still running then (not if reap or shpool's 24 h limit stopped it)"
     )]
@@ -205,7 +183,7 @@ struct AgentArgs {
     #[arg(long)]
     interactive: bool,
     #[arg(
-        help = "run Claude without bypass mode: a headless session denies what needs a permission prompt and reports it, an interactive one asks"
+        help = "run the --agent worker without bypass mode: it denies what needs a permission prompt and reports it"
     )]
     #[arg(long)]
     ask_permissions: bool,
@@ -274,6 +252,18 @@ enum SessionAction {
     Results(SessionResultsArgs),
     #[command(about = "delete the results of session NAME up to SEQ")]
     Ack(SessionAckArgs),
+    #[command(
+        about = "integrate the work of the finished worker NAME (that reports to this session) into its start change and release the worker; --discard drops the work instead"
+    )]
+    Take(SessionTakeArgs),
+}
+
+#[derive(Args)]
+struct SessionTakeArgs {
+    #[arg(help = "drop the worker's work instead of integrating it")]
+    #[arg(long)]
+    discard: bool,
+    name: String,
 }
 
 #[derive(Args)]
@@ -361,9 +351,9 @@ fn main() {
             SessionAction::List(a) => session::cmd_session_list(a),
             SessionAction::Results(a) => session::cmd_session_results(a),
             SessionAction::Ack(a) => session::cmd_session_ack(a),
+            SessionAction::Take(a) => take::cmd_session_take(a),
         },
         Command::Done => session::cmd_done(),
-        Command::Hook { action } => hook::cmd_hook(action),
         Command::Worker { action } => match action {
             WorkerAction::Turn { name, compact } => worker::cmd_worker_turn(&name, compact),
             WorkerAction::Compact { name, seq } => worker::cmd_worker_compact(&name, seq),

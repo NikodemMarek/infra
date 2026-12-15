@@ -277,7 +277,7 @@
         entries = mateEntries;
         prepare = ''
           local shared dst
-          for shared in sessions projects jj-agents; do
+          for shared in sessions projects; do
             dst="$CLAUDE_CONFIG_DIR/$shared"
             if [ "$(${coreutils}/bin/readlink "$dst")" = "${dataDir}/$shared" ]; then
               continue
@@ -304,8 +304,7 @@
         fi
       '';
 
-      workspace = writeShellScript "claude-workspace" ''
-        __claude_ws=""
+      project = writeShellScript "claude-project" ''
         __claude_root="$(jj --ignore-working-copy workspace root 2>/dev/null)" || true
         __claude_project() {
           [ -z "''${CLAUDE_CODE_PROJECT_DIR_NAME:-}" ] && [ -n "$__claude_root" ] || return 0
@@ -318,49 +317,11 @@
           export CLAUDE_CODE_PROJECT_DIR_NAME="$key"
         }
         __claude_project || true
-        __claude_workspace() {
-          [ -t 0 ] && [ -t 1 ] && [ -z "''${CLAUDE_NO_WORKSPACE:-}" ] || return 0
-          local a
-          for a in "$@"; do
-            case "$a" in -*) return 0 ;; esac
-          done
-          case "''${1:-}" in
-            agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|plugin|plugins|purge|respawn|rm|setup-token|stop|kill|ultrareview|update|upgrade) return 0 ;;
-          esac
-          [ -n "$__claude_root" ] || return 0
-          local main="$__claude_root" base=""
-          case "$(${coreutils}/bin/dirname "$__claude_root")" in
-            ?*.agents)
-              case "$(${coreutils}/bin/basename "$__claude_root")" in w-*) ;; *) return 0 ;; esac
-              main="$(${coreutils}/bin/dirname "$__claude_root")"; main="''${main%.agents}"
-              ;;
-          esac
-          case "$main" in
-            "${sessionsDir}/"*)
-              ${seedState} "$(${jq}/bin/jq -nc --arg p "$main" '{projects: {($p): {hasTrustDialogAccepted: true}}}')"
-              ;;
-          esac
-          if ! ${jq}/bin/jq -e --arg p "$main" '.projects[$p].hasTrustDialogAccepted == true' \
-            "$CLAUDE_CONFIG_DIR/.claude.json" >/dev/null 2>&1; then
-            echo "claude: $main is not trusted yet; running here without a workspace this once" >&2
-            return 0
-          fi
-          if [ "$main" != "$__claude_root" ]; then
-            base="$(jj -R "$__claude_root" log --no-graph -r @ -T change_id 2>/dev/null)" || return 0
-            [ -n "$base" ] || return 0
-            cd "$main" || return 0
-            export CLAUDE_WORKSPACE_BASE="$base"
-          fi
-          __claude_ws="s-$(${coreutils}/bin/date +%m%d-%H%M%S)-$RANDOM"
-        }
-        __claude_workspace "$@" || true
-        if [ -n "$__claude_ws" ]; then
-          set -- --worktree "$__claude_ws" "$@"
-        elif [ -t 0 ] && [ -t 1 ]; then
+        if [ -t 0 ] && [ -t 1 ]; then
           ${claude-hooks}/bin/claude-mcp-defaults "$PWD" || true
         fi
-        unset -f __claude_project __claude_workspace
-        unset __claude_ws __claude_root
+        unset -f __claude_project
+        unset __claude_root
       '';
       wrapperArgs = ''
         --set-default DISABLE_AUTOUPDATER 1 \
@@ -386,11 +347,11 @@
           wrapProgram $out/bin/claude \
             --run "source ${headlessToken}" \
             --run "source ${preamble}" \
-            --run "source ${workspace}" \
+            --run "source ${project}" \
             ${wrapperArgs}
           makeWrapper ${claude-code}/bin/claude $out/bin/claude-mate \
             --run "source ${matePreamble}" \
-            --run "source ${workspace}" \
+            --run "source ${project}" \
             ${wrapperArgs}
         '';
 

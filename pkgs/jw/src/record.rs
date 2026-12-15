@@ -69,8 +69,6 @@ pub struct Record {
     pub mrs: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub merged_mrs: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub worktrees: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mr_marks: BTreeMap<String, MrMark>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -95,6 +93,12 @@ pub struct Record {
     pub result_seq: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken: Option<f64>,
 }
 
 impl Record {
@@ -156,7 +160,6 @@ impl Record {
             url: text("url"),
             mrs: texts("mrs"),
             merged_mrs: texts("merged_mrs"),
-            worktrees: texts("worktrees"),
             mr_marks,
             status: text("status"),
             status_at: number("status_at"),
@@ -178,6 +181,9 @@ impl Record {
                 .and_then(Value::as_u64)
                 .unwrap_or_default(),
             claude_session: text("claude_session"),
+            agent: text("agent"),
+            head: text("head"),
+            taken: number("taken"),
         })
     }
 
@@ -200,6 +206,7 @@ impl Record {
         self.task = other.task.or(self.task.take());
         self.reports_to = other.reports_to.or(self.reports_to.take());
         self.url = other.url.or(self.url.take());
+        self.agent = other.agent.or(self.agent.take());
     }
 
     pub fn clear_marks(&mut self) {

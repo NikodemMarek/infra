@@ -8,7 +8,7 @@ jw starts, tracks and retires Claude sessions, each in its own jj clone. The cod
 - The repo registry, `$XDG_STATE_HOME/jw/repos.json`: a map from a short repo name to a clone URL. The first URL you give `jw agent` registers its last path segment as the name, so briefs and handlers can use names. A URL whose name is already taken by another repo is still cloned under that name, but not registered (the name keeps pointing to the first repo).
 - The session record: one entry per session, keyed by its name. The name is the identity: the session's environment, the record, the clone (`<root>/<name>`) and (for interactive sessions) the shpool session all carry it.
 - Starting Claude (interactive in shpool, or as a headless worker), messaging it, and ending it.
-- Claude Code hooks that keep the record's status current and run subagent worktrees as jj workspaces.
+- Claude Code hooks that keep the record's status current, and worker sessions (coder, tester, verifier) whose work comes back through `jw session take`.
 
 jw does not own the event bus, the handlers that route events, or forge access (`forge`, `jj upload`); it publishes to the bus and calls those tools. It does not read or write your own checkouts, except that `jw agent -r` run inside one reads that revision from it.
 
@@ -20,7 +20,13 @@ There is no shared store: a session can only damage its own clone, and what move
 
 With `-r REV` run from a clone of the same repo, jw resolves REV there (after a snapshot) and copies that commit into the new clone with a local fetch: only `git upload-pack` runs in the source, so none of the source's git config (fsmonitor, hooks) runs during the copy, and the objects are copied, not hardlinked. Resolving REV does run jj in the source (with a snapshot), on the host. The new clone starts on a new change on top of it, and the record keeps the commit as `start`. Anywhere else REV is resolved in the fresh clone.
 
-jw writes the record, then a one-shot script that sets the session environment and starts Claude inside the repo's dev shell. Everything starts through jw: that is what gives every session a record, and the record is what the rest of the system keys on.
+jw writes the record, then a one-shot script that sets the session environment and starts Claude. Everything starts through jw: that is what gives every session a record, and the record is what the rest of the system keys on.
+
+A session has one of three roles, and the role alone decides the launch command (`launch_argv` in `agent.rs`):
+
+- Worker (`--agent NAME`): Claude runs as that agent inside the repo's dev shell (`direnv exec .`), in bypass mode.
+- Coordinator (any other session): Claude runs in `dontAsk` mode, so it can only do what the user's allowlist permits, with only the user's settings (`--setting-sources user`) and not through direnv. A coordinator is the one that delegates, so it gets neither the repo's project settings, hooks and agents, nor the dev shell that would let it run builds itself. Because project settings are skipped, the project's CLAUDE.md is not loaded either; the user instructions tell it to read the repo's AGENTS.md.
+- Mate: `claude-mate`, which brings its own configuration.
 
 Resuming continues a Claude transcript in its clone, picking among the records that are not running. A clone that is gone is made again on trunk. A session that jw stopped (reap, idle kill) is brought back the same way.
 
@@ -28,26 +34,42 @@ Resuming continues a Claude transcript in its clone, picking among the records t
 
 `jw mate` starts the first mate, a supervisor; there is one at a time, and `jw mate` refuses while a mate record exists that is not done or reaped (attach to it with `jw attach NAME` if it is running, else resume it with `jw resume --session NAME`). It is an ordinary session of record kind `mate`, running in `<root>/mate`, a repo of its own with no remote. A mate does no project work; it dispatches sessions that report to it. It is exempt from the idle kill, reaping and record pruning until it runs `jw done`.
 
-## Interactive sessions and headless workers
+## Interactive and headless sessions
 
-A session that reports to a supervisor is a headless worker by default; one that does not is interactive and reports to the user.
+A session that reports to a supervisor is headless by default; one that does not is interactive and reports to the user.
 
 - Interactive: Claude runs in a shpool session, the user can attach, and a turn end that nobody is attached to is relayed to the supervisor (if any).
-- Headless: there is no long-running process. Each turn is one `claude -p` run, resumed from the Claude session id the previous run reported (`claude_session` in the record; the newest transcript in the workspace may be another session that cd'd there), inside a transient user unit; the unit runs queued messages until the queue is empty and then exits. Not a long-lived stream-json host per worker, because that adds a daemon and IPC to buy live permission prompts, and workers deny and report instead.
+- Headless: there is no long-running process. Each turn is one `claude -p` run, resumed from the Claude session id the previous run reported (`claude_session` in the record; the newest transcript in the workspace may be another session that cd'd there), inside a transient user unit; the unit runs queued messages until the queue is empty and then exits. Not a long-lived stream-json host per session, because that adds a daemon and IPC to buy live permission prompts, and headless sessions deny and report instead.
 
 A turn is open from the moment the runner claims messages until it closes. The record shows that a turn is open; whether it is still running is asked of systemd, and an open turn with no unit means it died.
+
+## Workers
+
+A worker is a headless session started with `jw agent --agent NAME -r CHANGE -- BRIEF` from a clone of the repo. The agent (coder, tester, verifier) is Claude's own `--agent`, so its tools, prompt and guards come from the agent definition. The worker reports to the session that started it unless `--reports-to` says otherwise, gets a copy of that clone made at CHANGE (the commit is recorded as `start`) and runs one turn per message. Workers are headless only, and `--ask-permissions` exists only for them.
+
+After every turn, results and deaths alike, the runner resolves `@` in the worker's clone, with a snapshot, and stores it in the record as `head`, in the same update as the result. It is the runner and not the worker that does this: the coder has no Bash to run a command at the end, and a worker that died still leaves its work behind. When the head cannot be read it is cleared and the result text says so. This is the one place jj runs on the worker's side of its untrusted clone: a gap a sandbox must close.
+
+The supervisor integrates the work with `jw session take C`:
+
+- Take never runs jj or git in the worker's clone: its store is not trusted. Only `git upload-pack` reads it, through the same fetch that makes the clone of a session (the objects are copied, and none of the worker's git config runs).
+- The head is fetched into a temporary ref of the supervisor's clone, and every commit from `start` to the head must descend from `start` (a worker that rebased its work elsewhere is refused). The change of `start` is resolved before fetching, because importing the head makes the old `start` visible again next to any rewrite of it.
+- The work is squashed into that change, keeping the change's description, and a `start` that was rewritten meanwhile is abandoned. A conflict with the supervisor's later edits is not an error: the conflicted change ids are printed.
+- A head whose tree equals the tree of `start` is nothing to take: the temporary ref is dropped and nothing is imported. A failure before the squash restores the supervisor's operation log to where it was; once the squash is in, the worker is marked taken and later problems (a leftover `start`, a divergent change) are warnings. Takes in one clone are serialized by a lock in its `.jj`.
+- Taking marks the worker done and `taken`. `--discard` does the same without integrating. Either one releases the worker.
+
+A worker is one-shot. A fix is a new worker on the current change, not a message to the old one: an incremental take would need a head per take and a worker that can be un-finished.
 
 ## Messaging
 
 A message is written directly to the Claude session's own messaging socket, so it arrives between tool calls of a busy session or as a new turn of an idle one. Not a mailbox: a mailbox is read only at the next stop or prompt. If an interactive session is not running, sending fails; the caller decides whether to resume it.
 
-A headless worker has no socket. Its messages go to a queue and sending makes sure a turn will run them: a turn already open takes the message before it closes, otherwise a new unit starts. A sender that gives up withdraws its message; the queue entry is claimed or cancelled by compare-and-set, so exactly one wins. Messages of a turn that dies stay queued and run again in the next turn.
+A headless session has no socket. Its messages go to a queue and sending makes sure a turn will run them: a turn already open takes the message before it closes, otherwise a new unit starts. A sender that gives up withdraws its message; the queue entry is claimed or cancelled by compare-and-set, so exactly one wins. Messages of a turn that dies stay queued and run again in the next turn.
 
 Message text is quoted under a "Message from" header and stripped of control characters, so the content of a message cannot pass for a header.
 
 ## Status and the record
 
-The record is the one source of truth for what a session is doing, as far as notifications and supervision go. Claude hooks write whether it is busy, idle or waiting; the headless runner writes busy and idle around its turns. A session is marked done by its own request, or by jw when the first message of a new worker cannot be delivered; done is sticky. Only poll marks a session died. Starting or resuming a session clears the marks that say it is finished.
+The record is the one source of truth for what a session is doing, as far as notifications and supervision go. Claude hooks write whether it is busy, idle or waiting; the headless runner writes busy and idle around its turns. A session is marked done by its own request, by `jw session take` (also with `--discard`) for a worker, or by jw when the first message of a new worker cannot be delivered; done is sticky. Only poll marks a session died. Starting or resuming a session clears the marks that say it is finished.
 
 The kill decisions of reap are deliberately not based on the record's status: they read the session registry Claude keeps itself, because a missed hook must never be able to stop a working session.
 
@@ -59,7 +81,7 @@ A headless turn normally ends with a numbered result (a reply, or a death) kept 
 
 Interactive children report with the Stop hook's waiting event instead, which is dropped while a user is attached to the child. A supervisor that is done or reaped is never woken.
 
-A worker that has open MRs and sits idle with a large context is compacted a couple of minutes after its turn, unless a message arrives first, so later event turns start from a summary.
+A headless session that has open MRs and sits idle with a large context is compacted a couple of minutes after its turn, unless a message arrives first, so later event turns start from a summary.
 
 ## Poll, died, merged
 
@@ -67,20 +89,23 @@ A worker that has open MRs and sits idle with a large context is compacted a cou
 
 - Died: an interactive session that is `busy` with no shpool session, or a headless turn that is open with no running unit, has died. A supervised session gets a `died` result through the same path as a normal result, so the supervisor needs only one mechanism; an unsupervised one only gets status `died`. A kill by the user looks the same as a crash.
 - MR activity: for the MRs in each record it publishes forge events (failed pipelines, new comments and reviews, merges); a handler turns them into messages. Forge text is other people's data: it is quoted, defanged and framed as not instructions. Events are published first and the marks stored after, so a failure repeats an event rather than losing it.
-- When all MRs are merged and the stack is merged, the session gets one wrap-up message asking it to run `jw done`. The same `forge.merged` event carries the record's `task` (`jw agent --task`, the tm task the session was started for); a handler ticks it done. jw only stores and publishes it. The task is ticked only if the session is still running when its MRs merge: headless `--reports-to` workers always count as running, an interactive session stopped by reap or shpool's 24 h limit does not, so its task stays open.
+- When all MRs are merged and the stack is merged, the session gets one wrap-up message asking it to run `jw done`. The same `forge.merged` event carries the record's `task` (`jw agent --task`, the tm task the session was started for); a handler ticks it done. jw only stores and publishes it. The task is ticked only if the session is still running when its MRs merge: headless sessions always count as running, an interactive session stopped by reap or shpool's 24 h limit does not, so its task stays open.
 
 ## Reap, prune, done
 
-`jw done` marks a session finished. `jw reap` then stops it once it is idle and detached and removes its clone (the directory is deleted), and the worktrees it created if they hold no work. A clone is removed only when nothing in it would be lost: its work is on trunk or in a pushed remote bookmark, its MR is merged (`jj stack status`, which catches squash merges whose branch is gone), or it holds none. Because deleting the clone deletes its whole store, every local commit counts, not only the working copy's stack: any commit that is not on trunk or in a remote bookmark and is not an empty undescribed change keeps the clone, reported as `kept ...: unpushed work: ...`. So does anything unclear (a working copy jj cannot snapshot or refuses files of, a stack it cannot check, a clone whose fetch failed: the pushed state is read after a fetch, and each clone fetches its own). Build output (`target`, `node_modules`, `.devenv`, ... directories, and symlinks) goes with the directory, but any other untracked or ignored file (a host key, a local env file) keeps the clone, as it exists nowhere else. `jw prune` is the same removal over every clone, by hand. A live session's clone (not done, not reaped) is the exception: it goes only once its MR is merged, since pushed work there may still be under review, and only once no Claude runs in it: merged MRs don't finish a session, only `jw done` does.
+`jw done` marks a session finished. `jw reap` then stops it once it is idle and detached and removes its clone (the directory is deleted). A clone is removed only when nothing in it would be lost: its work is on trunk or in a pushed remote bookmark, its MR is merged (`jj stack status`, which catches squash merges whose branch is gone), or it holds none. Because deleting the clone deletes its whole store, every local commit counts, not only the working copy's stack: any commit that is not on trunk or in a remote bookmark and is not an empty undescribed change keeps the clone, reported as `kept ...: unpushed work: ...`. So does anything unclear (a working copy jj cannot snapshot or refuses files of, a stack it cannot check, a clone whose fetch failed: the pushed state is read after a fetch, and each clone fetches its own). Build output (`target`, `node_modules`, `.devenv`, ... directories, and symlinks) goes with the directory, but any other untracked or ignored file (a host key, a local env file) keeps the clone, as it exists nowhere else. `jw prune` is the same removal over every clone, by hand. A live session's clone (not done, not reaped) is the exception: it goes only once its MR is merged, since pushed work there may still be under review, and only once no Claude runs in it: merged MRs don't finish a session, only `jw done` does.
 
-The candidates are only the directories jw names itself directly under the sessions root: sessions (`s-MMDD-HHMMSS[-n]`) and review clones (`r-<repo>-<n>`), real directories, never symlinks. The mate, dotfiles, `<name>.agents` worktree directories and any checkout of your own there are never touched. A clone whose `@` stack is merged still keeps any other local commit (`unpushed work`); a live session's clone goes through the same unpushed and untracked checks. Reap also removes the clones that no live session record points to (the session is done or reaped, or its record is gone) once they are untouched for 7 days, by the same rule, at most once a day; a clone kept for unpushed work goes once the work is pushed. The isolated agents' worktrees are dropped through the hook registry instead, which keeps those holding changes. `jw reap --dry-run` snapshots and fetches, prints `would remove ...` for what either pass would remove, and stops, removes and writes nothing.
+The candidates are only the directories jw names itself directly under the sessions root: sessions (`s-MMDD-HHMMSS[-n]`) and review clones (`r-<repo>-<n>`), real directories, never symlinks. The mate, dotfiles and any checkout of your own there are never touched. A clone whose `@` stack is merged still keeps any other local commit (`unpushed work`); a live session's clone goes through the same unpushed and untracked checks. Reap also removes the clones that no live session record points to (the session is done or reaped, or its record is gone) once they are untouched for 7 days, by the same rule, at most once a day; a clone kept for unpushed work goes once the work is pushed. `jw reap --dry-run` snapshots and fetches, prints `would remove ...` for what either pass would remove, and stops, removes and writes nothing.
 
-Reap also stops detached sessions idle (or stuck on a permission prompt, which holds up later events) for hours, but keeps their clones: they come back by resuming. Mates and live headless workers are never stopped or pruned between turns, so a worker's clone outlives its idle periods. Session records untouched for a week are deleted with their results and queue.
+A released worker (taken or discarded, or whose supervisor record is missing, done or reaped) is the exception to all of this: it is never kept as a live session, and its clone is removed whole, with no fetch and no unpushed or untracked check, because its work either lives in the supervisor's clone now or was dropped on purpose. Only a process running in the clone keeps it (`kept ...: in use`), and the record is then marked reaped. A worker that is not released is skipped quietly. Reap, prune and poll never run jj or git in a worker's clone, not even to look at it: the clone is only ever removed.
+
+Reap also stops detached sessions idle (or stuck on a permission prompt, which holds up later events) for hours, but keeps their clones: they come back by resuming. Mates and live headless sessions are never stopped or pruned between turns, so a worker's clone outlives its idle periods. Session records untouched for a week are deleted with their results and queue.
 
 ## Invariants
 
 - Everything starts through jw; there is no other launcher.
-- Sessions run in bypass mode unless started with the opt-out; then a headless turn denies what needs a prompt and reports it.
+- Workers run in bypass mode unless started with the opt-out; then a headless turn denies what needs a prompt and reports it. Coordinators run in `dontAsk` mode and never in the dev shell.
+- Take never runs jj or git in a worker's clone: it reads it through `git upload-pack` only. The worker's runner does read its `@` with jj on the worker's side; that is a gap a sandbox must close.
 - jw never deletes work it cannot account for: reap and prune ask jj. What jj cannot read is kept, unless a person confirms its deletion in an interactive prune.
 - A name is reserved by creating its empty directory under the naming lock; the clone runs outside the lock and its directory is removed on failure or timeout (the clone's whole process group is killed). If jw itself is killed mid-clone, the reserved directory stays behind (empty or partial); `jw agent` skips that name, and it is left for you to delete.
 - One mechanism per concern: one record for status, one result path for turn ends and deaths, one wake path for supervisors.
