@@ -36,7 +36,7 @@ in {
       (pkgs.claude.extend {
         projectsDir = projects;
         knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
-        mateTokenFile = config.secrets.claude_code_oauth_token.path;
+        headlessTokenFile = config.secrets.claude_code_oauth_token.path;
         settings.env.TM_FILE = agentTasks;
       })
       pkgs.agent-task
