@@ -382,6 +382,48 @@ fn failed_image_upload_leaves_link_and_warns() {
     );
 }
 
+#[test]
+fn image_links_in_code_are_left_alone() {
+    let e = Env::new(Forge::GitLab);
+    e.write(".gitignore", "shot.png\n");
+    e.write("shot.png", "png\n");
+    let body = "feat: pic\n\nUse `![alt](shot.png)` or ``![a](shot.png)``.\n\n```\n![shot](shot.png)\n```\n\n~~~~md\n![shot](shot.png)\n~~~~";
+    e.add_change("p.txt", body);
+
+    let out = e.upload(&[]);
+
+    out.ok();
+    assert_eq!(e.mr_count(), 1);
+    assert!(
+        !e.calls()
+            .iter()
+            .any(|c| matches!(Env::args(c), [u, ..] if u == "upload")),
+        "upload called: {:?}",
+        e.calls()
+    );
+    assert!(desc(&e.mr(1)).contains("`![alt](shot.png)`"));
+    assert!(desc(&e.mr(1)).contains("```\n![shot](shot.png)\n```"));
+}
+
+#[test]
+fn image_link_after_code_is_uploaded() {
+    let e = Env::new(Forge::GitLab);
+    e.write(".gitignore", "shot.png\n");
+    e.write("shot.png", "png\n");
+    e.add_change(
+        "p.txt",
+        "feat: pic\n\n```\ncode\n```\n\n`x` ![shot](shot.png)",
+    );
+
+    e.upload(&[]).ok();
+
+    let body = desc(&e.mr(1)).to_string();
+    assert!(
+        body.contains("![shot](/uploads/"),
+        "link not rewritten: {body}"
+    );
+}
+
 fn pr_create_calls(e: &Env) -> Vec<Vec<String>> {
     e.calls()
         .into_iter()
