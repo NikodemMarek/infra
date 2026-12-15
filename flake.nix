@@ -82,7 +82,7 @@
     inherit lib;
 
     nixosModules = import ./modules/host;
-    homeManagerModules = import ./modules/home;
+    homeModules = import ./modules/home;
 
     overlays = allOverlays;
     packages =
