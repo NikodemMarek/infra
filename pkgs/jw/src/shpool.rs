@@ -1,6 +1,11 @@
 use std::collections::HashMap;
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use crate::cmd::output_timeout;
+
+const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Shpool;
 
@@ -11,13 +16,19 @@ impl Shpool {
         cmd
     }
 
+    fn run(&self, cmd: &mut Command) -> Result<Output, String> {
+        output_timeout(cmd, None, TIMEOUT)
+            .map_err(|e| format!("shpool: {e}"))?
+            .ok_or_else(|| {
+                format!(
+                    "shpool not responding after {}s; restart shpool.service",
+                    TIMEOUT.as_secs()
+                )
+            })
+    }
+
     pub fn list(&self) -> Result<HashMap<String, String>, String> {
-        let out = self
-            .command(&["list"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit())
-            .output()
-            .map_err(|e| format!("shpool: {e}"))?;
+        let out = self.run(self.command(&["list"]).stderr(Stdio::inherit()))?;
         if !out.status.success() {
             return Err("shpool list failed (is shpool.socket running?)".to_string());
         }
@@ -33,13 +44,10 @@ impl Shpool {
     }
 
     pub fn kill(&self, name: &str) -> Result<bool, String> {
-        let status = self
-            .command(&["kill", name])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()
-            .map_err(|e| format!("shpool: {e}"))?;
-        Ok(status.success())
+        Ok(self
+            .run(&mut self.command(&["kill", name]))?
+            .status
+            .success())
     }
 
     pub fn start(
@@ -55,11 +63,7 @@ impl Shpool {
             args.extend(["--ttl", ttl]);
         }
         args.extend(["-d", dir, "-c", script.as_str(), name]);
-        let status = self
-            .command(&args)
-            .status()
-            .map_err(|e| format!("shpool: {e}"))?;
-        Ok(status.success())
+        Ok(self.run(&mut self.command(&args))?.status.success())
     }
 
     pub fn attach(&self, name: &str) -> String {
