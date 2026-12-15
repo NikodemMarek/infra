@@ -4,10 +4,13 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::ask;
 
 pub const MAX_HTML: u64 = 2_097_152;
 const MAX_TITLE_CHARS: usize = 200;
@@ -27,6 +30,8 @@ pub fn origin() -> String {
 
 pub struct Store {
     pub root: PathBuf,
+    generation: Mutex<u64>,
+    changed: Condvar,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +42,12 @@ pub struct Meta {
     pub token: String,
     pub revision: u64,
     pub updated: u64,
+}
+
+impl Meta {
+    fn is_for(&self, session: &str, path: &str) -> bool {
+        self.session == session && self.path == path
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -56,7 +67,38 @@ pub struct Requested {
 
 impl Store {
     pub fn new(root: PathBuf) -> Store {
-        Store { root }
+        Store {
+            root,
+            generation: Mutex::new(0),
+            changed: Condvar::new(),
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        *self
+            .generation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn wait_change(&self, seen: u64, timeout: Duration) -> (u64, bool) {
+        let guard = self
+            .generation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (guard, result) = self
+            .changed
+            .wait_timeout_while(guard, timeout, |generation| *generation == seen)
+            .unwrap_or_else(PoisonError::into_inner);
+        (*guard, result.timed_out())
+    }
+
+    fn notify_change(&self) {
+        *self
+            .generation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += 1;
+        self.changed.notify_all();
     }
 
     pub fn from_env() -> Result<Store, String> {
@@ -78,11 +120,19 @@ impl Store {
         html: &[u8],
     ) -> Result<Requested, String> {
         let _lock = self.lock()?;
+        self.snapshot_locked(session, path, title, html)
+    }
+
+    /// The caller holds `lock()`.
+    pub fn snapshot_locked(
+        &self,
+        session: &str,
+        path: &str,
+        title: &str,
+        html: &[u8],
+    ) -> Result<Requested, String> {
         let reviews = self.reviews()?;
-        let (id, token, revision) = match reviews
-            .iter()
-            .find(|(_, m)| m.session == session && m.path == path)
-        {
+        let (id, token, revision) = match reviews.iter().find(|(_, m)| m.is_for(session, path)) {
             Some((id, m)) => (id.clone(), m.token.clone(), m.revision + 1),
             None => (random_hex(8)?, random_hex(16)?, 1),
         };
@@ -102,13 +152,14 @@ impl Store {
             revision,
             updated,
         };
-        let tmp = dir.join("meta.json.tmp");
         let json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
-        write_private(&tmp, &json)?;
-        let target = dir.join("meta.json");
-        fs::rename(&tmp, &target).map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+        write_atomic(&dir.join("meta.json"), &json)?;
+        self.notify_change();
         for (other, m) in &reviews {
-            if *other != id && m.updated < updated.saturating_sub(KEEP_SECS) {
+            if *other != id
+                && !ask::is_ask(&m.path)
+                && m.updated < updated.saturating_sub(KEEP_SECS)
+            {
                 let _ = fs::remove_dir_all(self.root.join(other));
             }
         }
@@ -164,8 +215,19 @@ impl Store {
         serde_json::from_slice(&data).ok()
     }
 
+    pub fn find(&self, session: &str, path: &str) -> Result<Option<(String, Meta)>, String> {
+        Ok(self
+            .reviews()?
+            .into_iter()
+            .find(|(_, m)| m.is_for(session, path)))
+    }
+
     pub fn feedback_path(&self, id: &str, n: u64) -> PathBuf {
         self.root.join(id).join(format!("feedback-r{n}.json"))
+    }
+
+    pub fn questions_path(&self, id: &str) -> PathBuf {
+        self.root.join(id).join("questions.json")
     }
 
     fn reviews(&self) -> Result<Vec<(String, Meta)>, String> {
@@ -248,6 +310,14 @@ pub fn write_private(path: &Path, data: &[u8]) -> Result<(), String> {
         .open(path)
         .and_then(|mut f| f.write_all(data))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    write_private(&tmp, data)?;
+    fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 pub fn event_pub<T: Serialize>(kind: &str, payload: &T) -> Result<(), String> {

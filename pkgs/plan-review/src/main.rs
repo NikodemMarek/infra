@@ -1,3 +1,4 @@
+mod ask;
 mod client;
 mod notice;
 mod render;
@@ -18,7 +19,7 @@ use store::Store;
     about = "plan-review: show an HTML plan to the user in the browser, collect their feedback and send it back to the session",
     long_about = "plan-review: show an HTML plan to the user in the browser, collect their feedback and send it back to the session.
 
-publish snapshots the file as the next revision of its review and asks the user to open it (event review.requested). The session is $AGENT_SESSION."
+publish snapshots the file as the next revision of its review and asks the user to open it (event review.requested). ask adds questions to the session's one standing questions page the same way. The session is $AGENT_SESSION."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -33,6 +34,26 @@ enum Command {
         file: PathBuf,
         #[arg(help = "title shown to the user")]
         title: String,
+    },
+    #[command(
+        about = "add questions to the session's questions page: JSON on stdin, prints the page URL and every open question with its id",
+        long_about = "add questions to the session's standing questions page. The page URL never changes. Prints the URL, then one line per open question (not only the new ones): <id> <question> [<option> / ... / free text].
+
+stdin: {\"questions\": [{\"question\": \"Merge !12 now?\", \"session\": \"s-1215-131042\", \"options\": [\"merge now\", \"wait\"], \"free_text\": true}]}
+
+question is required; session (optional) is the session the question is about; options come with the recommended one first; free_text adds a text box. A question needs an option or free_text. Asking an open question again replaces it. The user's answers reach the session like any review feedback, keyed <id> (or <id>.text for typed text); answered questions leave the page.
+
+--remove <id>... withdraws questions (e.g. answered elsewhere) and --list only prints the URL and the open questions; neither reads stdin."
+    )]
+    Ask {
+        #[arg(long, num_args = 1.., value_name = "ID", help = "withdraw these questions instead of asking")]
+        remove: Vec<String>,
+        #[arg(
+            long,
+            conflicts_with = "remove",
+            help = "print the open questions instead of asking"
+        )]
+        list: bool,
     },
     #[command(
         about = "turn a review.requested event on stdin into a desktop notification that opens the review (used by the event handler)"
@@ -63,20 +84,23 @@ fn main() {
     }
 }
 
-fn read_event() -> Result<String, String> {
-    let mut event = String::new();
+fn read_stdin() -> Result<String, String> {
+    let mut input = String::new();
     std::io::stdin()
-        .read_to_string(&mut event)
+        .read_to_string(&mut input)
         .map_err(|e| format!("reading stdin: {e}"))?;
-    Ok(event)
+    Ok(input)
 }
 
 fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Publish { file, title } => client::publish(&file, &title),
-        Command::Intake => client::intake(&read_event()?),
+        Command::Ask { list: true, .. } => client::open(),
+        Command::Ask { remove, .. } if remove.is_empty() => client::ask(&read_stdin()?),
+        Command::Ask { remove, .. } => client::remove(&remove),
+        Command::Intake => client::intake(&read_stdin()?),
         Command::Notice => {
-            if let Some(line) = notice::notice(&read_event()?)? {
+            if let Some(line) = notice::notice(&read_stdin()?)? {
                 println!("{line}");
             }
             Ok(())

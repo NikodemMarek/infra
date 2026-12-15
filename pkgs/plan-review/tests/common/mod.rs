@@ -179,6 +179,37 @@ impl Env {
         )
     }
 
+    pub fn ask_as(&self, session: &str, stdin: &str) -> Out {
+        self.run(&self.work, &[("AGENT_SESSION", session)], stdin, &["ask"])
+    }
+
+    pub fn ask(&self, stdin: &str) -> Out {
+        self.ask_as("sess-1", stdin)
+    }
+
+    pub fn ask_remove_as(&self, session: &str, ids: &[&str]) -> Out {
+        let mut args = vec!["ask", "--remove"];
+        args.extend_from_slice(ids);
+        self.run(&self.work, &[("AGENT_SESSION", session)], "", &args)
+    }
+
+    pub fn ask_list_as(&self, session: &str) -> Out {
+        self.run(
+            &self.work,
+            &[("AGENT_SESSION", session)],
+            "",
+            &["ask", "--list"],
+        )
+    }
+
+    pub fn ask_list(&self) -> Out {
+        self.ask_list_as("sess-1")
+    }
+
+    pub fn ask_remove(&self, ids: &[&str]) -> Out {
+        self.ask_remove_as("sess-1", ids)
+    }
+
     pub fn publish(&self, file: &str, title: &str) -> Out {
         self.publish_as("sess-1", file, title)
     }

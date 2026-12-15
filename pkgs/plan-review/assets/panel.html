@@ -122,8 +122,11 @@ summary { cursor: pointer; color: var(--muted); }
   const KEY = /^[A-Za-z0-9_.-]{1,100}$/;
   const notes = [];
   const answers = new Map();
+  const labels = new Map();
+  const asked = review.path.startsWith("ask:");
   let mode = "annotate";
   let sent = review.sent;
+  let questions = null;
 
   const text = (value) => String(value ?? "");
   const make = (tag, content, className) => {
@@ -143,8 +146,12 @@ summary { cursor: pointer; color: var(--muted); }
     statusEl.className = error ? "error" : "";
   };
 
+  const renderMeta = () => {
+    document.getElementById("meta").textContent = `${review.session} · ${asked ? "questions" : review.path} · r${review.revision}`;
+  };
+
   document.getElementById("title").textContent = review.title;
-  document.getElementById("meta").textContent = `${review.session} · ${review.path} · r${review.revision}`;
+  renderMeta();
 
   if (review.previous) {
     const previous = review.previous;
@@ -192,7 +199,8 @@ summary { cursor: pointer; color: var(--muted); }
     answersEl.replaceChildren();
     if (!answers.size) answersEl.append(make("div", "None.", "empty"));
     for (const [key, value] of answers) {
-      answersEl.append(make("dt", key), make("dd", value || "(empty)"));
+      const label = labels.get(key);
+      answersEl.append(make("dt", label ? `${key} (${label})` : key), make("dd", value || "(empty)"));
     }
   }
 
@@ -207,8 +215,13 @@ summary { cursor: pointer; color: var(--muted); }
   function renderSent() {
     sendEl.disabled = sent;
     messageEl.disabled = sent;
-    messageEl.placeholder = sent ? "This revision was sent, waiting for a new revision." : "";
-    if (sent) setStatus("Sent, waiting for a new revision");
+    const done = "Sent, waiting for a new revision";
+    messageEl.placeholder = sent ? done : "";
+    if (sent) setStatus(done);
+  }
+
+  function postQuestions() {
+    if (questions) frame.contentWindow.postMessage(questions, "*");
   }
 
   window.addEventListener("message", (e) => {
@@ -216,6 +229,7 @@ summary { cursor: pointer; color: var(--muted); }
     if (e.source !== frame.contentWindow || !data || typeof data !== "object") return;
     if (data.type === "ready") {
       setMode(mode);
+      postQuestions();
     } else if (data.type === "note" && !sent) {
       const cell = data.cell && typeof data.cell === "object"
         ? { table: text(data.cell.table), row: text(data.cell.row), col: text(data.cell.col) }
@@ -224,6 +238,7 @@ summary { cursor: pointer; color: var(--muted); }
       renderNotes();
     } else if (data.type === "answer" && KEY.test(text(data.key))) {
       answers.set(text(data.key), text(data.value));
+      labels.set(text(data.key), text(data.label));
       renderAnswers();
     }
   });
@@ -236,17 +251,37 @@ summary { cursor: pointer; color: var(--muted); }
       setStatus("Every note needs a text.", true);
       return;
     }
+    const chosen = new Map([...answers].filter(([, value]) => !asked || value.trim()));
     sendEl.disabled = true;
     setStatus("Sending...");
     try {
       const res = await fetch(`/r/${review.id}/${review.revision}/submit?t=${encodeURIComponent(review.token)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes, answers: Object.fromEntries(answers), message: messageEl.value }),
+        body: JSON.stringify({
+          notes,
+          answers: Object.fromEntries(chosen),
+          labels: Object.fromEntries([...labels].filter(([key, label]) => label && chosen.has(key))),
+          message: messageEl.value,
+        }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || `HTTP ${res.status}`);
+      }
+      if (asked) {
+        for (const [key, value] of chosen) {
+          if (answers.get(key) !== value) continue;
+          answers.delete(key);
+          labels.delete(key);
+        }
+        notes.length = 0;
+        messageEl.value = "";
+        sendEl.disabled = false;
+        renderNotes();
+        renderAnswers();
+        setStatus("Sent.");
+        return;
       }
       sent = true;
       renderNotes();
@@ -256,6 +291,51 @@ summary { cursor: pointer; color: var(--muted); }
       setStatus(`Not sent: ${err.message}`, true);
     }
   });
+
+  if (asked) {
+    const eventsUrl = `/r/${review.id}/events?t=${encodeURIComponent(review.token)}`;
+    const liveOff = "Live updates off: reload";
+    let cardHtml = new Map();
+    let events = null;
+
+    const onQuestions = (e) => {
+      const { revision, cards } = JSON.parse(e.data);
+      const previous = cardHtml;
+      cardHtml = new Map(cards.map((card) => [card.id, card.html]));
+      const stale = (key) => {
+        const id = key.replace(/\.text$/, "");
+        return !cardHtml.has(id) || (previous.has(id) && previous.get(id) !== cardHtml.get(id));
+      };
+      review.revision = revision;
+      renderMeta();
+      for (const map of [answers, labels]) {
+        for (const key of [...map.keys()].filter(stale)) map.delete(key);
+      }
+      renderAnswers();
+      if (statusEl.textContent === liveOff) setStatus("");
+      questions = { type: "questions", cards };
+      postQuestions();
+    };
+
+    const connect = () => {
+      if (events) return;
+      events = new EventSource(eventsUrl);
+      events.addEventListener("questions", onQuestions);
+      events.addEventListener("error", () => {
+        if (events && events.readyState === EventSource.CLOSED) setStatus(liveOff, true);
+      });
+    };
+    const disconnect = () => {
+      if (events) events.close();
+      events = null;
+    };
+    const follow = () => (document.visibilityState === "visible" ? connect() : disconnect());
+
+    document.addEventListener("visibilitychange", follow);
+    window.addEventListener("pagehide", disconnect);
+    window.addEventListener("pageshow", follow);
+    follow();
+  }
 
   renderNotes();
   renderAnswers();

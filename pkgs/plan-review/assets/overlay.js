@@ -93,7 +93,9 @@
 
   function answer(key) {
     const els = controls(key);
-    if (els.length) post({ type: "answer", key, value: valueOf(els) });
+    if (!els.length) return;
+    const label = els[0].closest("[data-label]")?.dataset.label ?? "";
+    post({ type: "answer", key, value: valueOf(els), label: clip(label) });
   }
 
   for (const type of ["input", "change"]) {

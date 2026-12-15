@@ -1484,3 +1484,626 @@ fn artifact_overlay_posts_to_the_configured_origin() {
         "hardcoded origin left: {resp}"
     );
 }
+
+const ASK_IN: &str = r#"{"questions": [
+  {"question": "Merge !12 now?", "session": "s-1215-131042",
+   "options": ["merge now", "wait for review"], "free_text": true},
+  {"question": "Free only?", "free_text": true},
+  {"question": "Pick", "options": ["a", "b"]}
+]}"#;
+
+fn fnv_id(text: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in text.trim().bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{:08x}", h >> 32)
+}
+
+fn ask_ok(e: &Env, stdin: &str) -> String {
+    let o = e.ask(stdin);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stderr, "");
+    o.stdout
+}
+
+fn assert_ask_rejected(stdin: &str) {
+    let e = Env::new();
+    let o = e.ask(stdin);
+    assert_eq!(o.code, 1, "input {stdin:?}: {}", o.stdout);
+    assert!(o.stderr.starts_with("plan-review: "), "{}", o.stderr);
+    assert_eq!(o.stdout, "", "input {stdin:?}");
+    assert_no_side_effects(&e);
+}
+
+fn ask_html(e: &Env) -> String {
+    let id = e.ids()[0].clone();
+    let rev = e.meta(&id)["revision"].as_u64().unwrap();
+    fs::read_to_string(e.root().join(&id).join(format!("r{rev}.html"))).unwrap()
+}
+
+fn requested_count(e: &Env) -> usize {
+    e.log("event-pub.log").matches("review.requested").count()
+}
+
+fn http_post_submit(e: &Env, path: &str, body: &str) -> String {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(&e.addr).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        s,
+        "POST {path} HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        e.addr,
+        e.origin(),
+        body.len()
+    )
+    .unwrap();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).unwrap();
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+#[test]
+fn ask_prints_url_then_id_and_question_lines() {
+    let e = Env::new();
+    let out = ask_ok(&e, ASK_IN);
+    let ids = e.ids();
+    assert_eq!(ids.len(), 1);
+    let id = &ids[0];
+    let m = e.meta(id);
+    let token = m["token"].as_str().unwrap();
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            format!("{}{id}?t={token}", url_prefix(&e)).as_str(),
+            format!(
+                "s-1215-131042.{} Merge !12 now? [merge now / wait for review / free text]",
+                fnv_id("Merge !12 now?")
+            )
+            .as_str(),
+            format!("{} Free only? [free text]", fnv_id("Free only?")).as_str(),
+            format!("{} Pick [a / b]", fnv_id("Pick")).as_str(),
+        ]
+    );
+    assert!(out.ends_with('\n'));
+    assert_eq!(m["revision"], 1);
+    assert_eq!(m["title"], "Open questions");
+    assert_eq!(m["session"], "sess-1");
+    assert_eq!(m["path"], "ask:questions.html");
+    let list = e.list().stdout;
+    assert_eq!(list.lines().count(), 1);
+    assert_eq!(
+        list.lines().next().unwrap().split('\t').next().unwrap(),
+        lines[0]
+    );
+    assert_eq!(requested_count(&e), 1);
+}
+
+#[test]
+fn ask_url_is_stable_across_calls_and_pages_accumulate() {
+    let e = Env::new();
+    let a = ask_ok(
+        &e,
+        r#"{"questions":[{"question":"One?","free_text":true}]}"#,
+    );
+    let b = ask_ok(
+        &e,
+        r#"{"questions":[{"question":"Two?","free_text":true}]}"#,
+    );
+    assert_eq!(a.lines().next(), b.lines().next());
+    assert_eq!(
+        b.lines().skip(1).collect::<Vec<_>>(),
+        vec![
+            format!("{} One? [free text]", fnv_id("One?")).as_str(),
+            format!("{} Two? [free text]", fnv_id("Two?")).as_str(),
+        ],
+        "every open question is printed, not only the input ones"
+    );
+    assert_eq!(e.ids().len(), 1);
+    assert_eq!(e.meta(&e.ids()[0])["revision"], 2);
+    let html = ask_html(&e);
+    assert!(html.contains("data-label=\"One?\""), "{html}");
+    assert!(html.contains("data-label=\"Two?\""), "{html}");
+    assert_eq!(requested_count(&e), 2);
+}
+
+#[test]
+fn ask_other_session_gets_its_own_page() {
+    let e = Env::new();
+    let a = ask_ok(&e, ASK_IN);
+    let o = e.ask_as("sess-2", ASK_IN);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_ne!(a.lines().next(), o.stdout.lines().next());
+    assert_eq!(e.ids().len(), 2);
+}
+
+#[test]
+fn ask_same_text_has_the_same_id_and_replaces_in_place() {
+    let e = Env::new();
+    let a = ask_ok(
+        &e,
+        r#"{"questions":[{"question":"Same?","options":["old"]}]}"#,
+    );
+    let b = ask_ok(
+        &e,
+        r#"{"questions":[{"question":" Same? ","options":["new"]}]}"#,
+    );
+    assert_eq!(
+        a.lines().nth(1).unwrap(),
+        format!("{} Same? [old]", fnv_id("Same?"))
+    );
+    assert_eq!(
+        b.lines().nth(1).unwrap(),
+        format!("{} Same? [new]", fnv_id("Same?"))
+    );
+    assert!(a
+        .lines()
+        .nth(1)
+        .unwrap()
+        .starts_with(&format!("{} ", fnv_id("Same?"))));
+    let html = ask_html(&e);
+    assert!(html.contains("value=\"new\""), "{html}");
+    assert!(!html.contains("value=\"old\""), "{html}");
+    assert_eq!(html.matches("class=\"card\"").count(), 1, "{html}");
+    assert_eq!(requested_count(&e), 1, "replacing is not a new request");
+}
+
+#[test]
+fn ask_requests_review_only_for_new_ids() {
+    let e = Env::new();
+    ask_ok(&e, r#"{"questions":[{"question":"A?","free_text":true}]}"#);
+    ask_ok(&e, r#"{"questions":[{"question":"A?","free_text":true}]}"#);
+    assert_eq!(requested_count(&e), 1);
+    ask_ok(&e, r#"{"questions":[{"question":"B?","free_text":true}]}"#);
+    assert_eq!(requested_count(&e), 2);
+}
+
+#[test]
+fn ask_remove_withdraws_and_prints_the_url_and_the_remaining_questions() {
+    let e = Env::new();
+    let out = ask_ok(&e, ASK_IN);
+    let url = out.lines().next().unwrap().to_string();
+    let first = out
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string();
+    let o = e.ask_remove(&[&first, "unknown.00000000"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stderr, "");
+    assert_eq!(
+        o.stdout,
+        format!(
+            "{url}\n{} Free only? [free text]\n{} Pick [a / b]\n",
+            fnv_id("Free only?"),
+            fnv_id("Pick")
+        )
+    );
+    let html = ask_html(&e);
+    assert!(!html.contains(&format!("id=\"{first}\"")), "{html}");
+    assert!(!html.contains("data-label=\"Merge !12 now?\""), "{html}");
+    assert!(html.contains("data-label=\"Pick\""), "{html}");
+    assert_eq!(requested_count(&e), 1, "remove is not a request");
+}
+
+#[test]
+fn ask_remove_of_unknown_ids_only_succeeds() {
+    let e = Env::new();
+    let o = e.ask_remove(&["nope.00000000"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stdout.lines().count(), 1, "{}", o.stdout);
+    assert!(o.stdout.starts_with(&url_prefix(&e)), "{}", o.stdout);
+}
+
+#[test]
+fn ask_page_shows_no_open_questions_when_all_are_removed() {
+    let e = Env::new();
+    let out = ask_ok(&e, r#"{"questions":[{"question":"A?","free_text":true}]}"#);
+    let id = out
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string();
+    let o = e.ask_remove(&[&id]);
+    assert_eq!(o.code, 0);
+    assert_eq!(o.stdout.lines().count(), 1, "{}", o.stdout);
+    let html = ask_html(&e);
+    assert!(html.contains("No open questions."), "{html}");
+    assert!(!html.contains("class=\"card\""), "{html}");
+}
+
+#[test]
+fn ask_answers_over_http_leave_the_page_and_stay_accepted_on_old_revisions() {
+    let e = Env::new();
+    let out = ask_ok(
+        &e,
+        r#"{"questions":[{"question":"A?","options":["x"]},{"question":"B?","options":["y"]}]}"#,
+    );
+    let id = e.ids()[0].clone();
+    let token = e.meta(&id)["token"].as_str().unwrap().to_string();
+    let a = out
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string();
+    let b = out
+        .lines()
+        .nth(2)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let body = json!({"notes": [], "message": "", "answers": {a.clone(): "x"}}).to_string();
+    let r = http_post_submit(&e, &format!("/r/{id}/1/submit?t={token}"), &body);
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    assert!(e.root().join(&id).join("feedback-r1.json").exists());
+    assert_eq!(e.meta(&id)["revision"], 2);
+    assert!(e.log("event-pub.log").contains("review.submitted"));
+    assert_eq!(requested_count(&e), 1);
+    let html = ask_html(&e);
+    assert!(!html.contains(&format!("id=\"{a}\"")), "{html}");
+    assert!(html.contains(&format!("id=\"{b}\"")), "{html}");
+
+    let r = http_post_submit(&e, &format!("/r/{id}/1/submit?t={token}"), &body);
+    assert!(r.starts_with("HTTP/1.1 409"), "{r}");
+    assert!(r.contains("these questions are already answered"), "{r}");
+}
+
+#[test]
+fn ask_page_content() {
+    let e = Env::new();
+    ask_ok(&e, ASK_IN);
+    let html = ask_html(&e);
+    let q1 = format!("s-1215-131042.{}", fnv_id("Merge !12 now?"));
+    let q2 = fnv_id("Free only?");
+    let q3 = fnv_id("Pick");
+    assert!(html.contains("Open questions"), "{html}");
+    for key in [&q1, &q3] {
+        assert!(html.contains(&format!("data-question=\"{key}\"")), "{key}");
+    }
+    for key in [&q1, &q2] {
+        assert!(
+            html.contains(&format!("data-question=\"{key}.text\"")),
+            "{key}"
+        );
+    }
+    assert!(!html.contains(&format!("{q3}.text")));
+    for v in ["merge now", "wait for review", "a", "b"] {
+        assert!(html.contains(&format!("value=\"{v}\"")), "{v}");
+    }
+    assert!(html.contains(&format!("name=\"{q1}\"")));
+    for q in ["Merge !12 now?", "Free only?", "Pick"] {
+        assert!(html.contains(&format!("data-label=\"{q}\"")), "{q}");
+    }
+    for id in [&q1, &q2, &q3] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id}");
+    }
+    assert_eq!(html.matches("class=\"card\"").count(), 3);
+    assert_eq!(html.matches("<textarea").count(), 2);
+    assert_eq!(html.matches("class=\"rec\"").count(), 2);
+    assert!(!html.contains(" checked"));
+}
+
+#[test]
+fn ask_first_option_is_recommended() {
+    let e = Env::new();
+    ask_ok(
+        &e,
+        r#"{"questions":[{"question":"Q","options":["first","second"]}]}"#,
+    );
+    let html = ask_html(&e);
+    let first = html.find("value=\"first\"").unwrap();
+    let second = html.find("value=\"second\"").unwrap();
+    let rec = html.find("class=\"rec\"").unwrap();
+    assert!(first < rec && rec < second, "{html}");
+}
+
+#[test]
+fn ask_escapes_user_text() {
+    let e = Env::new();
+    ask_ok(
+        &e,
+        r#"{"questions":[{"question":"<script>alert(1)</script> & \"q\"","options":["<i>x</i>","it's"]}]}"#,
+    );
+    let html = ask_html(&e);
+    assert!(!html.contains("<script>alert"), "{html}");
+    assert!(!html.contains("<i>x</i>"));
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(html.contains("&lt;i&gt;x&lt;/i&gt;"));
+    assert!(html.contains("&quot;q&quot;"), "{html}");
+    assert!(html.contains("value=\"it&#39;s\""), "{html}");
+}
+
+#[test]
+fn ask_validation_errors() {
+    for stdin in [
+        r#"{"questions": []}"#,
+        r#"{}"#,
+        r#"{"questions":[{"question":""},{"question":"ok","free_text":true}]}"#,
+        r#"{"questions":[{"question":"   ","free_text":true}]}"#,
+        r#"{"questions":[{"question":"Q"}]}"#,
+        r#"{"questions":[{"question":"Q","options":[]}]}"#,
+        r#"{"questions":[{"question":"Q","options":[""]}]}"#,
+        r#"{"questions":[{"question":"Q","free_text":false}]}"#,
+        r#"{"questions":[{"question":"Q","free_text":true,"extra":1}]}"#,
+        r#"{"questions":[{"question":"Q","free_text":true}],"extra":1}"#,
+        r#"{"questions":[{"question":"Q","free_text":true,"session":"bad name"}]}"#,
+        r#"{"questions":[{"question":"Q","free_text":true,"session":""}]}"#,
+        r#"{"questions":[{"question":"Q","free_text":true,"session":"a/b"}]}"#,
+        r#"{"questions":[{"question":"Q","free_text":true,"session":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#,
+        r#"{"questions":[{"question":"Q","free_text":true}"#,
+        "not json",
+        "",
+    ] {
+        assert_ask_rejected(stdin);
+    }
+}
+
+#[test]
+fn ask_list_prints_the_url_and_every_open_question_in_page_order() {
+    let e = Env::new();
+    let out = ask_ok(&e, ASK_IN);
+    let o = e.ask_list();
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stderr, "");
+    assert_eq!(o.stdout, out);
+}
+
+#[test]
+fn ask_list_without_a_page_creates_it_and_prints_only_the_url() {
+    let e = Env::new();
+    let o = e.ask_list();
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stderr, "");
+    assert_eq!(o.stdout.lines().count(), 1, "{}", o.stdout);
+    assert!(o.stdout.starts_with(&url_prefix(&e)), "{}", o.stdout);
+    assert_eq!(e.ids().len(), 1);
+    let html = ask_html(&e);
+    assert!(html.contains("No open questions."), "{html}");
+    assert_eq!(e.ask_list().stdout, o.stdout);
+}
+
+#[test]
+fn ask_list_makes_no_new_revision_and_no_event() {
+    let e = Env::new();
+    ask_ok(&e, ASK_IN);
+    let id = e.ids()[0].clone();
+    let before = e.meta(&id)["revision"].clone();
+    let requested = requested_count(&e);
+    e.ask_list();
+    e.ask_list();
+    assert_eq!(e.meta(&id)["revision"], before);
+    assert_eq!(requested_count(&e), requested);
+}
+
+#[test]
+fn ask_again_with_identical_questions_leaves_the_revision_unchanged() {
+    let e = Env::new();
+    let a = ask_ok(&e, ASK_IN);
+    let id = e.ids()[0].clone();
+    assert_eq!(e.meta(&id)["revision"], 1);
+    let b = ask_ok(&e, ASK_IN);
+    assert_eq!(a, b);
+    assert_eq!(e.meta(&id)["revision"], 1);
+    assert_eq!(requested_count(&e), 1);
+}
+
+#[test]
+fn ask_rejects_unset_or_invalid_session() {
+    let valid = r#"{"questions":[{"question":"Q","free_text":true}]}"#;
+    let e = Env::new();
+    let o = e.run(&e.work, &[], valid, &["ask"]);
+    assert_eq!(o.code, 1);
+    assert_eq!(o.stderr, SESSION_ERR);
+    assert_eq!(o.stdout, "");
+    let o = e.run(&e.work, &[], "", &["ask", "--remove", "abc"]);
+    assert_eq!(o.code, 1);
+    assert_eq!(o.stderr, SESSION_ERR);
+    let o = e.run(&e.work, &[], "", &["ask", "--list"]);
+    assert_eq!(o.code, 1);
+    assert_eq!(o.stderr, SESSION_ERR);
+    assert_no_side_effects(&e);
+    for s in ["", "-x", ".x", "a b", "a/b", "../x", "a\nb", "é", "a:b"] {
+        let o = e.ask_as(s, valid);
+        assert_eq!(o.code, 1, "session {s:?}");
+        assert_eq!(o.stderr, SESSION_ERR, "session {s:?}");
+        let o = e.ask_remove_as(s, &["abc"]);
+        assert_eq!(o.code, 1, "session {s:?}");
+        assert_eq!(o.stderr, SESSION_ERR, "session {s:?}");
+        let o = e.ask_list_as(s);
+        assert_eq!(o.code, 1, "session {s:?}");
+        assert_eq!(o.stderr, SESSION_ERR, "session {s:?}");
+        assert_no_side_effects(&e);
+    }
+}
+
+struct Sse {
+    reader: std::io::BufReader<std::net::TcpStream>,
+}
+
+impl Sse {
+    fn open(e: &Env, id: &str, token: &str) -> (String, Sse) {
+        use std::io::{BufRead, Write};
+        let mut s = std::net::TcpStream::connect(&e.addr).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            s,
+            "GET /r/{id}/events?t={token} HTTP/1.1\r\nHost: {}\r\nAccept: text/event-stream\r\n\r\n",
+            e.addr
+        )
+        .unwrap();
+        let mut reader = std::io::BufReader::new(s);
+        let mut head = String::new();
+        loop {
+            let mut l = String::new();
+            let n = reader.read_line(&mut l).expect("sse header read");
+            assert!(n > 0, "closed before headers end: {head}");
+            if l == "\r\n" || l == "\n" {
+                break;
+            }
+            head.push_str(&l);
+        }
+        (head, Sse { reader })
+    }
+
+    fn next(&mut self) -> Value {
+        use std::io::BufRead;
+        let mut name = String::new();
+        let mut data = String::new();
+        loop {
+            let mut l = String::new();
+            let n = self.reader.read_line(&mut l).expect("sse read (timeout?)");
+            assert!(n > 0, "stream closed");
+            let l = l.trim_end_matches(['\r', '\n']);
+            if l.is_empty() {
+                if name.is_empty() && data.is_empty() {
+                    continue;
+                }
+                assert_eq!(name, "questions");
+                return serde_json::from_str(&data).expect("event json");
+            }
+            if l.starts_with(':') {
+                continue;
+            }
+            if let Some(v) = l.strip_prefix("event:") {
+                name = v.trim().to_string();
+            } else if let Some(v) = l.strip_prefix("data:") {
+                data.push_str(v.trim_start());
+            }
+        }
+    }
+}
+
+fn card_ids(ev: &Value) -> Vec<String> {
+    ev["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn assert_cards_in_page(e: &Env, ev: &Value) {
+    let page = ask_html(e);
+    for c in ev["cards"].as_array().unwrap() {
+        let qid = c["id"].as_str().unwrap();
+        let html = c["html"].as_str().unwrap();
+        assert!(html.contains("class=\"card\""), "{html}");
+        assert!(html.contains(&format!("id=\"{qid}\"")), "{html}");
+        assert!(page.contains(html), "card {qid} not in page: {html}");
+    }
+}
+
+#[test]
+fn ask_events_stream_current_state_then_each_change() {
+    let e = Env::new();
+    let out = ask_ok(&e, ASK_IN);
+    let id = e.ids()[0].clone();
+    let token = e.meta(&id)["token"].as_str().unwrap().to_string();
+    let q1 = format!("s-1215-131042.{}", fnv_id("Merge !12 now?"));
+    let q2 = fnv_id("Free only?");
+    let q3 = fnv_id("Pick");
+    assert!(out.contains(&q1), "{out}");
+
+    let (head, mut sse) = Sse::open(&e, &id, &token);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let lower = head.to_ascii_lowercase();
+    assert!(lower.contains("content-type: text/event-stream"), "{head}");
+    assert!(lower.contains("cache-control: no-store"), "{head}");
+
+    let ev = sse.next();
+    assert_eq!(ev["revision"], json!(1));
+    assert_eq!(card_ids(&ev), vec![q1.clone(), q2.clone(), q3.clone()]);
+    assert_cards_in_page(&e, &ev);
+
+    let o = e.ask(r#"{"questions":[{"question":"Brand new?","options":["yes"]}]}"#);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let q4 = fnv_id("Brand new?");
+    let ev = sse.next();
+    assert_eq!(ev["revision"], json!(2));
+    assert_eq!(
+        card_ids(&ev),
+        vec![q1.clone(), q2.clone(), q3.clone(), q4.clone()]
+    );
+    assert_cards_in_page(&e, &ev);
+
+    let o = e.ask_remove(&[&q4]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let ev = sse.next();
+    assert_eq!(ev["revision"], json!(3));
+    assert_eq!(card_ids(&ev), vec![q1, q2, q3]);
+    assert!(!ev.to_string().contains(&q4), "{ev}");
+}
+
+#[test]
+fn ask_events_empty_list_without_open_questions() {
+    let e = Env::new();
+    ask_ok(&e, r#"{"questions":[{"question":"A?","free_text":true}]}"#);
+    let id = e.ids()[0].clone();
+    let token = e.meta(&id)["token"].as_str().unwrap().to_string();
+    let o = e.ask_remove(&[&fnv_id("A?")]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let (head, mut sse) = Sse::open(&e, &id, &token);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let ev = sse.next();
+    assert_eq!(ev["revision"], json!(2));
+    assert_eq!(ev["cards"], json!([]));
+}
+
+#[test]
+fn ask_events_answered_cards_leave_the_stream() {
+    let e = Env::new();
+    ask_ok(
+        &e,
+        r#"{"questions":[{"question":"A?","options":["x"]},{"question":"B?","options":["y"]}]}"#,
+    );
+    let id = e.ids()[0].clone();
+    let token = e.meta(&id)["token"].as_str().unwrap().to_string();
+    let (a, b) = (fnv_id("A?"), fnv_id("B?"));
+    let (_, mut sse) = Sse::open(&e, &id, &token);
+    assert_eq!(card_ids(&sse.next()), vec![a.clone(), b.clone()]);
+    let body = json!({"notes": [], "message": "", "answers": {a: "x"}}).to_string();
+    let r = http_post_submit(&e, &format!("/r/{id}/1/submit?t={token}"), &body);
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    let ev = sse.next();
+    assert_eq!(ev["revision"], json!(2));
+    assert_eq!(card_ids(&ev), vec![b]);
+}
+
+#[test]
+fn ask_events_and_latest_are_404_for_bad_requests() {
+    let e = Env::new();
+    ask_ok(&e, r#"{"questions":[{"question":"A?","free_text":true}]}"#);
+    let id = e.ids()[0].clone();
+    let token = e.meta(&id)["token"].as_str().unwrap().to_string();
+    e.write_plan("plan.html", "<html>v1</html>");
+    let o = e.publish_as("sess-2", "plan.html", "My plan");
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let plain = e.ids().into_iter().find(|i| *i != id).unwrap();
+    let ptoken = e.meta(&plain)["token"].as_str().unwrap().to_string();
+    for path in [
+        format!("/r/{id}/events?t=wrong"),
+        format!("/r/{id}/events"),
+        format!("/r/{}/events?t={token}", "f".repeat(16)),
+        format!("/r/{plain}/events?t={ptoken}"),
+        format!("/r/{id}/latest?t={token}"),
+    ] {
+        let r = http_get(&e.addr, &path);
+        assert!(r.starts_with("HTTP/1.1 404"), "{path}: {r}");
+    }
+}
