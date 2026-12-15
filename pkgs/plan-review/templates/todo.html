@@ -1,0 +1,5 @@
+<li class="line todo">
+{% if t.doing %}<span class="pill info">doing</span>{% endif %}
+<span class="clamp">{{ t.text }}</span>
+{% if let Some(due) = t.due %}<span class="meta nowrap">due {{ due }}</span>{% endif %}
+</li>

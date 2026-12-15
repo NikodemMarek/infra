@@ -1,8 +1,12 @@
-<div class="statusline"><span class="meta">{{ state }}</span>{% if stale %} <span class="pill bad">stale</span>{% endif %}</div>
+<div class="statusline"><span class="meta">{{ state }}</span>{% if stale %}<span class="pill bad">stale</span>{% endif %}
 {% if !errors.is_empty() %}
-<ul class="errors">
+<details id="feed-errors" class="errors">
+<summary><span class="pill bad">{{ errors.len() }} feed error{% if errors.len() != 1 %}s{% endif %}</span></summary>
+<ul>
 {% for e in errors %}
-<li><span class="pill bad">error</span> <strong>{{ e.source }}</strong> {{ e.message }}</li>
+<li><strong>{{ e.source }}</strong> {{ e.message }}</li>
 {% endfor %}
 </ul>
+</details>
 {% endif %}
+</div>

@@ -1,28 +1,53 @@
-<h2>Waiting for you</h2>
-{% if questions.is_empty() && plans.is_empty() %}
-<p class="empty">nothing is waiting</p>
+<h2>Act now</h2>
+{% if questions.is_empty() && plans.is_empty() && failing.is_empty() && ready.is_empty() && requests.is_empty() %}
+<p class="empty">nothing needs you</p>
 {% endif %}
 {% if !questions.is_empty() %}
-<h3>Questions</h3>
+<h3>Questions <span class="meta">{{ questions.len() }}</span></h3>
 <ul class="rows">
-{% for w in questions %}
-{% if let Some(texts) = w.questions %}
-<li><a href="/r/{{ w.id }}?t={{ w.token }}">{{ w.session }}</a> <span class="meta">{{ texts.len() }} open</span>
+{% for q in questions %}
+<li><a href="/r/{{ q.waiting.id }}?t={{ q.waiting.token }}">{{ q.waiting.session }}</a> <span class="meta">{{ q.texts.len() }} open</span>
 <ul class="asked">
-{% for text in texts %}
+{% for text in q.texts %}
 <li>{{ text }}</li>
 {% endfor %}
 </ul>
 </li>
-{% endif %}
 {% endfor %}
 </ul>
 {% endif %}
 {% if !plans.is_empty() %}
-<h3>Plan reviews</h3>
+<h3>Plan reviews <span class="meta">{{ plans.len() }}</span></h3>
 <ul class="rows">
 {% for w in plans %}
 <li><a href="/r/{{ w.id }}?t={{ w.token }}">{{ w.title }}</a> <span class="meta">{{ w.session }}</span></li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if !failing.is_empty() %}
+<h3>Failing <span class="meta">{{ failing.len() }}</span></h3>
+<ul class="rows">
+{% for mr in failing %}
+{% include "mr.html" %}
+{% endfor %}
+</ul>
+{% endif %}
+{% if !ready.is_empty() %}
+<h3>Ready to merge <span class="meta">{{ ready.len() }}</span></h3>
+<ul class="rows">
+{% for mr in ready %}
+{% include "mr.html" %}
+{% endfor %}
+</ul>
+{% endif %}
+{% if !requests.is_empty() %}
+<h3>Review requests <span class="meta">{{ requests.len() }}</span></h3>
+<ul class="rows">
+{% for r in requests %}
+<li class="line">{% if let Some(href) = r.href %}<a class="ref" href="{{ href }}">{{ r.label }}</a>{% else %}<span class="ref">{{ r.label }}</span>{% endif %}
+<span class="trunc" title="{{ r.title }}">{{ r.title }}</span>
+<span class="meta nowrap">by {{ r.author }}</span>{% if r.draft %}<span class="pill neutral">draft</span>{% endif %}
+</li>
 {% endfor %}
 </ul>
 {% endif %}
