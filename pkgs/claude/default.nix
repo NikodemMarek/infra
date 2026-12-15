@@ -26,7 +26,7 @@
   projectsDir ? "$HOME/projects",
   memoryDir ? "$HOME/.local/share/claude/memory",
   knowledgeFile ? null,
-  mateTokenFile ? "$HOME/.local/share/claude/mate-token",
+  headlessTokenFile ? "$HOME/.local/share/claude/headless-token",
 }: let
   mdEntries = dir: lib.filterAttrs (n: t: t == "regular" && lib.hasSuffix ".md" n) (builtins.readDir dir);
 
@@ -68,7 +68,7 @@
     "projectsDir"
     "memoryDir"
     "knowledgeFile"
-    "mateTokenFile"
+    "headlessTokenFile"
   ];
 
   build = lib.makeOverridable (
@@ -82,7 +82,7 @@
       projectsDir,
       memoryDir,
       knowledgeFile,
-      mateTokenFile,
+      headlessTokenFile,
     }: let
       prettyDataDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" dataDir) "claude: dataDir must start with $HOME/ (got ${dataDir})";
         "~" + lib.removePrefix "$HOME" dataDir;
@@ -300,15 +300,17 @@
         '';
       };
 
-      mateToken = writeShellScript "claude-mate-token" ''
-        if [ ! -s "${mateTokenFile}" ]; then
-          echo "claude-mate: no login token in ${mateTokenFile}; create it once with:" >&2
-          echo "  claude setup-token" >&2
-          echo "  install -m 600 /dev/stdin \"${mateTokenFile}\"   # paste the token, Enter, Ctrl-D" >&2
-          exit 1
+      headlessToken = writeShellScript "claude-headless-token" ''
+        if [ -n "''${AGENT_HEADLESS:-}" ]; then
+          if [ ! -s "${headlessTokenFile}" ]; then
+            echo "claude: no login token for headless runs in ${headlessTokenFile}; create it once with:" >&2
+            echo "  claude setup-token" >&2
+            echo "  install -m 600 /dev/stdin \"${headlessTokenFile}\"   # paste the token, Enter, Ctrl-D" >&2
+            exit 1
+          fi
+          CLAUDE_CODE_OAUTH_TOKEN="$(<"${headlessTokenFile}")"
+          export CLAUDE_CODE_OAUTH_TOKEN
         fi
-        CLAUDE_CODE_OAUTH_TOKEN="$(<"${mateTokenFile}")"
-        export CLAUDE_CODE_OAUTH_TOKEN
       '';
 
       workspace = writeShellScript "claude-workspace" ''
@@ -394,11 +396,11 @@
         nativeBuildInputs = [makeWrapper];
         postBuild = ''
           wrapProgram $out/bin/claude \
+            --run "source ${headlessToken}" \
             --run "source ${preamble}" \
             --run "source ${workspace}" \
             ${wrapperArgs}
           makeWrapper ${claude-code}/bin/claude $out/bin/claude-mate \
-            --run "source ${mateToken}" \
             --run "source ${matePreamble}" \
             --run "source ${workspace}" \
             ${wrapperArgs}
@@ -418,7 +420,7 @@
                 projectsDir = cfg.projectsDir or projectsDir;
                 memoryDir = cfg.memoryDir or memoryDir;
                 knowledgeFile = cfg.knowledgeFile or knowledgeFile;
-                mateTokenFile = cfg.mateTokenFile or mateTokenFile;
+                headlessTokenFile = cfg.headlessTokenFile or headlessTokenFile;
                 settings = deepMerge settings (cfg.settings or {});
                 agents = dropNulls (deepMerge agents (cfg.agents or {}));
                 skills = dropNulls (deepMerge skills (cfg.skills or {}));
@@ -451,5 +453,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir projectsDir memoryDir knowledgeFile mateTokenFile;
+    inherit extraPackages dataDir projectsDir memoryDir knowledgeFile headlessTokenFile;
   }
