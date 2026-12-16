@@ -83,6 +83,7 @@
       sessionsDir,
       knowledgeFile,
       headlessTokenFile,
+      claude-hooks,
     }: let
       prettyDataDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" dataDir) "claude: dataDir must start with $HOME/ (got ${dataDir})";
         "~" + lib.removePrefix "$HOME" dataDir;
@@ -357,8 +358,9 @@
         '';
 
         passthru = {
-          inherit config;
+          inherit config headlessTokenFile;
           inherit (claude-code) version;
+          knowledgeFile = resolvedKnowledgeFile;
 
           extend = cfg: let
             unknown = lib.subtractLists knownKeys (lib.attrNames cfg);
@@ -371,6 +373,7 @@
                 sessionsDir = cfg.sessionsDir or sessionsDir;
                 knowledgeFile = cfg.knowledgeFile or knowledgeFile;
                 headlessTokenFile = cfg.headlessTokenFile or headlessTokenFile;
+                inherit claude-hooks;
                 settings = deepMerge settings (cfg.settings or {});
                 agents = dropNulls (deepMerge agents (cfg.agents or {}));
                 skills = dropNulls (deepMerge skills (cfg.skills or {}));
@@ -403,5 +406,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir mateDataDir sessionsDir knowledgeFile headlessTokenFile;
+    inherit extraPackages dataDir mateDataDir sessionsDir knowledgeFile headlessTokenFile claude-hooks;
   }

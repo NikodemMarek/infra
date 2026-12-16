@@ -10,7 +10,20 @@
   bitwarden = "${generated}/bitwarden";
   gh = pkgs.gh.override {dataDir = "${generated}/gh";};
   glab = pkgs.glab.override {dataDir = "${generated}/glab";};
-  jw = pkgs.jw.override {sessionsRoot = sessions;};
+  claude = pkgs.claude.extend {
+    sessionsDir = sessions;
+    knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
+    headlessTokenFile = config.secrets.claude_code_oauth_token.path;
+    settings.env.TM_FILE = agentTasks;
+  };
+  sandbox = pkgs.agent-sandbox.override {
+    inherit claude;
+    podman = config.virtualisation.podman.package;
+  };
+  jw = pkgs.jw.override {
+    sessionsRoot = sessions;
+    inherit sandbox;
+  };
   agentTasks = "/home/nikodem/omniverse/agents/tasks.md";
 
   wake-geralt = pkgs.writeShellApplication {
@@ -34,12 +47,7 @@ in {
       pkgs.zellij
       wake-geralt
 
-      (pkgs.claude.extend {
-        sessionsDir = sessions;
-        knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
-        headlessTokenFile = config.secrets.claude_code_oauth_token.path;
-        settings.env.TM_FILE = agentTasks;
-      })
+      claude
       pkgs.agent-task
       pkgs.stay-awake
       pkgs.tm

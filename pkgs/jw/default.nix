@@ -12,6 +12,7 @@
   forge,
   event-bus,
   sessionsRoot ? "~/sessions",
+  sandbox ? null,
 }:
 assert lib.assertMsg (builtins.match "[~/][A-Za-z0-9._/-]*" sessionsRoot != null) "jw: sessionsRoot must be ~/... or an absolute path of [A-Za-z0-9._/-]";
   rustPlatform.buildRustPackage {
@@ -36,7 +37,7 @@ assert lib.assertMsg (builtins.match "[~/][A-Za-z0-9._/-]*" sessionsRoot != null
     postInstall = ''
       wrapProgram $out/bin/jw \
         --set JW_SESSIONS_ROOT '${sessionsRoot}' \
-        --suffix PATH : ${lib.makeBinPath [fzf shpool direnv coreutils forge event-bus]}
+        --suffix PATH : ${lib.makeBinPath [fzf shpool direnv coreutils forge event-bus]}${lib.optionalString (sandbox != null) " --set JW_SANDBOX ${lib.getExe sandbox}"}
       install -Dm644 ${./jw.fish} $out/share/fish/vendor_functions.d/jw.fish
       install -Dm644 ${./completions.fish} $out/share/fish/vendor_completions.d/jw.fish
       substituteInPlace $out/share/fish/vendor_completions.d/jw.fish \
