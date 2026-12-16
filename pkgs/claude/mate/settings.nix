@@ -18,7 +18,7 @@
 
     additionalDirectories = [
       "@sessionsDir@"
-      "@memoryDir@"
+      "@knowledgeDir@"
       "~/.local/state"
     ];
 
@@ -26,8 +26,8 @@
       "Read"
       "Glob"
       "Grep"
-      "Edit(@memoryDir@/**)"
-      "Write(@memoryDir@/**)"
+      "Edit(@knowledgeFile@)"
+      "Write(@knowledgeFile@)"
       "Edit(~/.local/state/mate/**)"
       "Write(~/.local/state/mate/**)"
 
