@@ -17,6 +17,7 @@ fn claude(
         session_id: None,
         name: name.map(str::to_string),
         messaging_socket: socket.map(str::to_string),
+        socket_root: None,
     }
 }
 
@@ -25,7 +26,7 @@ fn matches_registry_name() {
     let c = vec![claude(1, "/w/x", None, Some("fix"), Some("/s/1"))];
     assert_eq!(
         message_sessions(c, "fix"),
-        vec![(1, "fix".to_string(), "/s/1".to_string())]
+        vec![(1, "fix".to_string(), "/s/1".to_string(), None)]
     );
 }
 
@@ -38,8 +39,8 @@ fn matches_agent_and_labels_with_agent_when_name_empty_or_absent() {
     assert_eq!(
         message_sessions(c, "jw-1"),
         vec![
-            (1, "jw-1".to_string(), "/s/1".to_string()),
-            (2, "jw-1".to_string(), "/s/2".to_string()),
+            (1, "jw-1".to_string(), "/s/1".to_string(), None),
+            (2, "jw-1".to_string(), "/s/2".to_string(), None),
         ]
     );
 }
@@ -49,7 +50,7 @@ fn label_is_question_mark_without_name_or_agent() {
     let c = vec![claude(1, "/w/w1", None, None, Some("/s/1"))];
     assert_eq!(
         message_sessions(c, "w1"),
-        vec![(1, "?".to_string(), "/s/1".to_string())]
+        vec![(1, "?".to_string(), "/s/1".to_string(), None)]
     );
 }
 
@@ -58,7 +59,7 @@ fn registry_name_wins_over_agent_in_label() {
     let c = vec![claude(1, "/w/a", Some("jw-1"), Some("nm"), Some("/s/1"))];
     assert_eq!(
         message_sessions(c, "jw-1"),
-        vec![(1, "nm".to_string(), "/s/1".to_string())]
+        vec![(1, "nm".to_string(), "/s/1".to_string(), None)]
     );
 }
 
@@ -95,4 +96,60 @@ fn several_matches_all_returned() {
     ];
     let pids: Vec<u32> = message_sessions(c, "t").iter().map(|m| m.0).collect();
     assert_eq!(pids, vec![1, 2, 3]);
+}
+
+#[test]
+fn message_sessions_passes_socket_root_through() {
+    let mut c = claude(1, "/w/a", Some("t"), Some("n"), Some("/r/run/s"));
+    c.socket_root = Some(PathBuf::from("/r"));
+    assert_eq!(
+        message_sessions(vec![c], "t"),
+        vec![(
+            1,
+            "n".to_string(),
+            "/r/run/s".to_string(),
+            Some(PathBuf::from("/r"))
+        )]
+    );
+}
+
+fn msg_fixture(name: &str) -> PathBuf {
+    let dir = env::temp_dir().join(format!("jw-msg-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("root/run")).unwrap();
+    std::fs::create_dir_all(dir.join("outside")).unwrap();
+    dir
+}
+
+#[test]
+fn connect_with_root_reaches_socket_inside_run() {
+    let dir = msg_fixture("inside");
+    let socket = dir.join("root/run/s");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let root = dir.join("root");
+    assert!(connect(socket.to_str().unwrap(), Some(&root)).is_ok());
+    assert!(listener.accept().is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn connect_with_root_refuses_socket_outside_root() {
+    let dir = msg_fixture("notunder");
+    let socket = dir.join("outside/s");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let root = dir.join("root");
+    assert!(connect(socket.to_str().unwrap(), Some(&root)).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn connect_with_root_refuses_run_symlinked_outside() {
+    let dir = msg_fixture("runlink");
+    std::fs::remove_dir(dir.join("root/run")).unwrap();
+    std::os::unix::fs::symlink(dir.join("outside"), dir.join("root/run")).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(dir.join("outside/s")).unwrap();
+    let socket = dir.join("root/run/s");
+    let root = dir.join("root");
+    assert!(connect(socket.to_str().unwrap(), Some(&root)).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

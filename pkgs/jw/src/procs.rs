@@ -1,12 +1,23 @@
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::beneath::{read_beneath, read_dir_beneath};
+use crate::cmd::output_timeout;
 use crate::record::valid_name;
-use crate::workspace::realpath;
+use crate::workspace::{realpath, sessions_root};
+
+const STARTTIME_FIELD: usize = 19;
+const AGENT_STATE_DIR: &str = ".agent-state";
+const CONTAINER_PREFIX: &str = "jw-";
+const REGISTRY_REL: &str = "home/.local/share/claude/sessions";
+const REGISTRY_READ_CAP: u64 = 64 * 1024;
+const PODMAN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Claude {
     pub pid: u32,
@@ -18,6 +29,7 @@ pub struct Claude {
     pub session_id: Option<String>,
     pub name: Option<String>,
     pub messaging_socket: Option<String>,
+    pub socket_root: Option<PathBuf>,
 }
 
 pub fn home() -> String {
@@ -43,24 +55,27 @@ fn stat_fields(proc: &Path, pid: u32) -> Option<Vec<String>> {
     )
 }
 
-fn parse_claude(path: &Path, proc: &Path) -> Option<Claude> {
-    let entry: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+fn has_start(proc: &Path, pid: u32, start: &str) -> bool {
+    stat_fields(proc, pid)
+        .and_then(|fields| fields.into_iter().nth(STARTTIME_FIELD))
+        .is_some_and(|field| field == start)
+}
+
+fn parse_entry(data: &[u8]) -> Option<(Value, u32, String)> {
+    let entry: Value = serde_json::from_slice(data).ok()?;
     let pid = match entry.get("pid")? {
         Value::Number(n) => n.as_u64()?,
         Value::String(s) => s.trim().parse::<u64>().ok()?,
         _ => return None,
     };
     let pid = u32::try_from(pid).ok()?;
-    let start = entry.get("procStart")?.as_str()?;
-    if stat_fields(proc, pid)?.get(19).map(String::as_str) != Some(start) {
-        return None;
-    }
-    let dir = proc.join(pid.to_string());
-    let cwd = fs::read_link(dir.join("cwd")).ok()?;
-    let environ = fs::read(dir.join("environ")).ok()?;
-    let agent = agent_var(&environ);
+    let start = entry.get("procStart")?.as_str()?.to_string();
+    Some((entry, pid, start))
+}
+
+fn claude_from_entry(entry: &Value, pid: u32, cwd: &Path, agent: Option<String>) -> Claude {
     let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::to_string);
-    Some(Claude {
+    Claude {
         pid,
         cwd: cwd.to_string_lossy().into_owned(),
         agent,
@@ -70,14 +85,159 @@ fn parse_claude(path: &Path, proc: &Path) -> Option<Claude> {
         session_id: text("sessionId"),
         name: text("name"),
         messaging_socket: text("messagingSocketPath"),
+        socket_root: None,
+    }
+}
+
+fn parse_claude(path: &Path, proc: &Path) -> Option<Claude> {
+    let (entry, pid, start) = parse_entry(&fs::read(path).ok()?)?;
+    if !has_start(proc, pid, &start) {
+        return None;
+    }
+    let dir = proc.join(pid.to_string());
+    let cwd = fs::read_link(dir.join("cwd")).ok()?;
+    let environ = fs::read(dir.join("environ")).ok()?;
+    Some(claude_from_entry(&entry, pid, &cwd, agent_var(&environ)))
+}
+
+fn nspid_innermost(proc: &Path, pid: u32) -> Option<u32> {
+    let status = fs::read(proc.join(pid.to_string()).join("status")).ok()?;
+    let status = String::from_utf8_lossy(&status);
+    let fields: Vec<&str> = status
+        .lines()
+        .find_map(|line| line.strip_prefix("NSpid:"))?
+        .split_whitespace()
+        .collect();
+    match fields.as_slice() {
+        [_, .., last] => last.parse().ok(),
+        _ => None,
+    }
+}
+
+pub fn host_pid(proc: &Path, inner: u32, start: &str, pid_ns: &str) -> Option<u32> {
+    let mut found = fs::read_dir(proc)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|&pid| {
+            fs::read_link(proc.join(pid.to_string()).join("ns").join("pid"))
+                .is_ok_and(|ns| ns.to_str() == Some(pid_ns))
+                && nspid_innermost(proc, pid) == Some(inner)
+                && has_start(proc, pid, start)
+        });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+fn within_run(socket: &str, run: &Path) -> bool {
+    let socket = Path::new(socket);
+    socket.is_absolute()
+        && socket.starts_with(run)
+        && socket != run
+        && socket.components().all(|c| c != Component::ParentDir)
+}
+
+fn sandboxed_claude(
+    state: &Path,
+    session: &str,
+    proc: &Path,
+    pid_ns: &str,
+    file: &str,
+) -> Option<Claude> {
+    let rel = Path::new(REGISTRY_REL).join(file);
+    let data = read_beneath(state, &rel, REGISTRY_READ_CAP).ok()?;
+    let (entry, inner, start) = parse_entry(&data)?;
+    let pid = host_pid(proc, inner, &start, pid_ns)?;
+    let cwd = fs::read_link(proc.join(pid.to_string()).join("cwd")).ok()?;
+    let run = state.join("run");
+    let claude = claude_from_entry(&entry, pid, &cwd, Some(session.to_string()));
+    Some(Claude {
+        messaging_socket: claude
+            .messaging_socket
+            .filter(|socket| within_run(socket, &run)),
+        socket_root: Some(state.to_path_buf()),
+        ..claude
     })
 }
 
+pub fn load_sandboxed(state: &Path, session: &str, proc: &Path, pid_ns: &str) -> Vec<Claude> {
+    let mut files: Vec<String> = read_dir_beneath(state, Path::new(REGISTRY_REL))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|name| name.into_string().ok())
+        .filter(|name| name.ends_with(".json"))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .filter_map(|file| sandboxed_claude(state, session, proc, pid_ns, file))
+        .collect()
+}
+
+fn pid_namespace(line: &str) -> Option<(String, String)> {
+    let (name, pid) = line.split_once(' ')?;
+    let session = name.strip_prefix(CONTAINER_PREFIX)?;
+    let pid = pid.trim().parse::<u32>().ok().filter(|&pid| pid != 0)?;
+    let ns = fs::read_link(format!("/proc/{pid}/ns/pid")).ok()?;
+    Some((session.to_string(), ns.to_string_lossy().into_owned()))
+}
+
+fn container_pid_namespaces(sessions: &[&str]) -> HashMap<String, String> {
+    if sessions.is_empty() {
+        return HashMap::new();
+    }
+    let mut cmd = Command::new("podman");
+    cmd.args(["inspect", "--type", "container", "--format"])
+        .arg("{{.Name}} {{.State.Pid}}")
+        .args(sessions.iter().map(|s| format!("{CONTAINER_PREFIX}{s}")))
+        .stderr(Stdio::null());
+    output_timeout(&mut cmd, None, PODMAN_TIMEOUT)
+        .ok()
+        .flatten()
+        .map(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(pid_namespace)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn agent_state_dirs() -> Vec<(String, PathBuf)> {
+    let mut dirs: Vec<(String, PathBuf)> = sessions_root()
+        .ok()
+        .and_then(|root| fs::read_dir(root.join(AGENT_STATE_DIR)).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+        .filter(|(name, _)| valid_name(name))
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+fn sandboxed_claudes() -> Vec<Claude> {
+    let dirs = agent_state_dirs();
+    let names: Vec<&str> = dirs.iter().map(|(name, _)| name.as_str()).collect();
+    let namespaces = container_pid_namespaces(&names);
+    dirs.iter()
+        .filter_map(|(name, dir)| {
+            let ns = namespaces.get(name)?;
+            Some(load_sandboxed(dir, name, Path::new("/proc"), ns))
+        })
+        .flatten()
+        .collect()
+}
+
 pub fn live_claudes() -> Vec<Claude> {
-    load_claudes(
+    let mut claudes = load_claudes(
         &Path::new(&claude_dir()).join("sessions"),
         Path::new("/proc"),
-    )
+    );
+    claudes.extend(sandboxed_claudes());
+    claudes
 }
 
 pub fn load_claudes(sessions: &Path, proc: &Path) -> Vec<Claude> {

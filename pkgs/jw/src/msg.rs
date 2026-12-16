@@ -1,9 +1,11 @@
 use std::env;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::beneath::connect_beneath;
 use crate::procs::{live_claudes, Claude};
 use crate::record::Records;
 use crate::worker::{self, Delivery};
@@ -27,7 +29,10 @@ fn sender() -> String {
     }
 }
 
-fn message_sessions(claudes: Vec<Claude>, name: &str) -> Vec<(u32, String, String)> {
+fn message_sessions(
+    claudes: Vec<Claude>,
+    name: &str,
+) -> Vec<(u32, String, String, Option<PathBuf>)> {
     claudes
         .into_iter()
         .filter_map(|c| {
@@ -43,7 +48,7 @@ fn message_sessions(claudes: Vec<Claude>, name: &str) -> Vec<(u32, String, Strin
                 .filter(|n| !n.is_empty())
                 .or(c.agent)
                 .unwrap_or_else(|| "?".to_string());
-            Some((c.pid, label, socket))
+            Some((c.pid, label, socket, c.socket_root))
         })
         .collect()
 }
@@ -77,8 +82,20 @@ pub(crate) fn message_content(text: &str, origin: &str) -> String {
     }
 }
 
-fn send(socket: &str, line: &str) -> std::io::Result<()> {
-    let mut stream = UnixStream::connect(socket)?;
+fn connect(socket: &str, root: Option<&Path>) -> io::Result<UnixStream> {
+    match root {
+        Some(root) => {
+            let rel = Path::new(socket)
+                .strip_prefix(root)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+            connect_beneath(root, rel)
+        }
+        None => UnixStream::connect(socket),
+    }
+}
+
+fn send(socket: &str, root: Option<&Path>, line: &str) -> io::Result<()> {
+    let mut stream = connect(socket, root)?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     stream.write_all(line.as_bytes())
 }
@@ -95,7 +112,7 @@ fn deliver(name: &str, text: &str, origin: &str, wait: Duration) -> Result<Strin
         if matches.len() > 1 {
             let several: Vec<String> = matches
                 .iter()
-                .map(|(pid, label, _)| format!("{label} (pid {pid})"))
+                .map(|(pid, label, _, _)| format!("{label} (pid {pid})"))
                 .collect();
             return Err(format!(
                 "several sessions match {name}: {}",
@@ -103,8 +120,8 @@ fn deliver(name: &str, text: &str, origin: &str, wait: Duration) -> Result<Strin
             ));
         }
         let mut error = format!("no running session {name}");
-        if let Some((_, label, socket)) = matches.first() {
-            match send(socket, &line) {
+        if let Some((_, label, socket, root)) = matches.first() {
+            match send(socket, root.as_deref(), &line) {
                 Ok(()) => return Ok(label.clone()),
                 Err(e) => error = format!("cannot reach session {name}: {e}"),
             }
