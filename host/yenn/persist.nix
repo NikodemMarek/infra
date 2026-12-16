@@ -5,6 +5,10 @@
         "omniverse"
         "games"
         ".screenlayout"
+        {
+          directory = ".secrets";
+          mode = "0700";
+        }
       ];
     };
     generated = {
@@ -28,8 +32,6 @@
       ];
 
       files = [
-        ".config/sops/age/keys.txt"
-
         ".ssh/known_hosts"
       ];
     };
