@@ -103,36 +103,27 @@ Managed entries are symlinks refreshed on every launch; stale ones from older bu
 
 ## First mate
 
-The same package also installs `bin/claude-mate`, the entry point of the first mate (the supervisor session `jw mate` runs). It always uses `CLAUDE_CONFIG_DIR=<dataDir>/mate` (ignoring the environment) and is built from the same inputs, so `extend` reaches it too.
+The same package also installs `bin/claude-mate`, the entry point of the first mate (the supervisor session `jw mate` runs). It always uses `CLAUDE_CONFIG_DIR=<mateDataDir>` (default `$HOME/.local/share/mate`, ignoring the environment) and is built from the same inputs, so `extend` reaches it too.
 
 ```
-~/.local/share/claude/mate/
+~/.local/share/mate/
   CLAUDE.md          -> /nix/store/...-claude-mate-config/CLAUDE.md (from pkgs/claude/mate/, standalone)
   settings.json      -> /nix/store/...-claude-mate-config/settings.json
   skills/afk         -> /nix/store/...-claude-mate-config/skills/afk
   skills/bearings    -> /nix/store/...-claude-mate-config/skills/bearings
-  sessions           -> ../sessions
-  projects           -> ../projects
-  jj-agents          -> ../jj-agents
+  sessions           -> <dataDir>/sessions
+  projects           -> <dataDir>/projects
+  jj-agents          -> <dataDir>/jj-agents
 ```
 
 - The settings are the coordinator's without `enabledPlugins` and `permissions`, plus `mate/settings.nix`: an allow list in `dontAsk` mode (bypass disabled; jw starts the mate without `--permission-mode`), so anything not listed is denied without a prompt: `jw`, `tm`, `plan-review list` and `plan-review ask` (the one standing questions page, `--remove` and `--list` included), `curl -s` of the dashboard snapshot (for `/bearings`), `systemctl --user` list-timers/status/is-active, read-only jj/glab/gh/forge status, `cd` and plain reads, and Edit/Write only under `memoryDir` and `~/.local/state/mate` (the `/afk` file). Claude Code also denies loops, redirects to files and shell variables other than `$HOME` there, so a SessionStart hook prints the session name for the mate to use literally. It has no agents and only the skills in `mate/skills/`.
-- `sessions`, `projects` and `jj-agents` are relative links into the coordinator's dir, so both roles share one session registry and one transcript store (jw reads them from there). A real directory in the way is left alone with a warning.
-- The login is not linked: the mate has its own claude.ai login in `<dataDir>/mate/.credentials.json` (claude replaces that file on every token refresh, so sharing it would log the coordinators out), and Remote Control refuses a `setup-token` login. Log in once with `claude-mate auth login`, or `/login` in the mate. Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=…/mate claude`): it swaps the mate's settings, agents and skills for the coordinators', and `claude-mate` won't swap them back.
+- `sessions`, `projects` and `jj-agents` are links into the coordinator's `dataDir`, so both roles share one session registry and one transcript store (jw reads them from there). A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
+- The login is not linked: the mate has its own claude.ai login in `<mateDataDir>/.credentials.json` (claude replaces that file on every token refresh, so sharing it would log the coordinators out), and Remote Control refuses a `setup-token` login. Log in once with `claude-mate auth login`, or `/login` in the mate. Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=<mateDataDir> claude`): it swaps the mate's settings, agents and skills for the coordinators', and `claude-mate` won't swap them back.
 - The launch does not touch the memory dir, but exports `CLAUDE_MEMORY_DIR` like `claude`, and uses the same workspace logic.
 
 ## Headless runs
 
 Headless sessions (jw workers, `claude -p` with `AGENT_HEADLESS` set) read a long-lived token from `headlessTokenFile` (default `$HOME/.local/share/claude/headless-token`, shell-expanded) and pass it as `CLAUDE_CODE_OAUTH_TOKEN`, which claude never refreshes or writes; `claude` refuses to start a headless run without it. Many parallel turns sharing one refreshed `.credentials.json` can race, and a headless turn cannot ask anyone to log in again. Interactive `claude` is unaffected. Create the token from any logged-in `claude` with `claude setup-token`; it lasts about a year. On `yenn` it is the host secret `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`), which `host/yenn/nikodem.nix` passes as `headlessTokenFile`: store the token there and run `host-switch`. Elsewhere put it in the default file: `install -m 600 /dev/stdin ~/.local/share/claude/headless-token`, paste the token, Enter, Ctrl-D.
-
-## Migrating from ~/.claude
-
-1. Quit all running claude sessions.
-2. `mv ~/.claude ~/.local/share/claude`
-3. `mv ~/.claude.json ~/.local/share/claude/.claude.json`
-4. Remove the old symlinks to a previous config (e.g. `CLAUDE.md`, `agents/*`, `skills/*`, `settings.json`, hook scripts under `~/.local/share/claude`).
-5. A previous memory repo must become the memory dir itself, not a subdirectory of it. Before the first launch: `mv <old memory repo> ~/.local/share/claude/memory`. If the wrapper already created `memory/`: `rm -rf ~/.local/share/claude/memory/.git && mv <old memory repo>/* <old memory repo>/.git ~/.local/share/claude/memory/`.
-6. Add `claude` and `jj-upload` to your system packages (see above) and rebuild.
 
 ## Extending
 

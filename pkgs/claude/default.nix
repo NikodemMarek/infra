@@ -23,6 +23,7 @@
   settings ? null,
   extraPackages ? [],
   dataDir ? "$HOME/.local/share/claude",
+  mateDataDir ? "$HOME/.local/share/mate",
   sessionsDir ? "$HOME/sessions",
   memoryDir ? "$HOME/.local/share/claude/memory",
   knowledgeFile ? null,
@@ -65,6 +66,7 @@
     "settings"
     "extraPackages"
     "dataDir"
+    "mateDataDir"
     "sessionsDir"
     "memoryDir"
     "knowledgeFile"
@@ -79,6 +81,7 @@
       settings,
       extraPackages,
       dataDir,
+      mateDataDir,
       sessionsDir,
       memoryDir,
       knowledgeFile,
@@ -280,20 +283,20 @@
       };
 
       matePreamble = mkPreamble {
-        configDir = "${dataDir}/mate";
+        configDir = mateDataDir;
         store = mateConfig;
         entries = mateEntries;
         prepare = ''
           local shared dst
           for shared in sessions projects jj-agents; do
             dst="$CLAUDE_CONFIG_DIR/$shared"
-            if [ -L "$dst" ]; then
+            if [ "$(${coreutils}/bin/readlink "$dst")" = "${dataDir}/$shared" ]; then
               continue
-            elif [ -e "$dst" ]; then
-              echo "claude: not replacing $dst (a real directory, not a link to ../$shared)" >&2
+            elif [ -e "$dst" ] && [ ! -L "$dst" ]; then
+              echo "claude: not replacing $dst (a real directory, not a link to ${dataDir}/$shared)" >&2
             else
               ${coreutils}/bin/mkdir -p "${dataDir}/$shared" \
-                && ${coreutils}/bin/ln -s "../$shared" "$dst" 2>/dev/null
+                && ${coreutils}/bin/ln -sfnT "${dataDir}/$shared" "$dst" 2>/dev/null
             fi
           done
         '';
@@ -413,6 +416,7 @@
               build {
                 instructions = cfg.instructions or instructions;
                 dataDir = cfg.dataDir or dataDir;
+                mateDataDir = cfg.mateDataDir or mateDataDir;
                 sessionsDir = cfg.sessionsDir or sessionsDir;
                 memoryDir = cfg.memoryDir or memoryDir;
                 knowledgeFile = cfg.knowledgeFile or knowledgeFile;
@@ -449,5 +453,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir sessionsDir memoryDir knowledgeFile headlessTokenFile;
+    inherit extraPackages dataDir mateDataDir sessionsDir memoryDir knowledgeFile headlessTokenFile;
   }

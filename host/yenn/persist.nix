@@ -23,6 +23,7 @@
         ".local/share/zoxide"
         ".local/share/direnv"
         ".local/share/claude"
+        ".local/share/mate"
         ".local/share/containers"
         ".local/share/nvim"
         ".local/share/fish"
