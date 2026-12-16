@@ -54,6 +54,7 @@
   matrix-gateway = pkgs.callPackage ./matrix-gateway {};
   tm = pkgs.callPackage ./tm {};
   matrix-gateway-image = pkgs.callPackage ./matrix-gateway/image.nix {};
+  agent-base-image = pkgs.callPackage ./agent-base/image.nix {};
 
   event-handlers = pkgs.callPackage ./event-handlers {};
 }
