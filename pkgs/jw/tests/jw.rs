@@ -2375,7 +2375,7 @@ fn dm1_msg_to_idle_worker_starts_a_turn() {
     let log = e.log("systemd-run.log");
     assert_eq!(log.lines().count(), 1, "{log}");
     let want = format!(
-        "--user --collect --quiet --unit jw-worker-C --working-directory {} --property RuntimeMaxSec=4h -- ",
+        "--user --collect --quiet --unit jw-worker-C --working-directory {} --property RuntimeMaxSec=4h --property Delegate=yes -- ",
         ws.display()
     );
     let rest = log
@@ -3346,7 +3346,7 @@ fn ic8_worker_compact_eligible_starts_the_unit() {
     let log = systemd_run_log(&e);
     assert_eq!(log.lines().count(), 1, "{log}");
     let want = format!(
-        "--user --collect --quiet --unit jw-worker-C --working-directory {} --property RuntimeMaxSec=4h -- ",
+        "--user --collect --quiet --unit jw-worker-C --working-directory {} --property RuntimeMaxSec=4h --property Delegate=yes -- ",
         ws.display()
     );
     let rest = log

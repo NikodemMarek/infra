@@ -328,6 +328,7 @@ fn start_headless(
             r.clear_marks();
             r.headless = true;
             r.ask_permissions = ask_permissions;
+            r.sandboxed = agent.is_some() && worker::sandbox_launcher().is_some();
             true
         })
         .map_err(|e| write_error(&e))?;
@@ -429,11 +430,32 @@ impl<'a> Role<'a> {
     }
 }
 
-pub(crate) fn launch_argv(role: &Role, headless: bool, ask_permissions: bool) -> Vec<String> {
-    let mut argv: Vec<&str> = match role {
-        Role::Worker(_) => vec!["direnv", "exec", ".", "claude"],
-        Role::Coordinator => vec!["claude"],
-        Role::Mate => vec!["claude-mate"],
+pub(crate) struct Sandboxed<'a> {
+    pub launcher: &'a str,
+    pub session: &'a str,
+    pub dir: &'a Path,
+}
+
+pub(crate) fn launch_argv(
+    role: &Role,
+    headless: bool,
+    ask_permissions: bool,
+    sandbox: Option<&Sandboxed>,
+) -> Vec<String> {
+    let dir = sandbox.map_or_else(String::new, |s| s.dir.to_string_lossy().into_owned());
+    let mut argv: Vec<&str> = match (role, sandbox) {
+        (Role::Worker(_), Some(s)) => vec![
+            s.launcher,
+            "--session",
+            s.session,
+            "--dir",
+            &dir,
+            "--",
+            "claude",
+        ],
+        (Role::Worker(_), None) => vec!["direnv", "exec", ".", "claude"],
+        (Role::Coordinator, _) => vec!["claude"],
+        (Role::Mate, _) => vec!["claude-mate"],
     };
     if headless {
         argv.extend([
@@ -539,7 +561,7 @@ fn launch(
         if let Err(e) = recorded {
             eprintln!("jw: {}", write_error(&e));
         }
-        let mut argv = launch_argv(role, false, false);
+        let mut argv = launch_argv(role, false, false, None);
         argv.extend(args.iter().map(|a| a.to_string()));
         let job = write_job(&rundir, &name, &dir, &argv)?;
         let started = Shpool.start(&name, &dir, &job, (!mate).then_some("1d"));

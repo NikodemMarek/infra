@@ -333,3 +333,227 @@ fn rp5_a_process_in_the_clone_keeps_a_released_worker() {
     assert!(ws.join(".jj").is_dir(), "{out}");
     assert!(out.contains("in use"), "{out}");
 }
+
+const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn sandbox_bin() -> String {
+    common::fake_bin()
+        .join("agent-sandbox")
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn sandboxed_turn(e: &Env, envs: &[(&str, &str)], unset: &[&str]) -> Out {
+    let jw = env!("CARGO_BIN_EXE_jw");
+    let sandbox = sandbox_bin();
+    let mut c = e.command("timeout", &e.root);
+    c.args(["60", jw, "worker", "turn", "C"])
+        .env("JW_BIN", jw)
+        .env("JW_SANDBOX", &sandbox)
+        .envs(envs.iter().copied());
+    for k in unset {
+        c.env_remove(k);
+    }
+    let o = c.output().unwrap();
+    Out {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    }
+}
+
+fn op_count(e: &Env, ws: &Path) -> usize {
+    e.jj(
+        ws,
+        &[
+            "--ignore-working-copy",
+            "op",
+            "log",
+            "--no-graph",
+            "-T",
+            "id ++ \"\\n\"",
+        ],
+    )
+    .lines()
+    .count()
+}
+
+#[test]
+fn sb1_a_sandboxed_turn_runs_claude_through_the_launcher() {
+    let e = Env::new();
+    worker(&e, json!({"sandboxed": true}));
+    result_out(&e);
+    sandboxed_turn(&e, &[("FAKE_HEAD", HEAD)], &[]).ok();
+    let log = e.log("agent-sandbox.log");
+    let dir = e.state.join("jw/workers/C");
+    let first = log.lines().next().unwrap();
+    assert!(
+        first.starts_with(&format!(
+            "--session C --dir {} -- claude -p ",
+            dir.display()
+        )),
+        "{log}"
+    );
+    assert!(!log.contains("direnv"), "{log}");
+    assert_eq!(e.result("C", 1)["text"], "done");
+}
+
+#[test]
+fn sb2_the_head_comes_from_the_launcher_and_jw_runs_no_jj() {
+    let e = Env::new();
+    let ws = worker(&e, json!({"sandboxed": true}));
+    result_out(&e);
+    let before = op_count(&e, &ws);
+    sandboxed_turn(&e, &[("FAKE_HEAD", HEAD)], &[]).ok();
+    assert_eq!(e.record("C")["head"], HEAD);
+    assert_eq!(op_count(&e, &ws), before);
+}
+
+#[test]
+fn sb3_a_stale_head_is_cleared_when_no_new_one_is_written() {
+    let e = Env::new();
+    worker(&e, json!({"head": HEAD, "sandboxed": true}));
+    result_out(&e);
+    let dir = e.state.join("jw/workers/C");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("head"), format!("{HEAD}\n")).unwrap();
+    sandboxed_turn(&e, &[], &[]).ok();
+    let text = e.result("C", 1)["text"].as_str().unwrap().to_string();
+    assert!(text.contains("jw: could not read the head: "), "{text}");
+    assert!(e.record("C").get("head").is_none_or(Value::is_null));
+}
+
+#[test]
+fn sb4_garbage_in_the_head_is_not_echoed() {
+    let e = Env::new();
+    worker(&e, json!({"sandboxed": true}));
+    result_out(&e);
+    sandboxed_turn(&e, &[("FAKE_HEAD", "SECRETGARBAGE not a commit")], &[]).ok();
+    let text = e.result("C", 1)["text"].as_str().unwrap().to_string();
+    assert!(text.contains("jw: could not read the head: "), "{text}");
+    assert!(!text.contains("SECRETGARBAGE"), "{text}");
+    assert!(e.record("C").get("head").is_none_or(Value::is_null));
+}
+
+#[test]
+fn sb5_the_worker_dir_falls_back_to_home_local_state() {
+    let e = Env::new();
+    worker(&e, json!({"sandboxed": true}));
+    result_out(&e);
+    sandboxed_turn(&e, &[("FAKE_HEAD", HEAD)], &["XDG_STATE_HOME"]).ok();
+    let log = e.log("agent-sandbox.log");
+    let dir = e.home.join(".local/state/jw/workers/C");
+    assert!(
+        log.contains(&format!("--dir {} --", dir.display())),
+        "{log}"
+    );
+    assert_eq!(e.record("C")["head"], HEAD);
+}
+
+#[test]
+fn sb6_a_coordinator_is_not_sandboxed() {
+    let e = Env::new();
+    worker(&e, json!({"agent": null}));
+    result_out(&e);
+    sandboxed_turn(&e, &[("FAKE_HEAD", HEAD)], &[]).ok();
+    assert!(!e.logs.join("agent-sandbox.log").exists());
+    assert_eq!(e.result("C", 1)["text"], "done");
+}
+
+#[test]
+fn sb7_worker_units_delegate_cgroups() {
+    let e = Env::new();
+    let p = parent_clone(&e);
+    agent(
+        &e,
+        &p,
+        Some(P),
+        &["agent", "--agent", "coder", "-r", "@-", "--", "do it"],
+    )
+    .ok();
+    assert!(
+        e.log("systemd-run.log").contains("--property Delegate=yes"),
+        "{}",
+        e.log("systemd-run.log")
+    );
+}
+
+#[test]
+fn sb8_reap_removes_the_worker_state_dir_with_the_clone() {
+    let e = Env::new();
+    e.repo();
+    e.write_record("S", r#"{"kind":"task","status":"idle"}"#);
+    let ws = released_worker(&e, "s-0101-000008", json!({"taken": 5}));
+    let state = e.state.join("jw/workers/s-0101-000008");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("head"), HEAD).unwrap();
+    reap(&e, &["reap"]);
+    assert!(!ws.exists());
+    assert!(!state.exists());
+}
+
+#[test]
+fn sb9_reap_keeps_the_state_dir_of_a_clone_in_use() {
+    let e = Env::new();
+    e.repo();
+    e.write_record("S", r#"{"kind":"task","status":"idle"}"#);
+    let ws = released_worker(&e, "s-0101-000009", json!({"taken": 5}));
+    let state = e.state.join("jw/workers/s-0101-000009");
+    fs::create_dir_all(&state).unwrap();
+    let mut sleeper = e.command("sleep", &ws).arg("60").spawn().unwrap();
+    reap(&e, &["reap"]);
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    assert!(ws.join(".jj").is_dir());
+    assert!(state.is_dir());
+}
+
+#[test]
+fn sb11_reap_removes_the_state_dir_when_the_clone_is_already_gone() {
+    let e = Env::new();
+    e.repo();
+    e.write_record("S", r#"{"kind":"task","status":"idle"}"#);
+    let ws = released_worker(&e, "s-0101-000011", json!({"taken": 5}));
+    fs::remove_dir_all(&ws).unwrap();
+    let state = e.state.join("jw/workers/s-0101-000011");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("head"), HEAD).unwrap();
+    reap(&e, &["reap"]);
+    assert!(!state.exists());
+}
+
+#[test]
+fn sb12_a_sandboxed_record_without_a_launcher_fails_closed() {
+    let e = Env::new();
+    worker(&e, json!({"sandboxed": true}));
+    result_out(&e);
+    turn(&e);
+    assert_eq!(e.result("C", 1)["kind"], "died");
+    assert!(!e.logs.join("claude-run-1.log").exists());
+    assert!(!e.logs.join("agent-sandbox.log").exists());
+    assert!(e.record("C").get("head").is_none_or(Value::is_null));
+}
+
+#[test]
+fn sb13_an_unsandboxed_record_with_a_launcher_fails_closed() {
+    let e = Env::new();
+    worker(&e, json!({}));
+    result_out(&e);
+    sandboxed_turn(&e, &[("FAKE_HEAD", HEAD)], &[]);
+    assert_eq!(e.result("C", 1)["kind"], "died");
+    assert!(!e.logs.join("claude-run-1.log").exists());
+    assert!(!e.logs.join("agent-sandbox.log").exists());
+}
+
+#[test]
+fn sb10_reap_dry_run_keeps_the_state_dir() {
+    let e = Env::new();
+    e.repo();
+    e.write_record("S", r#"{"kind":"task","status":"idle"}"#);
+    let ws = released_worker(&e, "s-0101-000010", json!({"taken": 5}));
+    let state = e.state.join("jw/workers/s-0101-000010");
+    fs::create_dir_all(&state).unwrap();
+    reap(&e, &["reap", "--dry-run"]);
+    assert!(ws.join(".jj").is_dir());
+    assert!(state.is_dir());
+}

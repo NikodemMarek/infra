@@ -113,7 +113,118 @@ fn usage_event_ignores_unparseable_input() {
 }
 
 fn argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
-    crate::agent::launch_argv(role, headless, ask).join(" ")
+    crate::agent::launch_argv(role, headless, ask, None).join(" ")
+}
+
+fn sandboxed_argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
+    let sandbox = crate::agent::Sandboxed {
+        launcher: "/x/agent-sandbox",
+        session: "s-1",
+        dir: Path::new("/st/jw/workers/s-1"),
+    };
+    crate::agent::launch_argv(role, headless, ask, Some(&sandbox)).join(" ")
+}
+
+#[test]
+fn sandboxed_worker_argv_is_prefixed_by_the_launcher() {
+    use crate::agent::Role;
+    assert_eq!(
+        sandboxed_argv(&Role::Worker("coder"), true, false),
+        "/x/agent-sandbox --session s-1 --dir /st/jw/workers/s-1 -- claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --agent coder --permission-mode bypassPermissions"
+    );
+}
+
+#[test]
+fn sandboxed_worker_argv_with_ask_permissions() {
+    use crate::agent::Role;
+    let got = sandboxed_argv(&Role::Worker("coder"), true, true);
+    assert!(
+        got.starts_with("/x/agent-sandbox --session s-1 --dir /st/jw/workers/s-1 -- claude "),
+        "{got}"
+    );
+    assert!(
+        got.ends_with("--agent coder --permission-prompts none"),
+        "{got}"
+    );
+}
+
+#[test]
+fn sandbox_is_ignored_for_coordinator_and_mate() {
+    use crate::agent::Role;
+    for (headless, ask) in [(false, false), (false, true), (true, false), (true, true)] {
+        for role in [Role::Coordinator, Role::Mate] {
+            assert_eq!(
+                sandboxed_argv(&role, headless, ask),
+                argv(&role, headless, ask)
+            );
+        }
+    }
+}
+
+#[test]
+fn unsandboxed_worker_argv_still_uses_direnv() {
+    use crate::agent::Role;
+    assert!(argv(&Role::Worker("coder"), true, false).starts_with("direnv exec . claude -p "));
+}
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn head_dir(name: &str) -> PathBuf {
+    let base = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let dir = base.join(format!("jw-test-{}-head-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn read_head_file_accepts_a_commit_id_with_newline() {
+    let dir = head_dir("ok");
+    std::fs::write(dir.join("head"), format!("{COMMIT}\n")).unwrap();
+    assert_eq!(read_head_file(&dir), Ok(COMMIT.to_string()));
+}
+
+#[test]
+fn read_head_file_rejects_a_missing_file() {
+    let dir = head_dir("missing");
+    assert!(read_head_file(&dir).is_err());
+}
+
+#[test]
+fn read_head_file_does_not_echo_garbage() {
+    let dir = head_dir("garbage");
+    std::fs::write(dir.join("head"), "SECRET not hex").unwrap();
+    let err = read_head_file(&dir).unwrap_err();
+    assert!(!err.contains("SECRET"), "{err}");
+}
+
+#[test]
+fn read_head_file_rejects_a_symlink_to_a_valid_file() {
+    let dir = head_dir("symlink");
+    let target = dir.join("target");
+    std::fs::write(&target, format!("{COMMIT}\n")).unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("head")).unwrap();
+    assert!(read_head_file(&dir).is_err());
+}
+
+#[test]
+fn read_head_file_rejects_an_oversized_file() {
+    let dir = head_dir("big");
+    std::fs::write(dir.join("head"), "a".repeat(100)).unwrap();
+    assert!(read_head_file(&dir).is_err());
+}
+
+#[test]
+fn read_head_file_rejects_a_directory() {
+    let dir = head_dir("dir");
+    std::fs::create_dir(dir.join("head")).unwrap();
+    assert!(read_head_file(&dir).is_err());
+}
+
+#[test]
+fn worker_dir_is_under_the_state_home() {
+    std::env::set_var("XDG_STATE_HOME", "/st");
+    assert_eq!(worker_dir("s-1"), PathBuf::from("/st/jw/workers/s-1"));
 }
 
 #[test]

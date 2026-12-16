@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, OpenOptions, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::thread;
@@ -11,6 +12,7 @@ use crate::jj::Jj;
 use crate::procs::{claude_sessions, in_use, live_claudes, session_procs, Claude};
 use crate::record::{now, write_error, Record, Records};
 use crate::shpool::Shpool;
+use crate::worker::worker_dir;
 use crate::workspace::{
     ask_lost, clone_names, confirm, fetch, owned_name, realpath, recent, session_dir,
     sessions_root, untracked_work,
@@ -417,12 +419,24 @@ fn reap_worker(name: &str, r: &Record, now: f64, run: &mut Run) -> Option<String
             println!("kept {path}: in use by other processes");
             return Some(path.to_string());
         }
-        if !run.dry_run {
+    }
+    if !run.dry_run {
+        let state = worker_dir(name);
+        match fs::remove_dir_all(&state) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                println!("kept {}: {e}", state.display());
+                return path;
+            }
+            _ => {}
+        }
+        if let Some(path) = path.as_deref() {
             if let Err(e) = fs::remove_dir_all(path) {
                 println!("kept {path}: {e}");
                 return Some(path.to_string());
             }
         }
+    }
+    if path.is_some() {
         println!("{} {name}", removal(run.dry_run));
     }
     if !run.dry_run {

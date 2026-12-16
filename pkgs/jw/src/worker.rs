@@ -1,7 +1,11 @@
 use std::collections::VecDeque;
 use std::env;
-use std::io::{self, BufRead, BufReader, Write};
+use std::fmt::Display;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,11 +13,12 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent::{launch_argv, session_workspace, Role};
+use crate::agent::{launch_argv, session_workspace, Role, Sandboxed};
 use crate::cmd::event_pub;
 use crate::jj::{is_commit_id, Jj};
 use crate::kv::nats_url;
 use crate::record::{now, Queued, Record, Records, ResultKind};
+use crate::repos::state_dir;
 use crate::systemd::Systemd;
 
 const DELIVER_WAIT: Duration = Duration::from_secs(10);
@@ -25,9 +30,52 @@ const INPUT_CLIP: usize = 200;
 const COMPACT_MIN_TOKENS: u64 = 50_000;
 const COMPACT_DELAY_SECS: u64 = 120;
 const COMPACT_INSTRUCTIONS: &str = "/compact Keep the task and its decisions, the uploaded MRs/PRs with their state and open review threads, who this session reports to, and what is left to do.";
+const HEAD_FILE_MAX: u64 = 65;
+const UNIT_PROPERTIES: &[&str] = &["RuntimeMaxSec=4h", "Delegate=yes"];
 
 pub fn unit(name: &str) -> String {
     format!("jw-worker-{name}")
+}
+
+pub(crate) fn sandbox_launcher() -> Option<String> {
+    env::var("JW_SANDBOX").ok().filter(|v| !v.is_empty())
+}
+
+pub(crate) fn worker_dir(name: &str) -> PathBuf {
+    state_dir().join("jw/workers").join(name)
+}
+
+fn reset_worker_dir(dir: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    match fs::remove_file(dir.join("head")) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn read_head_file(dir: &Path) -> Result<String, String> {
+    let path = dir.join("head");
+    let fail = |e: &dyn Display| format!("{}: {e}", path.display());
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|e| fail(&e))?;
+    let meta = file.metadata().map_err(|e| fail(&e))?;
+    if !meta.is_file() || meta.len() > HEAD_FILE_MAX {
+        return Err(fail(&"not a regular file of a commit id's size"));
+    }
+    let mut content = String::new();
+    (&file)
+        .take(HEAD_FILE_MAX)
+        .read_to_string(&mut content)
+        .map_err(|e| fail(&e))?;
+    let head = content.trim();
+    if is_commit_id(head) {
+        Ok(head.to_string())
+    } else {
+        Err(fail(&"not a commit id"))
+    }
 }
 
 pub fn finish(
@@ -95,7 +143,7 @@ fn wait_for_turn(records: &Records, name: &str) -> Result<Delivery, String> {
             Some(true) => format!("the turn of {name} is ending"),
             Some(false) => {
                 let workspace = record.workspace.ok_or("the record has no workspace")?;
-                match Systemd.run(&unit_name, &workspace, &["RuntimeMaxSec=4h"], &argv) {
+                match Systemd.run(&unit_name, &workspace, UNIT_PROPERTIES, &argv) {
                     Ok(()) => return Ok(Delivery::Started),
                     Err(e) => e,
                 }
@@ -328,7 +376,21 @@ fn run_claude(
     record: &Record,
     input: String,
 ) -> (Result<(Value, u64), String>, Option<String>) {
-    let argv = launch_argv(&Role::of(record), true, record.ask_permissions);
+    let role = Role::of(record);
+    let launcher = sandbox_launcher().filter(|_| matches!(role, Role::Worker(_)));
+    let dir = worker_dir(name);
+    let sandbox = launcher.as_deref().map(|launcher| Sandboxed {
+        launcher,
+        session: name,
+        dir: &dir,
+    });
+    if sandbox.is_some() {
+        if let Err(e) = reset_worker_dir(&dir) {
+            let cannot = format!("cannot prepare {}: {e}", dir.display());
+            return (Err(died_text(name, &cannot, &[])), None);
+        }
+    }
+    let argv = launch_argv(&role, true, record.ask_permissions, sandbox.as_ref());
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]);
     if let Some(id) = &record.claude_session {
@@ -462,6 +524,13 @@ fn prepare(records: &Records, name: &str) -> Result<(String, Record), String> {
     let record = records
         .read(name)?
         .ok_or_else(|| format!("no session record {name}"))?;
+    if matches!(Role::of(&record), Role::Worker(_)) {
+        match (record.sandboxed, sandbox_launcher().is_some()) {
+            (true, false) => return Err("worker started sandboxed, this jw has no sandbox".into()),
+            (false, true) => return Err("worker started unsandboxed, this jw is sandboxed".into()),
+            _ => {}
+        }
+    }
     Ok((workspace, record))
 }
 
@@ -547,7 +616,12 @@ fn run_turn(
             };
             // The coder has no Bash to report its own head, so the runner records it.
             if matches!(Role::of(&record), Role::Worker(_)) {
-                head = Some(match read_head(&workspace) {
+                let read = if sandbox_launcher().is_some() {
+                    read_head_file(&worker_dir(name))
+                } else {
+                    read_head(&workspace)
+                };
+                head = Some(match read {
                     Ok(commit) => Some(commit),
                     Err(e) => {
                         text.push_str(&format!("\n\njw: could not read the head: {e}"));
@@ -672,7 +746,7 @@ pub fn cmd_worker_compact(name: &str, seq: u64) -> Result<(), String> {
         "--compact".to_string(),
         seq.to_string(),
     ];
-    if let Err(e) = Systemd.run(&unit(name), workspace, &["RuntimeMaxSec=4h"], &argv) {
+    if let Err(e) = Systemd.run(&unit(name), workspace, UNIT_PROPERTIES, &argv) {
         let _ = writeln!(io::stderr(), "jw: {name}: compaction not started: {e}");
     }
     Ok(())

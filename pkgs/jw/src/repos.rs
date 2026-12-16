@@ -14,12 +14,16 @@ pub struct Repo {
     pub url: String,
 }
 
-fn registry_path() -> PathBuf {
+pub(crate) fn state_dir() -> PathBuf {
     let state = env::var("XDG_STATE_HOME")
         .ok()
         .filter(|dir| !dir.is_empty())
         .unwrap_or_else(|| format!("{}/.local/state", home()));
-    Path::new(&state).join("jw/repos.json")
+    PathBuf::from(state)
+}
+
+fn registry_path() -> PathBuf {
+    state_dir().join("jw/repos.json")
 }
 
 fn load(registry: &Path) -> Result<BTreeMap<String, String>, String> {
