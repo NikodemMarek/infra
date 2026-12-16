@@ -1,6 +1,7 @@
 {pkgs, ...}: {
   stylix = {
     enable = true;
+    targets.gtksourceview.enable = false;
 
     image = pkgs.wallpaper;
     polarity = "dark";
