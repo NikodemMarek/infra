@@ -12,8 +12,6 @@ host/*/disk.key
 devenv.local.nix
 devenv.local.yaml
 
-.pre-commit-config.yaml
-
 tofu/.terraform/
 tofu/generated.tf
 tofu/*tfplan*

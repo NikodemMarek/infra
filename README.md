@@ -85,7 +85,8 @@ flowchart LR
 ## Layout
 
 ```
-flake.nix              inputs, nixosConfigurations, deploy-rs nodes, packages, homeModules
+flake.nix              inputs, nixosConfigurations, deploy-rs nodes, packages, homeModules, checks, formatter
+treefmt.nix            formatter config: `nix fmt` and the lint check
 devenv.nix             dev shell: tools and scripts
 secretspec.toml        inventory of secrets: a profile per host, plus dijkstra, tailscale, ci, tofu
 .sops.yaml             age recipients, one per host

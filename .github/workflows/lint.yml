@@ -39,4 +39,4 @@ jobs:
             echo "NIX_CONFIG=extra-substituters = http://nix-cache:3902?priority=50" >> "$GITHUB_ENV"
           fi
       - name: hooks
-        run: nix run --inputs-from . nixpkgs#devenv -- test
+        run: nix build -L --no-link .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.clippy

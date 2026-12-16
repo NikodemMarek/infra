@@ -57,6 +57,16 @@
       url = "github:NikodemMarek/outlay/feat/watch-wayland-profiles";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    treefmt-nix = {
+      url = "github:numtide/treefmt-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    git-hooks = {
+      url = "github:cachix/git-hooks.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs = {
@@ -88,6 +98,42 @@
     packages =
       forEachSystem (pkgs:
         removeAttrs (builtins.intersectAttrs (allOverlays.additions pkgs pkgs) pkgs) ["jail"]);
+
+    formatter = forEachSystem (pkgs: (inputs.treefmt-nix.lib.evalModule pkgs ./treefmt.nix).config.build.wrapper);
+
+    checks = forEachSystem (pkgs: let
+      inherit (pkgs.stdenv.hostPlatform) system;
+
+      crates = lib.attrNames (lib.filterAttrs
+        (name: type: type == "directory" && builtins.pathExists ./pkgs/${name}/Cargo.toml)
+        (builtins.readDir ./pkgs));
+
+      clippyOf = pkg:
+        pkg.overrideAttrs (old: {
+          pname = "${old.pname}-clippy";
+          nativeBuildInputs = old.nativeBuildInputs ++ [pkgs.clippy];
+          buildPhase = "cargo clippy --offline --all-targets -- -D warnings";
+          doCheck = false;
+          installPhase = "touch $out";
+          dontFixup = true;
+        });
+    in {
+      pre-commit = inputs.git-hooks.lib.${system}.run {
+        src = ./.;
+        hooks = {
+          treefmt = {
+            enable = true;
+            package = self.formatter.${system};
+          };
+          statix.enable = true;
+          deadnix.enable = true;
+          ruff.enable = true;
+          shellcheck.enable = true;
+        };
+      };
+
+      clippy = pkgs.linkFarmFromDrvs "clippy" (map (name: clippyOf pkgs.${name}) crates);
+    });
 
     nixosConfigurations = let
       mkHost = host: system:
