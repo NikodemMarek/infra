@@ -41,7 +41,7 @@ Rules:
 - Build in a jj workspace (no `.git`, so nix sees the files as they are). In the colocated main checkout new files are invisible to `nix build .#` until `git add`ed. Never use `path:.#` there: it copies the git-ignored plaintext keys (`host/alp/key`, `host/*/ssh_host_ed25519_key`, `host/*/disk.key`) into the store.
 - Lint: `devenv test` runs every git hook (treefmt, statix, deadnix, ruff, shellcheck, clippy) on all files; CI (`lint.yml`) runs it on PRs and fails on any finding. Fix findings in the files; disabling a rule (e.g. a `statix.toml`) needs the user's OK.
 - Format Nix with `nix run nixpkgs#alejandra`. Check scripts with `bash -n` and `nix run nixpkgs#shellcheck -- -s bash`.
-- Cluster: `KUBECONFIG` is `kubeconfig.yaml` (git-ignored) in the root of the `default` jj workspace; the dev shell sets it. `kubectl` is read-only unless asked. The cluster API is deliberately not reachable from devices off the home network: don't add or propose a tunnel for them.
+- Cluster: the dev shell sets `KUBECONFIG` to `~/.secrets/kubeconfig-dijkstra.yaml`. `~/.secrets` (mode 0700, files 0600, persisted under `/persist/data` on `yenn`) is the one place for hand-placed secrets with no better home (kubeconfigs, VPN configs); other projects' settings never point there, the user exports their paths by hand. `kubectl` is read-only unless asked. The cluster API is deliberately not reachable from devices off the home network: don't add or propose a tunnel for them.
 - Hosts: `ssh maintenance@<host>`. Its sudo needs a password and a terminal (only deploy-rs activation is passwordless), so sudo steps go to the user.
 
 ## Secrets
