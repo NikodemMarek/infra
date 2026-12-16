@@ -24,6 +24,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 - Quick-capture popups are a minimal launcher extension (rofi/fuzzel), not a TUI.
 - The user talks to agents through the first mate: no per-session status bars, inboxes or "unseen" marks (agent-inbox was dropped for that). Phone access is our own UI, not Matrix (needs the cluster link, unreliable).
 - jw grew into agent interaction by accident: new agent-facing features (usage, notifications, phone UI) go in their own package or an event handler, not new jw subcommands.
+- Agent sessions build only through the nix-daemon of the host they run on, as untrusted clients: the agent image (`agent-base`) carries no toolchains and no dev shell, checks are flake checks, there are no Nix builder pods, only root daemons hold builder keys and only CI signs `nix-cache`.
 
 ## Check
 
