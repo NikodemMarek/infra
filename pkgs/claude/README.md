@@ -93,7 +93,7 @@ On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`
   ...                sessions, credentials, etc. (claude's own state)
 ```
 
-`.claude.json` (claude's own state) gets `hasCompletedOnboarding`, `hasSeenAutoDefaultNotice` and `projects.<path>.hasTrustDialogAccepted` for `sessionsDir` (default `$HOME/sessions`) added when missing, so a fresh data dir skips the first-run screens (theme picker, security notes, terminal setup), the auto mode notice and the trust prompt there; existing values are kept. Claude stops the trust lookup at the repo root, so the jj repo claude is launched in is trusted on its own when it is below `sessionsDir`. Log in with `/login`.
+`.claude.json` (claude's own state) gets `hasCompletedOnboarding`, `hasSeenAutoDefaultNotice` and `projects.<path>.hasTrustDialogAccepted` for `sessionsDir` (default `$HOME/sessions`, overridden at runtime by `JW_SESSIONS_ROOT`) added when missing, so a fresh data dir skips the first-run screens (theme picker, security notes, terminal setup), the auto mode notice and the trust prompt there; existing values are kept. Claude stops the trust lookup at the repo root, so the jj repo claude is launched in is trusted on its own when it is below `sessionsDir`. Log in with `/login`.
 
 Managed entries are symlinks refreshed on every launch; stale ones from older builds are pruned. Real files or foreign symlinks are never overwritten (a warning is printed), except `settings.json`, which is moved to `backups/` first.
 
@@ -127,7 +127,7 @@ The same package also installs `bin/claude-mate`, the entry point of the first m
 
 ## Headless runs
 
-Headless sessions (jw workers, `claude -p` with `AGENT_HEADLESS` set) read a long-lived token from `headlessTokenFile` (default `$HOME/.local/share/claude/headless-token`, shell-expanded) and pass it as `CLAUDE_CODE_OAUTH_TOKEN`, which claude never refreshes or writes; `claude` refuses to start a headless run without it. Many parallel turns sharing one refreshed `.credentials.json` can race, and a headless turn cannot ask anyone to log in again. Interactive `claude` is unaffected. Create the token from any logged-in `claude` with `claude setup-token`; it lasts about a year. On `yenn` it is the host secret `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`), which `host/yenn/nikodem.nix` passes as `headlessTokenFile`: store the token there and run `host-switch`. Elsewhere put it in the default file: `install -m 600 /dev/stdin ~/.local/share/claude/headless-token`, paste the token, Enter, Ctrl-D.
+Headless sessions (jw workers, `claude -p` with `AGENT_HEADLESS` set) read a long-lived token from `headlessTokenFile` (default `$HOME/.local/share/claude/headless-token`, shell-expanded) and pass it as `CLAUDE_CODE_OAUTH_TOKEN` (already set in the environment, it is kept and the file is not read), which claude never refreshes or writes; `claude` refuses to start a headless run without either. Many parallel turns sharing one refreshed `.credentials.json` can race, and a headless turn cannot ask anyone to log in again. Interactive `claude` is unaffected. Create the token from any logged-in `claude` with `claude setup-token`; it lasts about a year. On `yenn` it is the host secret `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`), which `host/yenn/nikodem.nix` passes as `headlessTokenFile`: store the token there and run `host-switch`. Elsewhere put it in the default file: `install -m 600 /dev/stdin ~/.local/share/claude/headless-token`, paste the token, Enter, Ctrl-D.
 
 ## Extending
 
