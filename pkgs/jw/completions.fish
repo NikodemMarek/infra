@@ -41,3 +41,4 @@ complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcomma
 complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from set' -l workspace -r -F
 complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from set' -l url -r -d 'https link to the work item'
 complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from set' -l mr -r -d 'https url of a merge request to add'
+complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from set' -l reports-to -r -d 'the session this one reports to'

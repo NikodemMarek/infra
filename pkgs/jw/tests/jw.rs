@@ -1246,6 +1246,22 @@ fn s3_session_set_keeps_reports_to() {
     assert_eq!(got["reports_to"], "p");
 }
 
+#[test]
+fn s3_session_set_changes_reports_to() {
+    let e = Env::new();
+    e.write_record("c", r#"{"kind":"task","reports_to":"p","title":"t"}"#);
+
+    e.jw(&e.home, &["session", "set", "-s", "c", "--reports-to", "q"])
+        .ok();
+    assert_eq!(e.record("c")["reports_to"], "q");
+    assert_eq!(e.record("c")["title"], "t");
+    e.jw(&e.home, &["session", "set", "-s", "c", "--reports-to", "c"])
+        .fail("jw: invalid session to report to: 'c'");
+    e.jw(&e.home, &["session", "set", "-s", "c", "--reports-to", "../x"])
+        .fail("jw: invalid session to report to: '../x'");
+    assert_eq!(e.record("c")["reports_to"], "q");
+}
+
 fn list_env(shpool: Option<&str>) -> Env {
     let e = Env::new();
     e.write_record("c", r#"{"kind":"task"}"#);

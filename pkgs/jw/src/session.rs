@@ -118,6 +118,13 @@ pub fn cmd_session_set(a: SessionSetArgs) -> Result<(), String> {
             return Err(format!("not an https url: {url}"));
         }
     }
+    if let Some(to) = a
+        .reports_to
+        .as_deref()
+        .filter(|to| !valid_name(to) || *to == name)
+    {
+        return Err(format!("invalid session to report to: '{to}'"));
+    }
     let restarted = a.workspace.as_deref().is_some_and(|w| !w.is_empty());
     let fields = Record {
         kind: a.kind,
@@ -125,6 +132,7 @@ pub fn cmd_session_set(a: SessionSetArgs) -> Result<(), String> {
         description: a.description,
         url: a.url,
         workspace: a.workspace,
+        reports_to: a.reports_to,
         ..Record::default()
     };
     Records::open()?.update(&name, |r| {

@@ -324,6 +324,9 @@ struct SessionSetArgs {
     #[arg(help = "https url of a merge request to add (repeatable)")]
     #[arg(long)]
     mr: Vec<String>,
+    #[arg(help = "the session this one reports to from its next turn end on")]
+    #[arg(long, value_name = "NAME")]
+    reports_to: Option<String>,
 }
 
 #[derive(Args)]
