@@ -273,6 +273,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | `dashboard-feed` | user service wherever `services.agents.forgeHosts` is set (`yenn`, and the work laptop through `homeModules.agents`) posting snapshots of sessions, MRs, to-dos and Claude usage to the plan-review dashboard, see `pkgs/dashboard-feed/README.md` |
 | `browser-bridge` | zen extension for desktop actions; its button opens an MR/PR with `jw review` |
 | `matrix-gateway`, `matrix-inbox` | Matrix bridge of the hub; signed `!host` commands on `yenn` |
+| `agent-relay` | host relay for sandboxed sessions: `agent-relay run --session S --socket P -- CMD...` serves `jw`, `event-pub` and `plan-review` requests on `P` as session `S`, `agent-relay send` is the client, see `pkgs/agent-relay/README.md` |
 | `agent-base-image` | thin container image for agent sessions (nix, `claude`, jj, git, jw): no toolchains, `/nix/store` and the nix-daemon socket come from the host; `.override {claude = ...;}` for a configured claude |
 
 #### Browser bridge

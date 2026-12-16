@@ -1,0 +1,5 @@
+#!/bin/sh
+# shellcheck source=common.sh
+. "$(dirname "$0")/common.sh"
+
+record event-pub "" "$@"
