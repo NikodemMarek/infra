@@ -14,8 +14,6 @@ devenv.local.yaml
 
 .pre-commit-config.yaml
 
-kubeconfig.yaml
-
 tofu/.terraform/
 tofu/generated.tf
 tofu/*tfplan*
