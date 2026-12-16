@@ -11,7 +11,7 @@
   gh = pkgs.gh.override {dataDir = "${generated}/gh";};
   glab = pkgs.glab.override {dataDir = "${generated}/glab";};
   jw = pkgs.jw.override {sessionsRoot = sessions;};
-  agentTasks = "/home/nikodem/omniverse/tasks/ai-tasks.md";
+  agentTasks = "/home/nikodem/omniverse/agents/tasks.md";
 
   wake-geralt = pkgs.writeShellApplication {
     name = "wake-geralt";

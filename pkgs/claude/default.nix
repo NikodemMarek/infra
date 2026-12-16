@@ -25,7 +25,6 @@
   dataDir ? "$HOME/.local/share/claude",
   mateDataDir ? "$HOME/.local/share/mate",
   sessionsDir ? "$HOME/sessions",
-  memoryDir ? "$HOME/.local/share/claude/memory",
   knowledgeFile ? null,
   headlessTokenFile ? "$HOME/.local/share/claude/headless-token",
 }: let
@@ -68,7 +67,6 @@
     "dataDir"
     "mateDataDir"
     "sessionsDir"
-    "memoryDir"
     "knowledgeFile"
     "headlessTokenFile"
   ];
@@ -83,14 +81,11 @@
       dataDir,
       mateDataDir,
       sessionsDir,
-      memoryDir,
       knowledgeFile,
       headlessTokenFile,
     }: let
       prettyDataDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" dataDir) "claude: dataDir must start with $HOME/ (got ${dataDir})";
         "~" + lib.removePrefix "$HOME" dataDir;
-      prettyMemoryDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" memoryDir) "claude: memoryDir must start with $HOME/ (got ${memoryDir})";
-        "~" + lib.removePrefix "$HOME" memoryDir;
       resolvedKnowledgeFile =
         if knowledgeFile == null
         then "${dataDir}/knowledge.md"
@@ -109,7 +104,7 @@
       substitute = ''
         find "$out" -type f \( -name '*.md' -o -name 'settings.json' \) -exec sed -i \
           -e ${lib.escapeShellArg "s|@dataDir@|${prettyDataDir}|g"} \
-          -e ${lib.escapeShellArg "s|@memoryDir@|${prettyMemoryDir}|g"} \
+          -e ${lib.escapeShellArg "s|@knowledgeDir@|${builtins.dirOf prettyKnowledgeFile}|g"} \
           -e ${lib.escapeShellArg "s|@sessionsDir@|${prettySessionsDir}|g"} \
           -e ${lib.escapeShellArg "s|@knowledgeFile@|${prettyKnowledgeFile}|g"} \
           {} +
@@ -248,7 +243,6 @@
 
           __claude_setup() {
             export CLAUDE_CONFIG_DIR="${configDir}"
-            export CLAUDE_MEMORY_DIR="${memoryDir}"
             ${coreutils}/bin/mkdir -p "$CLAUDE_CONFIG_DIR/agents" "$CLAUDE_CONFIG_DIR/skills"
             ${prepare}
             __claude_adopt_settings
@@ -274,12 +268,7 @@
         configDir = "\${CLAUDE_CONFIG_DIR:-${dataDir}}";
         store = config;
         inherit entries;
-        prepare = ''
-          ${coreutils}/bin/mkdir -p "$CLAUDE_MEMORY_DIR"
-          if [ ! -e "$CLAUDE_MEMORY_DIR/.git" ] && command -v git >/dev/null 2>&1; then
-            git -C "$CLAUDE_MEMORY_DIR" init -q >/dev/null 2>&1
-          fi
-        '';
+        prepare = "";
       };
 
       matePreamble = mkPreamble {
@@ -418,7 +407,6 @@
                 dataDir = cfg.dataDir or dataDir;
                 mateDataDir = cfg.mateDataDir or mateDataDir;
                 sessionsDir = cfg.sessionsDir or sessionsDir;
-                memoryDir = cfg.memoryDir or memoryDir;
                 knowledgeFile = cfg.knowledgeFile or knowledgeFile;
                 headlessTokenFile = cfg.headlessTokenFile or headlessTokenFile;
                 settings = deepMerge settings (cfg.settings or {});
@@ -453,5 +441,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir mateDataDir sessionsDir memoryDir knowledgeFile headlessTokenFile;
+    inherit extraPackages dataDir mateDataDir sessionsDir knowledgeFile headlessTokenFile;
   }

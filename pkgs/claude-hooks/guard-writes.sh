@@ -1,6 +1,5 @@
 MODE="${1:-}"
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-MEM="${CLAUDE_MEMORY_DIR:-}"
 input="$(cat)"
 path="$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input")"
 cwd="$(jq -r '.cwd // empty' <<<"$input")"
@@ -11,7 +10,6 @@ deny() {
 	exit 0
 }
 
-[ -z "$MEM" ] && deny "CLAUDE_MEMORY_DIR is not set; start claude through the nix wrapper."
 [ -z "$path" ] && deny "No file path in tool input."
 case "$path" in /*) ;; *) path="$cwd/$path" ;; esac
 abs="$(realpath -m -- "$path")"
@@ -26,8 +24,8 @@ case "$abs" in */.jj/* | */.jj) deny "Writing inside .jj is not allowed for this
 case "$MODE" in code | tests) ;; *) deny "Unknown mode $MODE (expected code or tests)." ;; esac
 
 under "$cwd" || deny "Writes outside the working directory ($cwd) are not allowed (got $abs)."
-for p in "$HOME/.claude" "$CFG" "$HOME/.ssh" "$HOME/.gnupg" "$HOME/.config" "$HOME/.local" "$HOME/.aws" "$HOME/.kube" "$HOME/.m2/settings.xml" "$MEM"; do
-	under "$p" && deny "Path $abs is protected (config/secrets/memory dir)."
+for p in "$HOME/.claude" "$CFG" "$HOME/.ssh" "$HOME/.gnupg" "$HOME/.config" "$HOME/.local" "$HOME/.aws" "$HOME/.kube" "$HOME/.m2/settings.xml"; do
+	under "$p" && deny "Path $abs is protected (config/secrets)."
 done
 [ "$(dirname -- "$abs")" = "$HOME" ] && case "$(basename -- "$abs")" in .*) deny "Home dotfiles are protected." ;; esac
 case "$(basename -- "$abs")" in .env | .env.* | *.pem | *.key | id_rsa* | id_ed25519*) deny "Secret-like files are protected." ;; esac
