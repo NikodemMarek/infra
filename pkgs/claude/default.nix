@@ -98,6 +98,7 @@
         if lib.hasPrefix "$HOME/" sessionsDir
         then "~" + lib.removePrefix "$HOME" sessionsDir
         else assert lib.assertMsg (lib.hasPrefix "/" sessionsDir) "claude: sessionsDir must start with $HOME/ or / (got ${sessionsDir})"; sessionsDir;
+      runtimeSessionsDir = "\${JW_SESSIONS_ROOT:-${sessionsDir}}";
 
       settingsFile = writeText "claude-settings.json" (builtins.toJSON settings);
 
@@ -246,12 +247,12 @@
             ${coreutils}/bin/mkdir -p "$CLAUDE_CONFIG_DIR/agents" "$CLAUDE_CONFIG_DIR/skills"
             ${prepare}
             __claude_adopt_settings
-            ${seedState} "$(${jq}/bin/jq -nc --arg p "${sessionsDir}" \
+            ${seedState} "$(${jq}/bin/jq -nc --arg p "${runtimeSessionsDir}" \
               '{hasCompletedOnboarding: true, hasSeenAutoDefaultNotice: true, projects: {($p): {hasTrustDialogAccepted: true}}}')"
             local top
             top="$(${jujutsu}/bin/jj --ignore-working-copy workspace root 2>/dev/null)" || top=""
             case "$top" in
-              "${sessionsDir}/"*) ${seedState} "$(${jq}/bin/jq -nc --arg p "$top" '{projects: {($p): {hasTrustDialogAccepted: true}}}')" ;;
+              "${runtimeSessionsDir}/"*) ${seedState} "$(${jq}/bin/jq -nc --arg p "$top" '{projects: {($p): {hasTrustDialogAccepted: true}}}')" ;;
             esac
             ${lib.concatMapStringsSep "\n" (
               e: ''__claude_link ${lib.escapeShellArg e} "${store}/${e}"''
@@ -292,7 +293,7 @@
       };
 
       headlessToken = writeShellScript "claude-headless-token" ''
-        if [ -n "''${AGENT_HEADLESS:-}" ]; then
+        if [ -n "''${AGENT_HEADLESS:-}" ] && [ -z "''${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
           if [ ! -s "${headlessTokenFile}" ]; then
             echo "claude: no login token for headless runs in ${headlessTokenFile}; create it once with:" >&2
             echo "  claude setup-token" >&2

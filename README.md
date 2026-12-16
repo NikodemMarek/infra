@@ -274,7 +274,8 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | `browser-bridge` | zen extension for desktop actions; its button opens an MR/PR with `jw review` |
 | `matrix-gateway`, `matrix-inbox` | Matrix bridge of the hub; signed `!host` commands on `yenn` |
 | `agent-relay` | host relay for sandboxed sessions: `agent-relay run --session S --socket P -- CMD...` serves `jw`, `event-pub` and `plan-review` requests on `P` as session `S`, `agent-relay send` is the client, see `pkgs/agent-relay/README.md` |
-| `agent-base-image` | thin container image for agent sessions (nix, `claude`, jj, git, jw): no toolchains, `/nix/store` and the nix-daemon socket come from the host; `.override {claude = ...;}` for a configured claude |
+| `agent-base-image` | thin container image for agent sessions (nix, `claude`, jj, git, `gh`, `agent-relay`): no toolchains, `/nix/store` and the nix-daemon socket come from the host; `jw`, `plan-review` and `event-pub` are shims that forward to the host through `agent-relay` |
+| `agent-egress-hook` | OCI hook dir (`hooks.d`) that blocks private and link-local ranges in a container's network namespace, DNS to `169.254.1.1` excepted; `passthru.ranges` lists them |
 
 #### Browser bridge
 
