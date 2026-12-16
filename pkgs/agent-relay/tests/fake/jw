@@ -1,0 +1,33 @@
+#!/bin/sh
+# shellcheck source=common.sh
+. "$(dirname "$0")/common.sh"
+
+if [ "$1" = session ] && [ "$2" = get ] && [ "$3" = -s ]; then
+	case "$4" in
+	s-a) echo '{"name":"s-a","kind":"agent","reports_to":"s-boss"}' ;;
+	s-boss) echo '{"name":"s-boss","kind":"agent","reports_to":null}' ;;
+	s-kid) echo '{"name":"s-kid","kind":"agent","reports_to":"s-a"}' ;;
+	s-x) echo '{"name":"s-x","kind":"agent","reports_to":null}' ;;
+	mate) echo '{"name":"mate","kind":"mate","reports_to":null}' ;;
+	*) exit 1 ;;
+	esac
+	record jw "" "$@" < /dev/null
+	exit 0
+fi
+
+record jw "" "$@"
+
+if [ "$1" = session ] && [ "$2" = list ]; then
+	echo '{"name":"s-a","reports_to":"s-boss"}'
+	echo '{"name":"s-kid","reports_to":"s-a"}'
+	echo '{"name":"s-x","reports_to":null}'
+	echo '{"name":"s-boss","reports_to":null}'
+	echo '{"name":"s-other","reports_to":"s-boss"}'
+	exit 0
+fi
+
+if [ "$1" = "done" ]; then
+	echo boom >&2
+	exit 3
+fi
+echo '{"ok":true}'
