@@ -46,6 +46,7 @@ fn claude(pid: u32, agent: Option<&str>, status: &str, age: f64) -> Claude {
         session_id: Some(format!("sid-{pid}")),
         name: None,
         messaging_socket: None,
+        socket_root: None,
     }
 }
 

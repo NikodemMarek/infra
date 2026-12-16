@@ -216,6 +216,7 @@ fn claude(pid: u32, agent: Option<&str>) -> Claude {
         session_id: None,
         name: None,
         messaging_socket: None,
+        socket_root: None,
     }
 }
 
@@ -382,5 +383,300 @@ fn session_procs_absent_pid_and_missing_proc_dir() {
         session_procs(&[claude(5, Some("a")), claude(6, None)], &proc),
         set(&[5, 6])
     );
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_claudes_leaves_socket_root_none() {
+    let (sessions, proc) = fixture("noroot");
+    register(&sessions, "10.json", "10", "100");
+    process(&proc, 10, 100, "/w", b"AGENT_SESSION=a\0");
+    let found = load_claudes(&sessions, &proc);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].socket_root, None);
+    cleanup(&sessions);
+}
+
+const NS: &str = "pid:[4026532000]";
+
+fn namespaced(proc: &Path, host: u32, nspid: &str, start: u64, ns: &str, cwd: &str) {
+    let dir = proc.join(host.to_string());
+    fs::create_dir_all(dir.join("ns")).unwrap();
+    fs::write(
+        dir.join("status"),
+        format!("Name:\tclaude\nPid:\t{host}\nNSpid:\t{nspid}\nThreads:\t1\n"),
+    )
+    .unwrap();
+    fs::write(dir.join("stat"), stat(host, "cla ude)x", start)).unwrap();
+    symlink(ns, dir.join("ns/pid")).unwrap();
+    symlink(cwd, dir.join("cwd")).unwrap();
+    fs::write(dir.join("environ"), b"AGENT_SESSION=spoofed\0").unwrap();
+}
+
+#[test]
+fn host_pid_single_match() {
+    let (sessions, proc) = fixture("hp-one");
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    namespaced(&proc, 5001, "5001\t8", 100, NS, "/w");
+    assert_eq!(host_pid(&proc, 7, "100", NS), Some(5000));
+    cleanup(&sessions);
+}
+
+#[test]
+fn host_pid_same_inner_only_matching_start_wins() {
+    let (sessions, proc) = fixture("hp-start");
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    namespaced(&proc, 5001, "5001\t7", 101, NS, "/w");
+    assert_eq!(host_pid(&proc, 7, "101", NS), Some(5001));
+    assert_eq!(host_pid(&proc, 7, "100", NS), Some(5000));
+    assert_eq!(host_pid(&proc, 7, "102", NS), None);
+    cleanup(&sessions);
+}
+
+#[test]
+fn host_pid_different_namespace_is_none() {
+    let (sessions, proc) = fixture("hp-ns");
+    namespaced(&proc, 5000, "5000\t7", 100, "pid:[4026539999]", "/w");
+    assert_eq!(host_pid(&proc, 7, "100", NS), None);
+    cleanup(&sessions);
+}
+
+#[test]
+fn host_pid_single_nspid_field_is_none() {
+    let (sessions, proc) = fixture("hp-single");
+    namespaced(&proc, 7, "7", 100, NS, "/w");
+    assert_eq!(host_pid(&proc, 7, "100", NS), None);
+    cleanup(&sessions);
+}
+
+#[test]
+fn host_pid_two_full_matches_is_none() {
+    let (sessions, proc) = fixture("hp-two");
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    namespaced(&proc, 5001, "5001\t7", 100, NS, "/w");
+    assert_eq!(host_pid(&proc, 7, "100", NS), None);
+    cleanup(&sessions);
+}
+
+#[test]
+fn host_pid_matches_last_field_of_nested_namespaces() {
+    let (sessions, proc) = fixture("hp-nested");
+    namespaced(&proc, 5000, "5000\t90\t7", 100, NS, "/w");
+    assert_eq!(host_pid(&proc, 7, "100", NS), Some(5000));
+    assert_eq!(host_pid(&proc, 90, "100", NS), None);
+    cleanup(&sessions);
+}
+
+#[test]
+fn host_pid_missing_proc_dir_is_none() {
+    let (sessions, proc) = fixture("hp-noproc");
+    fs::remove_dir_all(&proc).unwrap();
+    assert_eq!(host_pid(&proc, 7, "100", NS), None);
+    cleanup(&sessions);
+}
+
+fn state_dir(sessions: &Path) -> PathBuf {
+    let state = sessions.parent().unwrap().join("state");
+    fs::create_dir_all(state.join("run")).unwrap();
+    fs::create_dir_all(state.join("home/.local/share/claude/sessions")).unwrap();
+    state
+}
+
+fn registry_dir(state: &Path) -> PathBuf {
+    state.join("home/.local/share/claude/sessions")
+}
+
+fn sandboxed_entry(state: &Path, file: &str, pid: u32, start: &str, socket: &str) {
+    fs::write(
+        registry_dir(state).join(file),
+        serde_json::json!({
+            "pid": pid,
+            "procStart": start,
+            "sessionId": format!("sid-{file}"),
+            "name": format!("n-{file}"),
+            "status": "idle",
+            "waitingFor": "x",
+            "statusUpdatedAt": 7000.0,
+            "messagingSocketPath": socket,
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+fn socket_for(state: &Path, rel: &str) -> String {
+    state.join(rel).to_string_lossy().into_owned()
+}
+
+#[test]
+fn load_sandboxed_maps_fields() {
+    let (sessions, proc) = fixture("ls-map");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/work/tree");
+    sandboxed_entry(
+        &state,
+        "7.json",
+        7,
+        "100",
+        &socket_for(&state, "run/s.sock"),
+    );
+    let found = load_sandboxed(&state, "jw-1", &proc, NS);
+    assert_eq!(found.len(), 1);
+    let c = &found[0];
+    assert_eq!(c.pid, 5000);
+    assert_eq!(c.cwd, "/work/tree");
+    assert_eq!(c.status.as_deref(), Some("idle"));
+    assert_eq!(c.waiting_for.as_deref(), Some("x"));
+    assert_eq!(c.status_updated_at, Some(7000.0));
+    assert_eq!(c.session_id.as_deref(), Some("sid-7.json"));
+    assert_eq!(c.name.as_deref(), Some("n-7.json"));
+    assert_eq!(
+        c.messaging_socket.as_deref(),
+        Some(socket_for(&state, "run/s.sock").as_str())
+    );
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_agent_is_session_regardless_of_environ() {
+    let (sessions, proc) = fixture("ls-agent");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    sandboxed_entry(&state, "7.json", 7, "100", &socket_for(&state, "run/s"));
+    let found = load_sandboxed(&state, "jw-1", &proc, NS);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].agent.as_deref(), Some("jw-1"));
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_socket_root_is_state() {
+    let (sessions, proc) = fixture("ls-root");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    sandboxed_entry(&state, "7.json", 7, "100", &socket_for(&state, "run/s"));
+    let found = load_sandboxed(&state, "jw-1", &proc, NS);
+    assert_eq!(found[0].socket_root, Some(state.clone()));
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_socket_outside_run_is_none() {
+    let (sessions, proc) = fixture("ls-outside");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    namespaced(&proc, 5001, "5001\t8", 100, NS, "/w");
+    namespaced(&proc, 5002, "5002\t9", 100, NS, "/w");
+    sandboxed_entry(&state, "7.json", 7, "100", "/run/user/1000/s");
+    sandboxed_entry(&state, "8.json", 8, "100", &socket_for(&state, "home/s"));
+    sandboxed_entry(&state, "9.json", 9, "100", "run/s");
+    let found = load_sandboxed(&state, "jw-1", &proc, NS);
+    assert_eq!(found.len(), 3);
+    assert!(found.iter().all(|c| c.messaging_socket.is_none()));
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_socket_with_parent_component_is_none() {
+    let (sessions, proc) = fixture("ls-dotdot");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    let sneaky = format!("{}/../home/s", state.join("run").display());
+    sandboxed_entry(&state, "7.json", 7, "100", &sneaky);
+    let found = load_sandboxed(&state, "jw-1", &proc, NS);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].messaging_socket, None);
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_symlinked_registry_file_is_skipped() {
+    let (sessions, proc) = fixture("ls-symlink");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    namespaced(&proc, 5001, "5001\t8", 100, NS, "/w");
+    let outside = sessions.parent().unwrap().join("outside.json");
+    sandboxed_entry(&state, "8.json", 8, "100", &socket_for(&state, "run/s"));
+    fs::rename(registry_dir(&state).join("8.json"), &outside).unwrap();
+    symlink(&outside, registry_dir(&state).join("8.json")).unwrap();
+    sandboxed_entry(&state, "7.json", 7, "100", &socket_for(&state, "run/s"));
+    let found = load_sandboxed(&state, "jw-1", &proc, NS);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pid, 5000);
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_skips_dead_or_foreign_pids() {
+    let (sessions, proc) = fixture("ls-dead");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    namespaced(&proc, 5001, "5001\t9", 100, "pid:[4026539999]", "/w");
+    sandboxed_entry(&state, "7.json", 7, "100", &socket_for(&state, "run/s"));
+    sandboxed_entry(&state, "8.json", 8, "100", &socket_for(&state, "run/s"));
+    sandboxed_entry(&state, "9.json", 9, "100", &socket_for(&state, "run/s"));
+    sandboxed_entry(&state, "10.json", 7, "999", &socket_for(&state, "run/s"));
+    let found = load_sandboxed(&state, "jw-1", &proc, NS);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pid, 5000);
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_skips_non_json_names() {
+    let (sessions, proc) = fixture("ls-names");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    sandboxed_entry(&state, "7.json.bak", 7, "100", &socket_for(&state, "run/s"));
+    sandboxed_entry(&state, "7.txt", 7, "100", &socket_for(&state, "run/s"));
+    assert!(load_sandboxed(&state, "jw-1", &proc, NS).is_empty());
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_oversized_registry_file_is_skipped() {
+    let (sessions, proc) = fixture("ls-big");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    let padding = "x".repeat(70 * 1024);
+    fs::write(
+        registry_dir(&state).join("7.json"),
+        format!(r#"{{"pid":7,"procStart":"100","pad":"{padding}"}}"#),
+    )
+    .unwrap();
+    assert!(load_sandboxed(&state, "jw-1", &proc, NS).is_empty());
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_missing_registry_dir_is_empty() {
+    let (sessions, proc) = fixture("ls-nodir");
+    let state = sessions.parent().unwrap().join("state-empty");
+    fs::create_dir_all(&state).unwrap();
+    assert!(load_sandboxed(&state, "jw-1", &proc, NS).is_empty());
+    cleanup(&sessions);
+}
+
+#[test]
+fn load_sandboxed_symlinked_registry_dir_loads_nothing() {
+    let (sessions, proc) = fixture("ls-dirlink");
+    let state = state_dir(&sessions);
+    namespaced(&proc, 5000, "5000\t7", 100, NS, "/w");
+    let outside = sessions.parent().unwrap().join("outside-registry");
+    fs::create_dir_all(&outside).unwrap();
+    fs::remove_dir_all(registry_dir(&state)).unwrap();
+    symlink(&outside, registry_dir(&state)).unwrap();
+    fs::write(
+        outside.join("7.json"),
+        serde_json::json!({
+            "pid": 7,
+            "procStart": "100",
+            "sessionId": "sid",
+            "messagingSocketPath": socket_for(&state, "run/s"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(load_sandboxed(&state, "jw-1", &proc, NS).is_empty());
     cleanup(&sessions);
 }

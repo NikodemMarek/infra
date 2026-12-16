@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{self, Command};
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use chrono::{DateTime, Local};
 use serde_json::{Map, Value};
 
+use crate::beneath::open_beneath;
 use crate::clone;
 use crate::cmd::{output_with_input, stdin_is_tty};
 use crate::jj::Jj;
@@ -24,6 +25,8 @@ use crate::workspace::{
     basename, dirname, is_dir, pick, repo_name, session_dir, session_path, sessions_root,
 };
 use crate::{AgentArgs, AttachArgs, ResumeArgs};
+
+const TRANSCRIPT_READ_CAP: u64 = 16 * 1024 * 1024;
 
 pub fn sh_quote(word: &str) -> String {
     let safe = |b: u8| b.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&b);
@@ -647,8 +650,13 @@ fn user_text(entry: &Map<String, Value>) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn transcript_title(path: &str) -> Option<String> {
-    let data = fs::read(path).ok()?;
+fn transcript_title(base: &str, id: &str) -> Option<String> {
+    let mut data = Vec::new();
+    open_beneath(Path::new(base), Path::new(&format!("{id}.jsonl")))
+        .ok()?
+        .take(TRANSCRIPT_READ_CAP)
+        .read_to_end(&mut data)
+        .ok()?;
     let (mut ai, mut custom) = (None, None);
     let mut first = String::new();
     for line in String::from_utf8_lossy(&data).lines() {
@@ -706,7 +714,11 @@ fn newest_transcript(name: &str, dir: &str, skip_live: bool) -> Result<Option<Ro
                 .ok()?
                 .strip_suffix(".jsonl")?
                 .to_string();
-            let mtime = fs::metadata(e.path()).ok()?.modified().ok()?;
+            let mtime = fs::symlink_metadata(e.path())
+                .ok()
+                .filter(fs::Metadata::is_file)?
+                .modified()
+                .ok()?;
             Some((mtime, id))
         })
         .collect();
@@ -723,7 +735,7 @@ fn newest_transcript(name: &str, dir: &str, skip_live: bool) -> Result<Option<Ro
         if live.contains(&id) {
             continue;
         }
-        let Some(title) = transcript_title(&format!("{base}/{id}.jsonl")) else {
+        let Some(title) = transcript_title(&base, &id) else {
             continue;
         };
         return Ok(Some(Row {
