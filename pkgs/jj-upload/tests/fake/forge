@@ -1,6 +1,4 @@
 #!/bin/sh
-# Fake `forge` CLI. PRs are stored as contract-shaped JSON in $FAKE_FORGE_DIR/prs.json.
-# Config files in $FAKE_FORGE_DIR: kind (gitlab|github), reopen_refuse, upload_fail (presence = on).
 set -eu
 d=${FAKE_FORGE_DIR:?FAKE_FORGE_DIR unset}
 mkdir -p "$d"
@@ -13,6 +11,8 @@ if [ "$kind" = gitlab ]; then
 else
   host=github.example.com project=o/p
 fi
+
+jq_defs='def strip($k): if $k == "gitlab" then split("\n") | map(select(startswith("/") | not)) | join("\n") else . end;'
 
 die() { echo "forge: $*" >&2; exit 1; }
 usage() { echo "fake forge: unexpected argv: $*" >&2; exit 99; }
@@ -89,7 +89,7 @@ case $cmd in
         if [ "$kind" = gitlab ]; then r="!$n"; else r="#$n"; fi
         new=$(jq -cn --arg f "$kind" --argjson n "$n" --arg r "$r" --arg u "$(pr_url "$n")" \
           --arg t "$title" --arg b "$body" --arg base "$base" --arg h "$head" --argjson dr "$draft" \
-          '{forge:$f,number:$n,ref:$r,url:$u,state:"open",draft:$dr,title:$t,body:$b,base:$base,head:$h,head_sha:null,landed:[]}')
+          "$jq_defs"'{forge:$f,number:$n,ref:$r,url:$u,state:"open",draft:$dr,title:$t,body:($b|strip($f)),base:$base,head:$h,head_sha:null,landed:[]}')
         save "$(jq -c --argjson v "$new" '. + [$v]' "$db")"
         echo "$new"
         ;;
@@ -98,12 +98,16 @@ case $cmd in
         n=$1
         shift
         need_pr "$n" > /dev/null
+        if [ -e "$d/edit_fail_once" ]; then
+          rm -f "$d/edit_fail_once"
+          die "edit failed"
+        fi
         patch='{}'
         while [ $# -gt 0 ]; do
           case $1 in
             --title) patch=$(printf '%s' "$patch" | jq -c --arg v "$2" '.title=$v'); shift 2 ;;
             --base) patch=$(printf '%s' "$patch" | jq -c --arg v "$2" '.base=$v'); shift 2 ;;
-            --body) patch=$(printf '%s' "$patch" | jq -c --arg v "$2" '.body=$v'); shift 2 ;;
+            --body) patch=$(printf '%s' "$patch" | jq -c --arg k "$kind" --arg v "$2" "$jq_defs"'.body=($v|strip($k))'); shift 2 ;;
             *) usage pr edit "$n" "$@" ;;
           esac
         done

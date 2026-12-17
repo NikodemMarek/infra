@@ -1,14 +1,20 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{json, Value};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct Fake(PathBuf);
 
 impl Fake {
     fn new(kind: &str) -> Fake {
-        let dir =
-            std::env::temp_dir().join(format!("fake-forge-test-{}-{kind}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "fake-forge-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("kind"), kind).unwrap();
@@ -67,6 +73,11 @@ fn fake_forge_behaves_like_the_contract() {
     );
     assert_eq!(f.json(&["pr", "list"]).as_array().unwrap().len(), 2);
     assert_eq!(f.json(&["pr", "edit", "1", "--title", "X"])["title"], "X");
+    std::fs::write(f.0.join("edit_fail_once"), "").unwrap();
+    assert_eq!(f.run(&["pr", "edit", "1", "--title", "Y"]).0, 1);
+    assert_eq!(f.json(&["pr", "view", "1"])["title"], "X");
+    assert_eq!(f.json(&["pr", "edit", "1", "--title", "Z"])["title"], "Z");
+    assert_eq!(f.json(&["pr", "edit", "1", "--title", "X"])["title"], "X");
     assert_eq!(f.json(&["pr", "close", "1"])["state"], "closed");
     assert_eq!(f.json(&["pr", "reopen", "1"])["state"], "open");
     std::fs::write(f.0.join("reopen_refuse"), "").unwrap();
@@ -99,4 +110,45 @@ fn fake_forge_github_kind() {
     assert_eq!(o.status.code(), Some(1));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("github has no file upload API"), "{err}");
+}
+
+#[test]
+fn fake_forge_gitlab_drops_quick_action_lines() {
+    let f = Fake::new("gitlab");
+    let pr = f.json(&[
+        "pr",
+        "create",
+        "--head",
+        "h",
+        "--base",
+        "main",
+        "--title",
+        "T",
+        "--body",
+        "/label ~x\nBody",
+    ]);
+    assert_eq!(pr["body"], "Body");
+    let edited = f.json(&["pr", "edit", "1", "--body", "/label ~y\nNew\n/draft"]);
+    assert_eq!(edited["body"], "New");
+    assert_eq!(f.json(&["pr", "view", "1"])["body"], "New");
+}
+
+#[test]
+fn fake_forge_github_keeps_slash_lines() {
+    let f = Fake::new("github");
+    let pr = f.json(&[
+        "pr",
+        "create",
+        "--head",
+        "h",
+        "--base",
+        "main",
+        "--title",
+        "T",
+        "--body",
+        "/label ~x\nBody",
+    ]);
+    assert_eq!(pr["body"], "/label ~x\nBody");
+    let edited = f.json(&["pr", "edit", "1", "--body", "/a\nB"]);
+    assert_eq!(edited["body"], "/a\nB");
 }

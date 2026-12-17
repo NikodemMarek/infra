@@ -171,6 +171,15 @@ pub fn stack_section(entries: &[(&str, &str)], current: &str, term: &str) -> Str
     lines.join("\n")
 }
 
+pub fn stack_block(text: &str) -> Option<String> {
+    let pattern = format!(
+        r"(?s){}.*?{}",
+        regex::escape(STACK_START),
+        regex::escape(STACK_END)
+    );
+    re(&pattern).find(text).map(|m| m.as_str().to_string())
+}
+
 pub fn strip_stack(text: &str) -> String {
     let pattern = format!(
         r"(?s)\n*{}.*?{}\n*",
@@ -178,6 +187,21 @@ pub fn strip_stack(text: &str) -> String {
         regex::escape(STACK_END)
     );
     re(&pattern).replace_all(text, "").trim().to_string()
+}
+
+pub fn mr_text(description: &str) -> (String, String) {
+    let mut lines = description.lines();
+    let title = lines.next().unwrap_or_default().trim().to_string();
+    let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
+    (title, body)
+}
+
+pub fn description_of(title: &str, body: &str) -> String {
+    if body.is_empty() {
+        title.to_string()
+    } else {
+        format!("{title}\n\n{body}")
+    }
 }
 
 fn expanduser(path: &str) -> String {

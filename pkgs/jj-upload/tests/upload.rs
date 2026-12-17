@@ -736,3 +736,445 @@ fn stale_branch_is_deleted_from_remote() {
     assert_eq!(e.remote_branch("nm/extra"), None);
     assert!(e.remote_branch(&a.branch).is_some());
 }
+
+fn describe(e: &Env, change: &str, message: &str) {
+    e.jj(&["describe", "-r", change, "-m", message]);
+}
+
+fn text_edits_since(e: &Env, before: usize, flag: &str) -> Vec<Vec<String>> {
+    e.calls()[before..]
+        .iter()
+        .filter(|c| Env::is_pr(c, "edit") && c.iter().any(|a| a == flag))
+        .cloned()
+        .collect()
+}
+
+fn flag_value<'a>(call: &'a [String], flag: &str) -> &'a str {
+    let at = call.iter().position(|a| a == flag).expect(flag);
+    &call[at + 1]
+}
+
+fn edit_mr_text(e: &Env, n: usize, title: &str, body: &str) {
+    let mut mr = e.mr(n);
+    mr["title"] = json!(title);
+    mr["body"] = json!(body);
+    e.set_mr(n, &mr);
+}
+
+#[test]
+fn described_commit_is_sent_to_unchanged_mr() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    describe(&e, &a.change, "feat: a2\n\nNew body");
+
+    e.upload(&[]).ok();
+
+    let r = refs(Forge::GitLab);
+    let mr1 = e.mr(1);
+    assert_eq!(mr1["title"], "feat: a2");
+    assert_eq!(
+        desc(&mr1),
+        format!("New body\n\n{}", stack_block(&r, "!1", Forge::GitLab))
+    );
+    assert_eq!(e.description_of(&a.change).trim(), "feat: a2\n\nNew body");
+}
+
+#[test]
+fn github_body_added_to_bodyless_change_is_sent() {
+    let (e, _a, b) = stack(Forge::GitHub);
+    e.upload(&[]).ok();
+    describe(&e, &b.change, "feat: b\n\nBody B");
+
+    e.upload(&[]).ok();
+
+    let r = refs(Forge::GitHub);
+    assert_eq!(
+        desc(&e.mr(2)),
+        format!("Body B\n\n{}", stack_block(&r, "#2", Forge::GitHub))
+    );
+    assert_eq!(e.mr(2)["title"], "feat: b");
+}
+
+#[test]
+fn edited_mr_wins_over_local_edit() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    let r = refs(Forge::GitLab);
+    let block = stack_block(&r, "!1", Forge::GitLab);
+    let edited_body = format!("Edited body\n\n{block}");
+    edit_mr_text(&e, 1, "feat: a edited", &edited_body);
+    describe(&e, &a.change, "feat: a local\n\nLocal body");
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    assert_eq!(
+        e.description_of(&a.change).trim(),
+        "feat: a edited\n\nEdited body"
+    );
+    assert_eq!(e.mr(1)["title"], "feat: a edited");
+    assert_eq!(desc(&e.mr(1)), edited_body);
+    assert!(
+        text_edits_since(&e, before, "--title").is_empty(),
+        "{:?}",
+        e.calls()
+    );
+}
+
+#[test]
+fn second_upload_without_edits_writes_no_text() {
+    let (e, _a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    assert!(text_edits_since(&e, before, "--title").is_empty());
+    assert!(text_edits_since(&e, before, "--body").is_empty());
+}
+
+#[test]
+fn sync_keeps_local_description_and_writes_nothing() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    describe(&e, &a.change, "feat: a local\n\nLocal body");
+    let before = e.calls().len();
+
+    e.upload(&["sync"]).ok();
+
+    assert_eq!(
+        e.description_of(&a.change).trim(),
+        "feat: a local\n\nLocal body"
+    );
+    let new_calls = &e.calls()[before..];
+    assert!(
+        !new_calls.iter().any(|c| Env::is_mutating(c)),
+        "forge write: {new_calls:?}"
+    );
+}
+
+#[test]
+fn sync_pulls_edited_mr_text() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    let r = refs(Forge::GitLab);
+    let block = stack_block(&r, "!1", Forge::GitLab);
+    edit_mr_text(&e, 1, "feat: a edited", &format!("Edited body\n\n{block}"));
+    let before = e.calls().len();
+
+    e.upload(&["sync"]).ok();
+
+    assert_eq!(
+        e.description_of(&a.change).trim(),
+        "feat: a edited\n\nEdited body"
+    );
+    let new_calls = &e.calls()[before..];
+    assert!(
+        !new_calls.iter().any(|c| Env::is_mutating(c)),
+        "forge write: {new_calls:?}"
+    );
+}
+
+#[test]
+fn body_without_blank_line_is_stable() {
+    let e = Env::new(Forge::GitLab);
+    let c = e.add_change("c.txt", "feat: c\nBody C");
+    e.upload(&[]).ok();
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    assert_eq!(e.description_of(&c).trim(), "feat: c\nBody C");
+    assert!(text_edits_since(&e, before, "--body").is_empty());
+}
+
+fn assert_remote_equals_local(e: &Env, changes: &[&Change]) {
+    for c in changes {
+        assert_eq!(
+            e.remote_branch(&c.branch),
+            Some(e.commit_of(&c.change)),
+            "{}",
+            c.branch
+        );
+    }
+}
+
+const QUICK_ACTION_MESSAGE: &str = "feat: q\n\n/label ~skip_changelog_generation\nBody";
+
+fn body_edits_since(e: &Env, before: usize) -> Vec<Vec<String>> {
+    text_edits_since(e, before, "--body")
+}
+
+#[test]
+fn failed_send_keeps_local_edit_and_retries() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    describe(&e, &a.change, "feat: a2\n\nNew body");
+    e.fake_on("edit_fail_once");
+
+    let failed = e.upload(&[]);
+
+    assert_ne!(failed.code, 0, "stderr: {}", failed.stderr);
+    assert_eq!(e.mr(1)["title"], "feat: a");
+    assert_eq!(e.description_of(&a.change).trim(), "feat: a2\n\nNew body");
+
+    e.upload(&[]).ok();
+
+    let r = refs(Forge::GitLab);
+    assert_eq!(e.mr(1)["title"], "feat: a2");
+    assert_eq!(
+        desc(&e.mr(1)),
+        format!("New body\n\n{}", stack_block(&r, "!1", Forge::GitLab))
+    );
+    assert_eq!(e.description_of(&a.change).trim(), "feat: a2\n\nNew body");
+}
+
+#[test]
+fn local_edit_after_sync_is_sent() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    let r = refs(Forge::GitLab);
+    let block = stack_block(&r, "!1", Forge::GitLab);
+    edit_mr_text(&e, 1, "feat: a edited", &format!("Edited body\n\n{block}"));
+    e.upload(&["sync"]).ok();
+    assert_eq!(
+        e.description_of(&a.change).trim(),
+        "feat: a edited\n\nEdited body"
+    );
+    describe(&e, &a.change, "feat: a again\n\nAgain body");
+
+    e.upload(&[]).ok();
+
+    assert_eq!(e.mr(1)["title"], "feat: a again");
+    assert_eq!(desc(&e.mr(1)), format!("Again body\n\n{block}"));
+    assert_eq!(
+        e.description_of(&a.change).trim(),
+        "feat: a again\n\nAgain body"
+    );
+}
+
+#[test]
+fn sent_description_converges() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    describe(&e, &a.change, "feat: a2\n\nNew body");
+    e.upload(&[]).ok();
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    assert!(text_edits_since(&e, before, "--title").is_empty());
+    assert!(body_edits_since(&e, before).is_empty());
+    assert_eq!(e.description_of(&a.change).trim(), "feat: a2\n\nNew body");
+}
+
+#[test]
+fn image_link_is_pulled_in_the_same_run_then_stable() {
+    let e = Env::new(Forge::GitLab);
+    e.write(".gitignore", "shot.png\n");
+    let c = e.add_change("p.txt", "feat: pic");
+    e.upload(&[]).ok();
+    e.write("shot.png", "png\n");
+    describe(&e, &c, "feat: pic\n\n![shot](shot.png)");
+    let before_pull = e.calls().len();
+    e.upload(&[]).ok();
+
+    assert!(
+        e.calls()[before_pull..]
+            .iter()
+            .any(|c| matches!(Env::args(c), [u, ..] if u == "upload")),
+        "no upload call: {:?}",
+        e.calls()
+    );
+    let pulled = e.description_of(&c);
+    assert!(pulled.contains("![shot](/uploads/"), "{pulled}");
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    assert!(text_edits_since(&e, before, "--title").is_empty());
+    assert!(body_edits_since(&e, before).is_empty());
+    assert_eq!(e.description_of(&c), pulled);
+}
+
+#[test]
+fn dry_run_does_not_pull_into_commit() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    let r = refs(Forge::GitLab);
+    let block = stack_block(&r, "!1", Forge::GitLab);
+    edit_mr_text(&e, 1, "feat: a edited", &format!("Edited body\n\n{block}"));
+    let commit = e.commit_of(&a.change);
+
+    e.upload(&["-n"]).ok();
+
+    assert_eq!(e.description_of(&a.change).trim(), "feat: a\n\nBody A");
+    assert_eq!(e.commit_of(&a.change), commit);
+}
+
+#[test]
+fn dry_run_does_not_send_to_mr() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    describe(&e, &a.change, "feat: a2\n\nNew body");
+    let before = e.calls().len();
+
+    e.upload(&["-n"]).ok();
+
+    assert!(
+        !e.calls()[before..].iter().any(|c| Env::is_pr(c, "edit")),
+        "{:?}",
+        e.calls()
+    );
+    assert_eq!(e.mr(1)["title"], "feat: a");
+    assert_eq!(e.description_of(&a.change).trim(), "feat: a2\n\nNew body");
+}
+
+#[test]
+fn one_send_writes_body_once_in_a_stack() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    describe(&e, &a.change, "feat: a2\n\nNew body");
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    let edits = body_edits_since(&e, before);
+    assert_eq!(edits.len(), 1, "{:?}", e.calls());
+    assert_eq!(Env::args(&edits[0])[2], "1");
+}
+
+#[test]
+fn quick_action_in_local_description_is_pulled_back_in_the_same_run() {
+    let (e, a, b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    describe(&e, &a.change, "feat: a\n\n/label ~x\nBody");
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    let edits = body_edits_since(&e, before);
+    assert_eq!(edits.len(), 1, "{:?}", e.calls());
+    assert!(
+        flag_value(&edits[0], "--body").starts_with("/label ~x\nBody"),
+        "{:?}",
+        edits[0]
+    );
+    assert_eq!(e.description_of(&a.change).trim(), "feat: a\n\nBody");
+    assert_remote_equals_local(&e, &[&a, &b]);
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    assert!(text_edits_since(&e, before, "--title").is_empty());
+    assert!(body_edits_since(&e, before).is_empty());
+}
+
+#[test]
+fn quick_action_in_new_change_is_pulled_back_in_the_same_run() {
+    let e = Env::new(Forge::GitLab);
+    let c = e.add_change("q.txt", QUICK_ACTION_MESSAGE);
+
+    e.upload(&[]).ok();
+
+    let creates = pr_create_calls(&e);
+    assert_eq!(creates.len(), 1);
+    assert_eq!(
+        flag_value(&creates[0], "--body"),
+        "/label ~skip_changelog_generation\nBody"
+    );
+    assert_eq!(e.description_of(&c).trim(), "feat: q\n\nBody");
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    assert!(text_edits_since(&e, before, "--title").is_empty());
+    assert!(body_edits_since(&e, before).is_empty());
+    assert_eq!(e.description_of(&c).trim(), "feat: q\n\nBody");
+}
+
+#[test]
+fn edit_after_sync_squashed_remote_commit_is_sent() {
+    let (e, a, _b) = stack(Forge::GitLab);
+    e.upload(&[]).ok();
+    let pushed = e.remote_branch(&a.branch).unwrap();
+    remote_commit(&e, &a.branch, &pushed, "a.txt", "remote edit\n");
+    e.upload(&["sync"]).ok();
+    describe(&e, &a.change, "feat: a renamed\n\nRenamed body");
+
+    e.upload(&[]).ok();
+
+    assert_eq!(e.mr(1)["title"], "feat: a renamed");
+    assert_eq!(
+        e.description_of(&a.change).trim(),
+        "feat: a renamed\n\nRenamed body"
+    );
+}
+
+#[test]
+fn github_pull_takes_edited_pr_text_into_commit() {
+    let (e, a, _b) = stack(Forge::GitHub);
+    e.upload(&[]).ok();
+    let r = refs(Forge::GitHub);
+    let block = stack_block(&r, "#1", Forge::GitHub);
+    edit_mr_text(&e, 1, "feat: a edited", &format!("Edited body\n\n{block}"));
+    let before = e.calls().len();
+
+    e.upload(&[]).ok();
+
+    assert_eq!(
+        e.description_of(&a.change).trim(),
+        "feat: a edited\n\nEdited body"
+    );
+    assert!(text_edits_since(&e, before, "--title").is_empty());
+    assert!(body_edits_since(&e, before).is_empty());
+}
+
+#[test]
+fn quick_action_on_bottom_of_new_stack_leaves_branches_equal_and_second_upload_quiet() {
+    let e = Env::new(Forge::GitLab);
+    let a_id = e.add_change("a.txt", "feat: a\n\n/label ~x\nBody A");
+    let b_id = e.add_change("b.txt", "feat: b");
+    let a = Change {
+        branch: format!("nm/feat-a-{a_id}"),
+        change: a_id,
+    };
+    let b = Change {
+        branch: format!("nm/feat-b-{b_id}"),
+        change: b_id,
+    };
+
+    e.upload(&[]).ok();
+
+    assert_remote_equals_local(&e, &[&a, &b]);
+    assert_eq!(e.description_of(&a.change).trim(), "feat: a\n\nBody A");
+    assert_eq!(e.description_of(&b.change).trim(), "feat: b");
+    let changes = stack_changes(&e);
+    let before = e.calls().len();
+
+    let second = e.upload(&[]);
+
+    second.ok();
+    assert_eq!(stack_changes(&e), changes);
+    assert!(!e
+        .jj(&["log", "--no-graph", "-r", "all()", "-T", "description"])
+        .contains("remote changes on"));
+    assert!(text_edits_since(&e, before, "--title").is_empty());
+    assert!(body_edits_since(&e, before).is_empty());
+    assert_remote_equals_local(&e, &[&a, &b]);
+}
+
+#[test]
+fn describe_after_create_take_back_is_sent() {
+    let e = Env::new(Forge::GitLab);
+    let c = e.add_change("q.txt", QUICK_ACTION_MESSAGE);
+    e.upload(&[]).ok();
+    assert_eq!(e.description_of(&c).trim(), "feat: q\n\nBody");
+    describe(&e, &c, "feat: q2\n\nNew body");
+
+    e.upload(&[]).ok();
+
+    assert_eq!(e.mr(1)["title"], "feat: q2");
+    assert!(desc(&e.mr(1)).starts_with("New body"), "{}", desc(&e.mr(1)));
+    assert_eq!(e.description_of(&c).trim(), "feat: q2\n\nNew body");
+}

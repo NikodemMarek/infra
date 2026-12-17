@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::cmd::Result;
-use crate::forge::{strip_stack, Forge, Mr};
+use crate::forge::{description_of, mr_text, strip_stack, Forge, Mr};
 use crate::jj::{choose_bookmark, trunc, Commit, Jj, DEFAULT_REVSET, REMOTE_TITLE};
 
 fn first_line(text: &str) -> &str {
@@ -16,43 +16,68 @@ fn names_of(commits: &[Commit], prefix: &str) -> HashMap<String, String> {
         .collect()
 }
 
-pub fn pull_descriptions(
+pub struct Reconciled {
+    pub pulled: bool,
+    pub outgoing: HashMap<String, Mr>,
+}
+
+pub fn reconcile_descriptions(
     commits: &[Commit],
     fg: &Forge,
     prefix: &str,
     pushed: &BTreeMap<String, String>,
     dry_run: bool,
-) -> Result<bool> {
-    let mut pulled = false;
+) -> Result<Reconciled> {
+    let mut reconciled = Reconciled {
+        pulled: false,
+        outgoing: HashMap::new(),
+    };
     for c in commits {
         let (branch, _) = choose_bookmark(c, prefix);
-        let mr = if pushed.contains_key(&branch) {
-            fg.find(&branch)?
-        } else {
-            None
-        };
-        let Some(mr) = mr.filter(|m| m.state != "merged") else {
+        if !pushed.contains_key(&branch) {
+            continue;
+        }
+        let Some(mr) = fg.find(&branch)?.filter(|m| m.state != "merged") else {
             continue;
         };
-        let mut remote_desc = mr.title.trim().to_string();
-        let body = strip_stack(&mr.body);
-        if !body.is_empty() {
-            remote_desc.push_str("\n\n");
-            remote_desc.push_str(&body);
+        let local = mr_text(&c.description);
+        let remote = (mr.title.trim().to_string(), strip_stack(&mr.body));
+        if local == remote {
+            continue;
         }
-        if remote_desc != c.description.trim() {
+        let known: Vec<(String, String)> = Jj::evolog_descriptions(&c.commit)?
+            .iter()
+            .map(|d| mr_text(d))
+            .collect();
+        if known.contains(&remote) {
+            if dry_run {
+                eprintln!(
+                    "  would send title/description of {} to {}",
+                    c.short(),
+                    mr.reference
+                );
+            }
+            reconciled.outgoing.insert(c.change.clone(), mr);
+            continue;
+        }
+        let remote_desc = description_of(&remote.0, &remote.1);
+        if dry_run {
+            eprintln!(
+                "  would pull title/description of {} into {}",
+                mr.reference,
+                c.short()
+            );
+        } else {
+            Jj::describe(&c.change, &remote_desc)?;
+            reconciled.pulled = true;
             eprintln!(
                 "  pulled title/description of {} into {}",
                 mr.reference,
                 c.short()
             );
-            if !dry_run {
-                Jj::describe(&c.change, &remote_desc)?;
-                pulled = true;
-            }
         }
     }
-    Ok(pulled)
+    Ok(reconciled)
 }
 
 fn merged_bottom(

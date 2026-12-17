@@ -208,6 +208,22 @@ impl Jj {
         Ok(out.split_whitespace().map(String::from).collect())
     }
 
+    pub fn evolog_descriptions(rev: &str) -> Result<Vec<String>> {
+        let out = jj(&[
+            "evolog",
+            "-r",
+            rev,
+            "--no-graph",
+            "-T",
+            r#"commit.description() ++ "\x1e""#,
+        ])?;
+        Ok(out
+            .split(RS)
+            .filter(|d| !d.trim().is_empty())
+            .map(String::from)
+            .collect())
+    }
+
     pub fn interdiff_is_empty(from: &str, to: &str) -> Result<bool> {
         let out = jj(&["interdiff", "--from", from, "--to", to, "--summary"])?;
         Ok(out.trim().is_empty())
