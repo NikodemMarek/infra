@@ -191,6 +191,9 @@ struct AgentArgs {
     #[arg(help = "turn on Claude in Chrome (interactive sessions only)")]
     #[arg(long)]
     chrome: bool,
+    #[arg(help = "Claude model for the session, e.g. sonnet")]
+    #[arg(long, value_name = "MODEL")]
+    model: Option<String>,
     #[arg(
         help = "[repo name or clone URL] [prompt...]; after a leading -- everything is the prompt"
     )]

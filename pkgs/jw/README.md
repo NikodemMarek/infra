@@ -39,7 +39,8 @@ Resuming continues a Claude transcript in its clone, picking among the records t
 
 A session that reports to a supervisor is headless by default; one that does not is interactive and reports to the user.
 
-- Interactive: Claude runs in a shpool session, the user can attach, and a turn end that nobody is attached to is relayed to the supervisor (if any). `--chrome` adds Claude in Chrome (`claude --chrome`) so it can drive the user's logged-in Chrome; it is recorded, `jw resume` passes it again, and it is refused for workers, headless sessions and sandboxes.
+- Interactive: Claude runs in a shpool session, the user can attach, and a turn end that nobody is attached to is relayed to the supervisor (if any). `--chrome` adds Claude in Chrome (`claude --chrome`) so it can drive the user's logged-in Chrome; it is recorded, `jw resume` passes it again, and it is refused for workers, headless sessions and sandboxes. The session plans and hands the page navigation to its `browser` subagent (Sonnet).
+- Any session: `--model MODEL` (e.g. `sonnet`) appends `--model MODEL` to the Claude launch of every role; it is recorded, and `jw resume` and every headless turn pass it again.
 - Headless: there is no long-running process. Each turn is one `claude -p` run, resumed from the Claude session id the previous run reported (`claude_session` in the record; the newest transcript in the workspace may be another session that cd'd there), inside a transient user unit; the unit runs queued messages until the queue is empty and then exits. Not a long-lived stream-json host per session, because that adds a daemon and IPC to buy live permission prompts, and headless sessions deny and report instead.
 
 A turn is open from the moment the runner claims messages until it closes. The record shows that a turn is open; whether it is still running is asked of systemd, and an open turn with no unit means it died.
