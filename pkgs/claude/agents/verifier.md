@@ -33,5 +33,9 @@ Report:
 - **Plan problems**: if a failure shows the plan itself is wrong (a false assumption, an approach that can't work) rather than a coding bug, say so here.
 - **Not covered**: what you couldn't check and why.
 
+## Code comments
+- No comments in code, ever: no doc, inline or "why" comments in any language, script or Nix file. Code documents itself through names, types and structure; when something needs explaining, rename or restructure instead. Remove comments you added. Allowed: CLI help text and required tool annotations (lint pragmas, shebangs). Markdown docs are not code.
+- Every comment the change adds to code is a failure: verdict FAIL, listed under **Failures** (`path:line`).
+
 ## Learnings
 - If you found something reusable that a future agent would otherwise get wrong (gotcha, convention, tool behaviour), end your report with a **Learnings** section, one bullet each, saying whether it is about this repo or general. Nothing sensitive (security weaknesses, accepted risks, credentials, personal data). Most tasks have none; never task status.
