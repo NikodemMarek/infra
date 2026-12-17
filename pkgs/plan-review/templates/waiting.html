@@ -44,10 +44,17 @@
 <h3>Review requests <span class="meta">{{ requests.len() }}</span></h3>
 <ul class="rows">
 {% for r in requests %}
-<li class="line">{% if let Some(href) = r.href %}<a class="ref" href="{{ href }}">{{ r.label }}</a>{% else %}<span class="ref">{{ r.label }}</span>{% endif %}
-<span class="trunc" title="{{ r.title }}">{{ r.title }}</span>
-<span class="meta nowrap">by {{ r.author }}</span>{% if r.draft %}<span class="pill neutral">draft</span>{% endif %}
-</li>
+{% include "request.html" %}
 {% endfor %}
 </ul>
+{% endif %}
+{% if !draft_requests.is_empty() %}
+<details id="requests-draft">
+<summary>{{ draft_requests.len() }} draft review request{% if draft_requests.len() != 1 %}s{% endif %}</summary>
+<ul class="rows">
+{% for r in draft_requests %}
+{% include "request.html" %}
+{% endfor %}
+</ul>
+</details>
 {% endif %}

@@ -19,8 +19,15 @@ fn gl_item(iid: u64, pid: u64, updated: &str) -> Value {
         "web_url": format!("https://{GL}/g/p/-/merge_requests/{iid}"),
         "draft": false, "work_in_progress": false, "updated_at": updated,
         "references": {"short": format!("!{iid}"), "full": format!("g/p!{iid}")},
-        "detailed_merge_status": "conflict"
+        "detailed_merge_status": "conflict", "target_branch": "main"
     })
+}
+
+fn gl_project(e: &mut Env, pid: u64, default_branch: Value, archived: bool) {
+    e.route(
+        &format!("GET projects/{pid}"),
+        json!({"default_branch": default_branch, "archived": archived}),
+    );
 }
 
 fn gl_routes(e: &mut Env, pid: u64, iid: u64, pipeline: Value, approvals: Value, disc: Value) {
@@ -36,6 +43,7 @@ fn gl_routes_status(
     approvals: Value,
     disc: Value,
 ) {
+    gl_project(e, pid, json!("main"), false);
     e.route(
         &format!("GET projects/{pid}/merge_requests/{iid}"),
         json!({"iid": iid, "head_pipeline": pipeline, "detailed_merge_status": status}),
@@ -99,6 +107,7 @@ fn gitlab_maps_item() {
             "forge": "gitlab", "host": GL, "project": "g/p", "number": 7, "ref": "!7",
             "url": format!("https://{GL}/g/p/-/merge_requests/7"), "title": "t7",
             "draft": true, "updated_at": "2026-01-01T00:00:00Z",
+            "base": "main", "default_branch": "main", "archived": false,
             "status": {
                 "pipeline": "success",
                 "approvals": {"approved": true, "given": ["bob", "eve"], "left": 0},
@@ -177,6 +186,7 @@ fn gitlab_pipeline_variants() {
 fn gitlab_missing_head_pipeline_is_none() {
     let mut e = Env::outside().cred(&[GL]);
     e.route(GL_LIST, json!([gl_item(7, 5, "2026-01-01T00:00:00Z")]));
+    gl_project(&mut e, 5, json!("main"), false);
     e.route(
         "GET projects/5/merge_requests/7",
         json!({"iid": 7, "detailed_merge_status": "mergeable"}),
@@ -258,6 +268,9 @@ struct Pull {
     decision: Value,
     reviews: Vec<Value>,
     threads: Vec<Value>,
+    base: &'static str,
+    default_branch: Value,
+    archived: bool,
 }
 
 impl Pull {
@@ -270,12 +283,17 @@ impl Pull {
             decision: Value::Null,
             reviews: vec![],
             threads: vec![],
+            base: "main",
+            default_branch: json!({"name": "main"}),
+            archived: false,
         }
     }
 
     fn response(&self) -> Value {
-        json!({"data": {"repository": {"pullRequest": {
-            "isDraft": self.draft, "updatedAt": self.updated,
+        json!({"data": {"repository": {
+            "isArchived": self.archived, "defaultBranchRef": self.default_branch,
+            "pullRequest": {
+            "baseRefName": self.base, "isDraft": self.draft, "updatedAt": self.updated,
             "headRefOid": self.sha, "mergeStateStatus": self.merge_state,
             "reviewDecision": self.decision,
             "latestOpinionatedReviews": {"nodes": self.reviews},
@@ -328,6 +346,7 @@ fn github_maps_item() {
             "forge": "github", "host": "github.com", "project": "o/r", "number": 3,
             "ref": "#3", "url": GH_URL, "title": "gh3", "draft": true,
             "updated_at": "2026-01-01T00:00:00Z",
+            "base": "main", "default_branch": "main", "archived": false,
             "status": {
                 "pipeline": "failed",
                 "approvals": {"approved": true, "given": ["bob"], "left": null},
@@ -607,6 +626,25 @@ fn failing_gitlab_detail_request_fails_and_names_host() {
 }
 
 #[test]
+fn failing_gitlab_project_request_fails_and_names_host() {
+    let mut e = two_hosts();
+    e.route_error("GET projects/5", "HTTP 500");
+    let out = e.forge(
+        &LIST
+            .iter()
+            .copied()
+            .chain([GL, "--host", "github.com"])
+            .collect::<Vec<_>>(),
+    );
+    out.fails();
+    assert!(
+        out.stderr.starts_with(&format!("forge: {GL}: ")),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
 fn failing_github_graphql_fails_and_names_host() {
     let mut e = two_hosts();
     e.route_error(GH_STATUS, "boom");
@@ -646,4 +684,99 @@ fn mine_with_head_is_usage_error() {
         .cred(&[GL])
         .forge(&["pr", "list", "--mine", "--host", GL, "--head", "x"])
         .usage_error();
+}
+
+fn project_gets(e: &Env, pid: u64) -> usize {
+    let p = format!("projects/{pid}");
+    e.api_calls()
+        .iter()
+        .filter(|c| c["method"] == "GET" && c["path"] == p.as_str())
+        .count()
+}
+
+#[test]
+fn gitlab_base_comes_from_the_list_item_and_default_branch_from_the_project() {
+    let mut e = Env::outside().cred(&[GL]);
+    let mut item = gl_item(7, 5, "2026-01-01T00:00:00Z");
+    item["target_branch"] = json!("feature/x");
+    e.route(GL_LIST, json!([item]));
+    gl_routes(&mut e, 5, 7, Value::Null, no_approvals(), json!([]));
+    gl_project(&mut e, 5, json!("develop"), false);
+    let v = mine(&e, &[GL]);
+    assert_eq!(v[0]["base"], "feature/x");
+    assert_eq!(v[0]["default_branch"], "develop");
+    assert_eq!(v[0]["archived"], false);
+}
+
+#[test]
+fn gitlab_archived_project() {
+    let mut e = Env::outside().cred(&[GL]);
+    e.route(GL_LIST, json!([gl_item(7, 5, "2026-01-01T00:00:00Z")]));
+    gl_routes(&mut e, 5, 7, Value::Null, no_approvals(), json!([]));
+    gl_project(&mut e, 5, json!("main"), true);
+    assert_eq!(mine(&e, &[GL])[0]["archived"], true);
+}
+
+#[test]
+fn gitlab_null_default_branch_is_null() {
+    let mut e = Env::outside().cred(&[GL]);
+    e.route(GL_LIST, json!([gl_item(7, 5, "2026-01-01T00:00:00Z")]));
+    gl_routes(&mut e, 5, 7, Value::Null, no_approvals(), json!([]));
+    gl_project(&mut e, 5, Value::Null, false);
+    assert_eq!(mine(&e, &[GL])[0]["default_branch"], Value::Null);
+}
+
+#[test]
+fn gitlab_fetches_one_project_request_per_distinct_project() {
+    let mut e = Env::outside().cred(&[GL]);
+    e.route(
+        GL_LIST,
+        json!([
+            gl_item(1, 5, "2026-01-01T00:00:00Z"),
+            gl_item(2, 6, "2026-03-01T00:00:00Z"),
+            gl_item(3, 5, "2026-02-01T00:00:00Z")
+        ]),
+    );
+    gl_routes(&mut e, 5, 1, Value::Null, no_approvals(), json!([]));
+    gl_routes(&mut e, 6, 2, Value::Null, no_approvals(), json!([]));
+    gl_routes(&mut e, 5, 3, Value::Null, no_approvals(), json!([]));
+    gl_project(&mut e, 5, json!("main"), false);
+    gl_project(&mut e, 6, json!("trunk"), true);
+    let v = mine(&e, &[GL]);
+    let by = |n: u64| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["number"] == n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by(2)["default_branch"], "trunk");
+    assert_eq!(by(2)["archived"], true);
+    assert_eq!(by(1)["default_branch"], "main");
+    assert_eq!(by(3)["archived"], false);
+    assert_eq!(project_gets(&e, 5), 1);
+    assert_eq!(project_gets(&e, 6), 1);
+}
+
+#[test]
+fn github_base_default_branch_and_archived() {
+    let mut pull = Pull::new();
+    pull.base = "feature";
+    pull.default_branch = json!({"name": "trunk"});
+    pull.archived = true;
+    let v = mine(&gh_env(&pull), &["github.com"]);
+    assert_eq!(v[0]["base"], "feature");
+    assert_eq!(v[0]["default_branch"], "trunk");
+    assert_eq!(v[0]["archived"], true);
+}
+
+#[test]
+fn github_null_default_branch_ref_is_null() {
+    let mut pull = Pull::new();
+    pull.default_branch = Value::Null;
+    assert_eq!(
+        mine(&gh_env(&pull), &["github.com"])[0]["default_branch"],
+        Value::Null
+    );
 }
