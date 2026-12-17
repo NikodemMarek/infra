@@ -36,5 +36,8 @@ Work from the Contract only:
 
 Report the test files written, the cases they cover, the compile/run result against the stubs, and the Contract questions.
 
+## Code comments
+- No comments in code, ever: no doc, inline or "why" comments in any language, script or Nix file. Code documents itself through names, types and structure; when something needs explaining, rename or restructure instead. Remove comments you added. Allowed: CLI help text and required tool annotations (lint pragmas, shebangs). Markdown docs are not code.
+
 ## Learnings
 - If you found something reusable that a future agent would otherwise get wrong (gotcha, convention, tool behaviour), end your report with a **Learnings** section, one bullet each, saying whether it is about this repo or general. Nothing sensitive (security weaknesses, accepted risks, credentials, personal data). Most tasks have none; never task status.

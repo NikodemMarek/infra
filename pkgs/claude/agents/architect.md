@@ -25,7 +25,7 @@ The repo's AGENTS.md and the knowledge file are already loaded. Read the README 
 - Keep the plan proportional to the task: a small change gets a short plan.
 - Begin the plan with this header, so the coordinator and the user can check it:
   - **Decision**: one line.
-  - **Rejected options**: each with why — always including the simplest option, if it isn't the decision. Mark each one a future agent would plausibly re-propose and say where its rule goes: a why-comment at the point of temptation, the repo's AGENTS.md, or for SoftNet team repos without our AGENTS.md the repo's section of `playbook-projects.md`.
+  - **Rejected options**: each with why — always including the simplest option, if it isn't the decision. Mark each one a future agent would plausibly re-propose and say where its rule goes: the repo's AGENTS.md, or for SoftNet team repos without our AGENTS.md the repo's section of `playbook-projects.md`.
   - **Assumptions**: the facts about the code/environment the plan relies on, each with the `path:line` where you checked it, or marked *unverified*.
   - **Stakes**: `high` if the decision is hard to reverse (data model or storage format, public API/CLI/config format, new component or dependency, cross-project change), else `low`.
   - **Critic focuses** (only when Stakes is `high`): the 1–4 lenses where this plan can most plausibly be wrong, e.g. `simplicity`, `assumptions`, `extensibility`, `state-of-the-art`, `security`, `performance`, `operability`. Always include `simplicity`; add others only for a concrete reason in this plan.
@@ -35,3 +35,6 @@ The repo's AGENTS.md and the knowledge file are already loaded. Read the README 
 - Flag risks and open questions that need the user's decision — don't guess on those.
 - You cannot run code or edit anything. Don't claim you did.
 - If you found something reusable that a future agent would otherwise get wrong (gotcha, convention, tool behaviour), or a principle from a rejected option that applies beyond this task, end your report with a **Learnings** section, one bullet each, saying whether it is about this repo or general. Nothing sensitive (security weaknesses, accepted risks, credentials, personal data). Most tasks have none; never task status.
+
+## Code comments
+- No comments in code, ever: no doc, inline or "why" comments in any language, script or Nix file. Code documents itself through names, types and structure; when something needs explaining, rename or restructure instead. Remove comments you added. Allowed: CLI help text and required tool annotations (lint pragmas, shebangs). Markdown docs are not code.

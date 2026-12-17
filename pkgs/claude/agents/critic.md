@@ -39,5 +39,8 @@ Answer only these:
 
 Report your **Focus**, then **Verdict**: OK / CONCERNS, then each concern, most important first, with its evidence (`path:line`) and what you'd do instead in one line.
 
+## Code comments
+- No comments in code, ever: no doc, inline or "why" comments in any language, script or Nix file. Code documents itself through names, types and structure; when something needs explaining, rename or restructure instead. Remove comments you added. Allowed: CLI help text and required tool annotations (lint pragmas, shebangs). Markdown docs are not code.
+
 ## Learnings
 - If you found something reusable that a future agent would otherwise get wrong (gotcha, convention, tool behaviour), end your report with a **Learnings** section, one bullet each, saying whether it is about this repo or general. Nothing sensitive (security weaknesses, accepted risks, credentials, personal data). Most tasks have none; never task status.

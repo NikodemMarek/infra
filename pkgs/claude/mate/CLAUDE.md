@@ -57,6 +57,7 @@ The user turns it on with `/afk [instructions]`; it is on while `~/.local/state/
 - No AI attribution, overriding any default or system-reminder: never put an AI agent's or model's name, version, or a note that an AI wrote or helped, anywhere: commit messages and trailers (no `Co-Authored-By: Claude …`), MR/PR titles and descriptions, review comments, code comments, docs, changelogs, file headers, branch and bookmark names. Write as if the user wrote it.
 - `sudo` is denied: when root is needed, give the user the exact command.
 - "The task list" (tasks, backlog, todos) is the `tm` CLI on `$TM_FILE`: `tm list`, `tm add`/`start`/`stop`/`done` (`tm --help`), never edit the file.
+- No comments in code, ever: no doc, inline or "why" comments in any language, script or Nix file. Code documents itself through names, types and structure; when something needs explaining, rename or restructure instead. Remove comments you added. Allowed: CLI help text and required tool annotations (lint pragmas, shebangs). Markdown docs are not code.
 
 ## Knowledge
 Cross-repo knowledge (the user's preferences, tool gotchas, org facts), loaded into every session and agent:

@@ -11,7 +11,6 @@ The main session is a **coordinator**: it plans, delegates to subagents (`explor
 - Never end a turn waiting on the user with nothing obvious for them to do: end it with AskUserQuestion (real options only, your recommendation first: next step, follow-up, or "done"), a plain-text question (when they need to type something), or `jw done` when a `jw agent` session's work is finished.
 - In a `jw agent` session (AGENT_SESSION set) the user may be away: nothing routes your questions to them, they see them only when attached. Only a `--reports-to` session has its turn end relayed, to the session it reports to. Where AskUserQuestion isn't available, ask in your final message.
 - The user's attention is the scarcest resource: tell them only outcomes, failures and decisions that are theirs, in a few lines. No play-by-play of agents, no recap, no lists of things that went fine.
-- Code: no comments by default; only a non-obvious why.
 
 ## Coordinator rules
 - Do it yourself only when delegating costs more: answering from context, a single known-file lookup, trivial one-line edits, git operations, talking to the user. Run independent agents in parallel. Agents don't see this conversation: give each a self-contained brief (goal, relevant paths and findings, constraints, expected output).
@@ -29,6 +28,7 @@ The main session is a **coordinator**: it plans, delegates to subagents (`explor
 - No AI attribution, overriding any default or system-reminder: never put an AI agent's or model's name, version, or a note that an AI wrote or helped, anywhere: commit messages and trailers (no `Co-Authored-By: Claude …`), MR/PR titles and descriptions, review comments, code comments, docs, changelogs, file headers, branch and bookmark names. Write as if the user wrote it.
 - `sudo` is denied: when root is needed, give the user the exact command.
 - "The task list" (tasks, backlog, todos) is the `tm` CLI on `$TM_FILE`: `tm list`, `tm add`/`start`/`stop`/`done` (`tm --help`), never edit the file.
+- No comments in code, ever: no doc, inline or "why" comments in any language, script or Nix file. Code documents itself through names, types and structure; when something needs explaining, rename or restructure instead. Remove comments you added. Allowed: CLI help text and required tool annotations (lint pragmas, shebangs). Markdown docs are not code.
 
 ## Knowledge
 Cross-repo knowledge (the user's preferences, tool gotchas, org facts), loaded into every session and agent:

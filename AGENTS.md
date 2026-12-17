@@ -5,7 +5,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 ## Repo
 
 - Keep the repo generic. Workflow-specific config belongs in dotfiles.
-- Manifests carry no explanatory comments: the why goes in the commit message. Elsewhere comment only a non-obvious why.
+- No comments in code or manifests (CLI help text and required tool annotations aside): names, types and structure explain the code, the why goes in the commit message.
 - No test suites for small glue scripts (wrappers, handlers, loops). Libraries and CLIs (Rust, Python) get tests.
 - One-time data migrations are done by hand (`kubectl exec`/`cp`), not with initContainers, hooks or jobs in the repo.
 - Config files mounted into pods go through `configMapGenerator` in the directory's `kustomization.yaml` (as in `mail-hook`), so a change rolls the pod.
