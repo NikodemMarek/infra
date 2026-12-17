@@ -23,7 +23,7 @@ With `-r REV` run from a clone of the same repo, jw resolves REV there (after a 
 
 jw writes the record, then a one-shot script that sets the session environment and starts Claude. Everything starts through jw: that is what gives every session a record, and the record is what the rest of the system keys on.
 
-A session has one of three roles, and the role alone decides the launch command (`launch_argv` in `agent.rs`):
+A session has one of three roles, and the role decides the launch command (`launch_argv` in `agent.rs`); `--chrome` adds Claude in Chrome to interactive ones:
 
 - Worker (`--agent NAME`): Claude runs as that agent in bypass mode, wrapped by the sandbox launcher when jw is built with one (`jw.override {sandbox = ...;}`, which sets `JW_SANDBOX`), else inside the repo's dev shell (`direnv exec .`). jw only prefixes the launcher; container details live in `agent-sandbox` (`pkgs/agent-base/sandbox.nix`).
 - Coordinator (any other session): Claude runs in `dontAsk` mode, so it can only do what the user's allowlist permits, with only the user's settings (`--setting-sources user`) and not through direnv. A coordinator is the one that delegates, so it gets neither the repo's project settings, hooks and agents, nor the dev shell that would let it run builds itself. Because project settings are skipped, the project's CLAUDE.md is not loaded either; the user instructions tell it to read the repo's AGENTS.md.
@@ -39,7 +39,7 @@ Resuming continues a Claude transcript in its clone, picking among the records t
 
 A session that reports to a supervisor is headless by default; one that does not is interactive and reports to the user.
 
-- Interactive: Claude runs in a shpool session, the user can attach, and a turn end that nobody is attached to is relayed to the supervisor (if any).
+- Interactive: Claude runs in a shpool session, the user can attach, and a turn end that nobody is attached to is relayed to the supervisor (if any). `--chrome` adds Claude in Chrome (`claude --chrome`) so it can drive the user's logged-in Chrome; it is recorded, `jw resume` passes it again, and it is refused for workers, headless sessions and sandboxes.
 - Headless: there is no long-running process. Each turn is one `claude -p` run, resumed from the Claude session id the previous run reported (`claude_session` in the record; the newest transcript in the workspace may be another session that cd'd there), inside a transient user unit; the unit runs queued messages until the queue is empty and then exits. Not a long-lived stream-json host per session, because that adds a daemon and IPC to buy live permission prompts, and headless sessions deny and report instead.
 
 A turn is open from the moment the runner claims messages until it closes. The record shows that a turn is open; whether it is still running is asked of systemd, and an open turn with no unit means it died.

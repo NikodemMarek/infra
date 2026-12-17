@@ -4,6 +4,7 @@
     "Glob"
     "Grep"
     "Skill"
+    "mcp__claude-in-chrome"
     "WebSearch"
     "WebFetch"
     "Edit(./**)"

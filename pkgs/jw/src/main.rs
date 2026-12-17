@@ -188,6 +188,9 @@ struct AgentArgs {
     )]
     #[arg(long)]
     ask_permissions: bool,
+    #[arg(help = "turn on Claude in Chrome (interactive sessions only)")]
+    #[arg(long)]
+    chrome: bool,
     #[arg(
         help = "[repo name or clone URL] [prompt...]; after a leading -- everything is the prompt"
     )]

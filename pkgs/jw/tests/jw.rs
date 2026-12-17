@@ -3858,3 +3858,168 @@ fn o11_reap_orphan_pass_runs_once_a_day() {
     dry.ok();
     stdout_has(&dry, &format!("would remove {KEEP}"));
 }
+
+#[test]
+fn ch1_interactive_chrome_start_passes_flag_and_records_it() {
+    let e = Env::new();
+    e.repo();
+    let out = e.jw(&e.root, &["agent", "-d", "--chrome", "repo", "--", "hi"]);
+    out.ok();
+    let name = started(&out);
+    let log = e.log("claude.log");
+    let args = claude_argv(&log);
+    assert_eq!(
+        args[args.len() - 5..],
+        ["--setting-sources", "user", "--chrome", "--", "hi"][..]
+    );
+    assert_eq!(e.record(&name)["chrome"], true);
+}
+
+#[test]
+fn ch2_start_without_chrome_has_no_flag_and_no_key() {
+    let e = Env::new();
+    e.repo();
+    let out = e.jw(&e.root, &["agent", "-d", "repo", "--", "hi"]);
+    out.ok();
+    let name = started(&out);
+    let log = e.log("claude.log");
+    let args = claude_argv(&log);
+    assert!(!args.contains(&"--chrome"), "{args:?}");
+    assert!(e.record(&name).get("chrome").is_none());
+}
+
+#[test]
+fn ch3_chrome_with_agent_is_refused() {
+    let e = Env::new();
+    e.repo();
+    e.jw(
+        &e.root,
+        &[
+            "agent", "-d", "--chrome", "--agent", "coder", "repo", "--", "x",
+        ],
+    )
+    .fail("jw: --chrome: only for interactive sessions");
+    assert!(!e.logs.join("shpool.log").exists());
+    no_sessions(&e);
+}
+
+#[test]
+fn ch4_chrome_headless_reports_to_is_refused() {
+    let e = Env::new();
+    e.repo();
+    e.write_record("M", r#"{"kind":"mate"}"#);
+    e.jw(
+        &e.root,
+        &[
+            "agent",
+            "-d",
+            "--chrome",
+            "--reports-to",
+            "M",
+            "repo",
+            "--",
+            "x",
+        ],
+    )
+    .fail("jw: --chrome: only for interactive sessions");
+    assert!(!e.logs.join("shpool.log").exists());
+    assert!(!e.logs.join("systemd-run.log").exists());
+    no_sessions(&e);
+}
+
+#[test]
+fn ch5_chrome_with_reports_to_and_interactive_is_allowed() {
+    let e = Env::new();
+    e.repo();
+    e.write_record("M", r#"{"kind":"mate"}"#);
+    let out = e.jw(
+        &e.root,
+        &[
+            "agent",
+            "-d",
+            "--chrome",
+            "--interactive",
+            "--reports-to",
+            "M",
+            "repo",
+            "--",
+            "x",
+        ],
+    );
+    out.ok();
+    let name = started(&out);
+    assert_eq!(e.record(&name)["chrome"], true);
+    assert!(claude_argv(&e.log("claude.log")).contains(&"--chrome"));
+}
+
+#[test]
+fn ch6_chrome_in_a_sandbox_is_refused() {
+    let e = Env::new();
+    e.repo();
+    e.jw_env(
+        &e.root,
+        &[("AGENT_SANDBOX", "1")],
+        &["agent", "-d", "--chrome", "repo", "--", "x"],
+    )
+    .fail("jw: --chrome: not in a sandbox");
+    assert!(!e.logs.join("shpool.log").exists());
+    no_sessions(&e);
+}
+
+#[test]
+fn ch7_chrome_after_repo_fails() {
+    let e = Env::new();
+    e.repo();
+    e.jw(&e.root, &["agent", "-d", "repo", "--chrome", "--", "x"])
+        .fail("jw: options go before the repo");
+    assert!(!e.logs.join("shpool.log").exists());
+    no_sessions(&e);
+}
+
+#[test]
+fn ch8_resume_of_a_chrome_record_passes_chrome() {
+    let e = Env::new();
+    let log = resume_task_log(&e, r#","chrome":true"#);
+    let a = claude_argv(&log);
+    assert!(a.contains(&"--chrome"), "{a:?}");
+    assert!(has_pair(&a, "--permission-mode", "dontAsk"), "{a:?}");
+    let chrome = a.iter().position(|x| *x == "--chrome").unwrap();
+    let resume = a.iter().position(|x| *x == "--resume").unwrap();
+    assert!(chrome < resume, "{a:?}");
+    assert_eq!(e.record("s-1124-000001")["chrome"], true);
+}
+
+#[test]
+fn ch9_resume_of_a_plain_record_has_no_chrome() {
+    let e = Env::new();
+    let log = resume_task_log(&e, "");
+    let a = claude_argv(&log);
+    assert!(a.contains(&"--resume"), "{a:?}");
+    assert!(!a.contains(&"--chrome"), "{a:?}");
+}
+
+#[test]
+fn ch10_headless_turn_never_has_chrome() {
+    let e = Env::new();
+    headless(
+        &e,
+        json!({"status": "idle", "agent": "coder", "chrome": true}),
+    );
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    turn(&e).ok();
+    let log = run_log(&e, 1);
+    let args = claude_argv(&log);
+    assert!(args.contains(&"-p"), "{args:?}");
+    assert!(!args.contains(&"--chrome"), "{args:?}");
+
+    let e = Env::new();
+    headless(&e, json!({"status": "idle", "chrome": true}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    turn(&e).ok();
+    let log = run_log(&e, 1);
+    let args = claude_argv(&log);
+    assert!(args.contains(&"-p"), "{args:?}");
+    assert!(!args.contains(&"--chrome"), "{args:?}");
+}

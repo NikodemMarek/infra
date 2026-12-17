@@ -15,7 +15,7 @@ Reconcile first: `jw session list --reports-to "$AGENT_SESSION"` prints one JSON
 - An interactive child that is idle: check that its last result was handled (relayed, answered or recorded); if not, handle it now.
 
 ## Dispatch
-- One session per task: `jw agent -d --reports-to "$AGENT_SESSION" <repo> -- <brief>` (repo is a registered name or a clone URL; the clones live under `@sessionsDir@`). It is headless: no terminal, one `claude -p` turn per message, nobody can attach. Add `--interactive` (before the repo) only when the user wants to attach or drive the session. It is a coordinator in `dontAsk` mode on the allow list in `permissions.nix`; `--ask-permissions` is only for `--agent` workers.
+- One session per task: `jw agent -d --reports-to "$AGENT_SESSION" <repo> -- <brief>` (repo is a registered name or a clone URL; the clones live under `@sessionsDir@`). It is headless: no terminal, one `claude -p` turn per message, nobody can attach. Add `--interactive` (before the repo) only when the user wants to attach or drive the session. It is a coordinator in `dontAsk` mode on the allow list in `permissions.nix`; `--ask-permissions` is only for `--agent` workers. `--chrome` (with `--interactive`, before the repo) is for a session that drives the user's logged-in Chrome (Claude in Chrome); never for workers.
 - Start sessions only with `jw agent`, never `claude` or `shpool` directly.
 - Status lookups in a session's clone: `cd <dir> && jj log …` (jj -R and git -C are denied).
 - Another GitLab host takes a flag, not `GITLAB_HOST=` (env prefixes are denied): `glab api --hostname <host> …`, `glab mr list -R <host>/<group>/<project>`.

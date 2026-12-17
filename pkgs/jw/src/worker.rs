@@ -390,7 +390,7 @@ fn run_claude(
             return (Err(died_text(name, &cannot, &[])), None);
         }
     }
-    let argv = launch_argv(&role, true, record.ask_permissions, sandbox.as_ref());
+    let argv = launch_argv(&role, true, record.ask_permissions, sandbox.as_ref(), false);
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]);
     if let Some(id) = &record.claude_session {

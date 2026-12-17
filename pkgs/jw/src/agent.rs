@@ -82,7 +82,7 @@ fn cwd_clone() -> Option<(String, String)> {
 
 fn default_repo(task: &str) -> Result<Repo, String> {
     if let Some((_, origin)) = cwd_clone() {
-        return repos::resolve(&origin, repos::registers());
+        return repos::resolve(&origin, !repos::sandboxed());
     }
     let named = task
         .split_whitespace()
@@ -115,6 +115,14 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
         }
     } else if a.ask_permissions {
         return Err("--ask-permissions: only with --agent".to_string());
+    }
+    if a.chrome {
+        if a.agent.is_some() || (a.reports_to.is_some() && !a.interactive) {
+            return Err("--chrome: only for interactive sessions".to_string());
+        }
+        if repos::sandboxed() {
+            return Err("--chrome: not in a sandbox".to_string());
+        }
     }
     let interactive = a.interactive;
     let ask_permissions = a.ask_permissions;
@@ -150,7 +158,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     let first = args.first().filter(|f| !literal && !f.is_empty());
     let named = match first {
         Some(first) if repos::parse(first).is_some() || args.get(1).is_some_and(|s| s == "--") => {
-            Some(repos::resolve(first, repos::registers())?)
+            Some(repos::resolve(first, !repos::sandboxed())?)
         }
         Some(first) => repos::resolve(first, false).ok(),
         None => None,
@@ -171,6 +179,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
                             | "--task"
                             | "--interactive"
                             | "--ask-permissions"
+                            | "--chrome"
                     ) || opt.starts_with("--revision=")
                         || opt.starts_with("--reports-to=")
                         || opt.starts_with("--agent=")
@@ -201,6 +210,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
             prompt,
             reports_to.as_deref(),
             a.task.as_deref(),
+            a.chrome,
         ),
     }
 }
@@ -355,6 +365,7 @@ fn start_agent(
     prompt: &[String],
     reports_to: Option<&str>,
     task: Option<&str>,
+    chrome: bool,
 ) -> Result<(), String> {
     let plan = make_plan(repo, revision)?;
     let text = prompt.join(" ");
@@ -373,6 +384,7 @@ fn start_agent(
         Place::Clone(&plan),
         Naming::New,
         &Role::Coordinator,
+        chrome,
     )
 }
 
@@ -441,6 +453,7 @@ pub(crate) fn launch_argv(
     headless: bool,
     ask_permissions: bool,
     sandbox: Option<&Sandboxed>,
+    chrome: bool,
 ) -> Vec<String> {
     let dir = sandbox.map_or_else(String::new, |s| s.dir.to_string_lossy().into_owned());
     let mut argv: Vec<&str> = match (role, sandbox) {
@@ -481,6 +494,9 @@ pub(crate) fn launch_argv(
         }
         Role::Mate => {}
     }
+    if chrome {
+        argv.push("--chrome");
+    }
     argv.into_iter().map(str::to_string).collect()
 }
 
@@ -495,6 +511,7 @@ fn launch(
     place_dir: Place,
     naming: Naming,
     role: &Role,
+    chrome: bool,
 ) -> Result<(), String> {
     let rundir = runtime_dir();
     let records = Records::open()?;
@@ -556,12 +573,13 @@ fn launch(
         let recorded = records.update(&name, |r| {
             r.merge(fields.clone());
             r.clear_marks();
+            r.chrome = chrome;
             true
         });
         if let Err(e) = recorded {
             eprintln!("jw: {}", write_error(&e));
         }
-        let mut argv = launch_argv(role, false, false, None);
+        let mut argv = launch_argv(role, false, false, None, chrome);
         argv.extend(args.iter().map(|a| a.to_string()));
         let job = write_job(&rundir, &name, &dir, &argv)?;
         let started = Shpool.start(&name, &dir, &job, (!mate).then_some("1d"));
@@ -864,6 +882,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
     } = row;
     let record = Records::open()?.read(&name)?;
     let role = record.as_ref().map_or(Role::Coordinator, Role::of);
+    let chrome = record.as_ref().is_some_and(|r| r.chrome);
     let url = record.as_ref().and_then(|r| r.repo.clone());
     let place = url
         .as_deref()
@@ -885,6 +904,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         place_dir,
         Naming::Resume(&name),
         &role,
+        chrome,
     )
 }
 
@@ -924,6 +944,7 @@ pub fn cmd_mate() -> Result<(), String> {
         Place::Existing(dir),
         Naming::New,
         &Role::Mate,
+        false,
     )
 }
 
