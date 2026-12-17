@@ -92,22 +92,22 @@ Useful template fields: `change_id`, `commit_id`, `description`, `bookmarks`, `l
 
 ## The user's stacked-MR workflow
 
-**One change = one merge request.** The commit's first line becomes the MR title and its body becomes the MR description when the MR is created; after that the forge's title and description win (see Rules). Each MR targets the branch of the change below it, and the bottom MR targets trunk.
+**One change = one merge request.** The commit's first line becomes the MR title and its body becomes the MR description when the MR is created; later edits sync both ways (see Rules). Each MR targets the branch of the change below it, and the bottom MR targets trunk.
 
 | Command | What it does |
 |---|---|
 | `jj upload -n` | dry run: prints the plan (bookmark → target, title) and changes nothing; does not sync; refuses if a `remote changes on …` change exists |
-| `jj upload` | runs `jj sync` first and stops if it fails; then uploads the whole stack around `@`: sets bookmarks, force-pushes, creates/updates MRs, retargets after reordering, closes MRs and deletes branches of abandoned or squashed-away changes |
+| `jj upload` | runs `jj sync` first and stops if it fails; then uploads the whole stack around `@`: sets bookmarks, force-pushes, sends changed commit descriptions to the MRs before pushing, creates/updates MRs, retargets after reordering, closes MRs and deletes branches of abandoned or squashed-away changes |
 | `jj upload -r '<revset>'` | uploads only those changes (the ones below them must be in trunk or already uploaded) |
 | `jj upload --draft` | new MRs open as Draft |
-| `jj sync` | fetches, cleans up commits the fetch revived, rebases the stack onto trunk (dropping merged changes), and reconciles each MR branch: commits that exist only on the remote are squashed into the change if it is unchanged locally since the last push; if both changed, a `remote changes on <branch>` change is put after it and sync fails; if it succeeds, pulls the title/description of open MRs into the changes |
+| `jj sync` | fetches, cleans up commits the fetch revived, rebases the stack onto trunk (dropping merged changes), and reconciles each MR branch: commits that exist only on the remote are squashed into the change if it is unchanged locally since the last push; if both changed, a `remote changes on <branch>` change is put after it and sync fails; if it succeeds, pulls the title/description of MRs that are not merged into the changes when they were edited on the forge |
 
 Independent changes are separate stacks, each based on what it needs (possibly a shared base change, whose MR both stacks share). `jj upload` uploads the line through `@`, so run it with `@` at each stack's tip (or `-r` per stack).
 
 Script: the `jj-upload` package, with the jj aliases `upload` and `sync`. It is configured under `[upload]` in the jj config.
 
 Rules:
-- **Once an MR exists, the forge's title and description are the source of truth.** `jj upload` pulls them into the commit description, overwriting local `jj describe` edits to changes that already have an MR (it only maintains the stack list in the MR description). Edit title/description on the forge; edit the commit message locally only before the first upload. Local images/videos in a description (`![alt](path)`, absolute or relative to the repo root) are uploaded to GitLab and the links rewritten when the MR is created (GitHub: not supported; missing files and failed uploads: warning, links stay as they are). For an existing MR, `forge upload <file>` prints `{"url": ..., "markdown": ...}`: put the `markdown` link into the description with `forge pr edit <pr> --body`.
+- **The commit description and the MR title/description sync both ways.** You can edit the commit description with `jj describe` after the first upload: `jj upload` sends it to the MR (keeping the stack list) unless the MR text was edited on the forge, i.e. differs from every description the change has had locally. Forge edits win: `jj upload` and `jj sync` pull them into the commit description, overwriting a local edit made meanwhile. There is no need to PUT the MR or use `forge pr edit --body` to change the text. Local images/videos in a description (`![alt](path)`, absolute or relative to the repo root) are uploaded to GitLab and the links rewritten whenever a description is sent (GitHub: not supported; missing files and failed uploads: warning, links stay as they are). Quick actions such as `/label ~skip_changelog_generation` on a body line are applied by GitLab when the MR is created or the description is sent, and GitLab removes the line from the MR text; the same run takes that text into the commit (create and send), as it does the rewritten `/uploads` image links.
 - **Bookmarks starting with `nm/` are managed** (`nm/<slug>-<change-id>`). Don't create, rename, move or delete them by hand. To drop an MR, `jj abandon` the change; the next `jj upload` closes it.
 - **Every change needs a description before upload.** Use Conventional Commits (`feat: …`, `fix: …`). Each change should compile and pass tests on its own.
 - **Addressing review feedback on change X:**
