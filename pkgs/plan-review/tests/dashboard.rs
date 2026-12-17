@@ -1616,6 +1616,165 @@ fn review_request(title: &str, number: u64, draft: bool) -> Value {
            "title": title, "author": "alice", "draft": draft})
 }
 
+fn review_request_with_session(title: &str, number: u64, draft: bool, session: Value) -> Value {
+    let mut r = review_request(title, number, draft);
+    r["session"] = session;
+    r
+}
+
+fn request_waiting(r: Value) -> String {
+    let e = Env::new();
+    let mut s = base(json!([]), json!([]));
+    s["review_requests"] = json!([r]);
+    let ev = sse_sections(&e, &s);
+    section(&ev, "waiting").to_string()
+}
+
+fn pill(class: &str, text: &str) -> String {
+    format!("<span class=\"pill {class}\">{text}</span>")
+}
+
+#[test]
+fn review_request_session_pill_follows_status_and_running() {
+    let cases = [
+        (
+            json!({"name": "s-rev", "status": "done", "running": false}),
+            "ok",
+            "drafts ready",
+        ),
+        (
+            json!({"name": "s-rev", "status": "done", "running": true}),
+            "ok",
+            "drafts ready",
+        ),
+        (
+            json!({"name": "s-rev", "status": "died", "running": false}),
+            "bad",
+            "died",
+        ),
+        (
+            json!({"name": "s-rev", "status": "idle", "running": false}),
+            "neutral",
+            "not running",
+        ),
+        (
+            json!({"name": "s-rev", "status": "busy", "running": false}),
+            "neutral",
+            "not running",
+        ),
+        (
+            json!({"name": "s-rev", "running": false}),
+            "neutral",
+            "not running",
+        ),
+        (
+            json!({"name": "s-rev", "status": "busy", "running": true}),
+            "info",
+            "busy",
+        ),
+        (
+            json!({"name": "s-rev", "status": "idle", "running": true}),
+            "ok",
+            "idle",
+        ),
+        (
+            json!({"name": "s-rev", "status": "waiting", "running": true}),
+            "warn",
+            "waiting",
+        ),
+        (
+            json!({"name": "s-rev", "running": true}),
+            "neutral",
+            "no status",
+        ),
+    ];
+    for (session, class, text) in cases {
+        let w = request_waiting(review_request_with_session(
+            "Open request",
+            4,
+            false,
+            session.clone(),
+        ));
+        assert!(
+            w.contains("<span class=\"meta nowrap\">s-rev</span>"),
+            "{session}: {w}"
+        );
+        assert!(w.contains(&pill(class, text)), "{session}: {w}");
+        assert_eq!(
+            w.matches("<span class=\"pill ").count(),
+            1,
+            "{session}: {w}"
+        );
+    }
+}
+
+#[test]
+fn review_request_session_follows_the_author() {
+    let w = request_waiting(review_request_with_session(
+        "Open request",
+        4,
+        false,
+        json!({"name": "s-rev", "status": "idle", "running": true}),
+    ));
+    let author = w.find("by alice").unwrap();
+    assert!(author < w.find("s-rev").unwrap(), "{w}");
+    assert!(
+        w.find("s-rev").unwrap() < w.find(&pill("ok", "idle")).unwrap(),
+        "{w}"
+    );
+}
+
+#[test]
+fn review_request_without_a_usable_session_has_no_name_or_pill() {
+    let sessions = [
+        None,
+        Some(Value::Null),
+        Some(json!({"name": "", "status": "idle", "running": true})),
+    ];
+    for session in sessions {
+        let r = match &session {
+            Some(s) => review_request_with_session("Open request", 4, false, s.clone()),
+            None => review_request("Open request", 4, false),
+        };
+        let w = request_waiting(r);
+        assert!(w.contains("Open request"), "{session:?}: {w}");
+        assert!(!w.contains("<span class=\"pill "), "{session:?}: {w}");
+        assert_eq!(
+            w.matches("<span class=\"meta nowrap\">").count(),
+            1,
+            "{session:?}: {w}"
+        );
+    }
+}
+
+#[test]
+fn review_request_session_name_is_escaped() {
+    let w = request_waiting(review_request_with_session(
+        "Open request",
+        4,
+        false,
+        json!({"name": "<script>alert(1)</script>", "status": "idle", "running": true}),
+    ));
+    assert!(!w.contains("<script>alert(1)"), "{w}");
+    assert!(w.contains(XSS_ESCAPED), "{w}");
+}
+
+#[test]
+fn draft_review_request_shows_its_session_pill_inside_the_draft_details() {
+    let w = request_waiting(review_request_with_session(
+        "Draft request",
+        5,
+        true,
+        json!({"name": "s-rev", "status": "done", "running": false}),
+    ));
+    let details = w.find("<details id=\"requests-draft\"").unwrap();
+    assert!(w.find("s-rev").unwrap() > details, "{w}");
+    assert!(
+        w.find(&pill("ok", "drafts ready")).unwrap() > details,
+        "{w}"
+    );
+}
+
 #[test]
 fn review_requests_list_only_non_draft_and_fold_drafts() {
     let e = Env::new();

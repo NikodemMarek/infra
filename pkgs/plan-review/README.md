@@ -4,7 +4,7 @@ Shows an HTML plan to the user in the browser, collects the feedback and sends i
 
 ## Dashboard
 
-A live overview at `http://127.0.0.1:4388/`: "Act now" (questions, plan reviews, failing MRs, MRs ready to merge and review requests), the sessions with their MRs (active ones first, the idle ones collapsed), MRs without a session, open to-dos, Claude usage and the age of the data; feed errors are collapsed behind a pill in the header. `dashboard-feed` collects the data and posts it. One action: a box that tells the mate something.
+A live overview at `http://127.0.0.1:4388/`: "Act now" (questions, plan reviews, failing MRs, MRs ready to merge and review requests), the sessions with their MRs (active ones first, the idle ones collapsed), MRs without a session, open to-dos, Claude usage and the age of the data; feed errors are collapsed behind a pill in the header. A review request row shows the session reviewing it and a pill: drafts ready when it is done, died, not running, else its status. `dashboard-feed` collects the data and posts it. One action: a box that tells the mate something.
 
 | Route | |
 | --- | --- |

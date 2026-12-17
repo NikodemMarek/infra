@@ -46,6 +46,7 @@ Subscriptions are core NATS (no JetStream API). Triggers are debounced for 1 s; 
 - Times are unix seconds. A session's `kind`, `title`, `status` and `reports_to` and the usage windows and `limited_until` are left out when unknown (the server also accepts `null`).
 - `sessions` holds the session records whose `status` is not `done` and which have no `reaped` key, sorted by name. A session's `mrs` are the open MRs (from `forge pr list --mine`) whose `url` its record lists; URLs that are no longer open (merged, closed) are left out.
 - `unowned_mrs` are the open MRs no listed session names. MRs and review requests are passed through as `forge` printed them.
+- A review request carries a `session` (`name`, `status`, `running`) when a session record's `url` equals the request's `url`. The most recently active one (`status_at`, a missing one counts as newest, then the greatest name) wins; done and reaped sessions count, and `running` is false for a reaped one.
 - `usage` is the usage file as written by the `usage` event handler, `null` while it does not exist.
 - `errors` has one entry per failed source: `jw session list`, `tm`, `usage file`, `forge <host>`. A failed source keeps its last good value, so a part is stale rather than empty. The entry goes away when the source works again.
 - A failed POST is logged and not retried until the next trigger.
