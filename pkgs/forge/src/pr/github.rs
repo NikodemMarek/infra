@@ -319,15 +319,23 @@ struct PullStatusData {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PullStatusRepository {
-    #[serde(rename = "pullRequest")]
+    is_archived: bool,
+    default_branch_ref: Option<DefaultBranch>,
     pull_request: PullStatus,
+}
+
+#[derive(Deserialize)]
+struct DefaultBranch {
+    name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PullStatus {
     is_draft: bool,
+    base_ref_name: String,
     updated_at: String,
     head_ref_oid: Option<String>,
     merge_state_status: String,
@@ -353,7 +361,7 @@ struct ThreadState {
     is_resolved: bool,
 }
 
-fn pull_status(api: &Api, project: &str, number: u64) -> Result<PullStatus> {
+fn pull_status(api: &Api, project: &str, number: u64) -> Result<PullStatusRepository> {
     let (owner, name) = project
         .split_once('/')
         .ok_or_else(|| format!("unexpected project '{project}'"))?;
@@ -361,11 +369,11 @@ fn pull_status(api: &Api, project: &str, number: u64) -> Result<PullStatus> {
         api,
         &json!({
             "operationName": "PullStatus",
-            "query": "query PullStatus($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){isDraft updatedAt headRefOid mergeStateStatus reviewDecision latestOpinionatedReviews(first:100){nodes{state author{login}}} reviewThreads(first:100){nodes{isResolved}}}}}",
+            "query": "query PullStatus($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){isArchived defaultBranchRef{name} pullRequest(number:$number){isDraft baseRefName updatedAt headRefOid mergeStateStatus reviewDecision latestOpinionatedReviews(first:100){nodes{state author{login}}} reviewThreads(first:100){nodes{isResolved}}}}}",
             "variables": {"owner": owner, "name": name, "number": number},
         }),
     )?;
-    Ok(data.repository.pull_request)
+    Ok(data.repository)
 }
 
 pub fn mine(api: &Api, host: &str, limit: u8) -> Result<Vec<Mine>> {
@@ -379,7 +387,8 @@ pub fn mine(api: &Api, host: &str, limit: u8) -> Result<Vec<Mine>> {
         .map(|item| -> Result<Mine> {
             let project = item.project()?;
             let number = item.number;
-            let pull = pull_status(api, &project, number)?;
+            let repository = pull_status(api, &project, number)?;
+            let pull = repository.pull_request;
             let pipeline = match pull.head_ref_oid.filter(|s| !s.is_empty()) {
                 Some(sha) => runs_state(&latest_runs(api, &project, &sha)?),
                 None => "none",
@@ -393,6 +402,9 @@ pub fn mine(api: &Api, host: &str, limit: u8) -> Result<Vec<Mine>> {
                 url: item.html_url,
                 title: item.title,
                 draft: pull.is_draft,
+                base: pull.base_ref_name,
+                default_branch: repository.default_branch_ref.map(|b| b.name),
+                archived: repository.is_archived,
                 updated_at: pull.updated_at,
                 status: Status {
                     pipeline,

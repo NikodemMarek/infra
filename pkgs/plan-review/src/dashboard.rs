@@ -78,7 +78,26 @@ pub struct Mr {
     #[serde(deserialize_with = "null_default")]
     pub draft: bool,
     #[serde(deserialize_with = "null_default")]
+    pub base: String,
+    pub default_branch: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub archived: bool,
+    #[serde(deserialize_with = "null_default")]
     pub status: MrStatus,
+}
+
+impl Mr {
+    fn is_stacked(&self) -> bool {
+        !self.base.is_empty()
+            && self
+                .default_branch
+                .as_deref()
+                .is_some_and(|default| !default.is_empty() && default != self.base)
+    }
+
+    fn is_actionable(&self) -> bool {
+        !self.draft && !self.archived && !self.is_stacked()
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -209,7 +228,6 @@ struct RequestView<'a> {
     label: &'a str,
     title: &'a str,
     author: &'a str,
-    draft: bool,
 }
 
 struct SessionView<'a> {
@@ -244,6 +262,7 @@ struct WaitingTemplate<'a> {
     failing: Vec<MrView<'a>>,
     ready: Vec<MrView<'a>>,
     requests: Vec<RequestView<'a>>,
+    draft_requests: Vec<RequestView<'a>>,
 }
 
 #[derive(Template)]
@@ -370,8 +389,15 @@ fn waiting_section(snapshot: Option<&Snapshot>, waiting: &[Waiting]) -> String {
         .collect();
     let plans = waiting.iter().filter(|w| w.questions.is_none()).collect();
     let (failing, ready) = snapshot.map(act_mrs).unwrap_or_default();
-    let requests = snapshot
-        .map(|s| s.review_requests.iter().map(request_view).collect())
+    let (draft_requests, requests) = snapshot
+        .map(|s| {
+            let (drafts, requests): (Vec<_>, Vec<_>) =
+                s.review_requests.iter().partition(|r| r.draft);
+            (
+                drafts.into_iter().map(request_view).collect(),
+                requests.into_iter().map(request_view).collect(),
+            )
+        })
         .unwrap_or_default();
     html(WaitingTemplate {
         questions,
@@ -379,6 +405,7 @@ fn waiting_section(snapshot: Option<&Snapshot>, waiting: &[Waiting]) -> String {
         failing,
         ready,
         requests,
+        draft_requests,
     })
 }
 
@@ -418,6 +445,12 @@ fn problems(mr: &Mr) -> Vec<Pill> {
     if threads > 0 {
         pills.push(pill("warn", format!("{threads} thread{}", plural(threads))));
     }
+    if mr.is_stacked() {
+        pills.push(pill("neutral", "stacked"));
+    }
+    if mr.archived {
+        pills.push(pill("neutral", "archived"));
+    }
     if status.mergeable == Some(false) && pills.is_empty() && !mr.draft {
         pills.push(pill("neutral", "not mergeable"));
     }
@@ -447,7 +480,7 @@ fn act_mrs(snapshot: &Snapshot) -> (Vec<MrView<'_>>, Vec<MrView<'_>>) {
     let unowned = snapshot.unowned_mrs.iter().map(|mr| (mr, None));
     let (mut failing, mut ready) = (vec![], vec![]);
     for (mr, owner) in owned.chain(unowned) {
-        if mr.status.pipeline == "failed" {
+        if mr.status.pipeline == "failed" && mr.is_actionable() {
             failing.push(MrView {
                 owner,
                 ..mr_view(mr)
@@ -468,7 +501,6 @@ fn request_view(request: &ReviewRequest) -> RequestView<'_> {
         label: &request.reference,
         title: &request.title,
         author: &request.author,
-        draft: request.draft,
     }
 }
 

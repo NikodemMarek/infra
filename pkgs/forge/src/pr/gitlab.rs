@@ -1,3 +1,6 @@
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+
 use serde::Deserialize;
 
 use super::{Approvals, Checks, Comment, FailedJob, Mine, Pr, Requested, Status};
@@ -319,8 +322,16 @@ struct MineMr {
     #[serde(default)]
     work_in_progress: bool,
     title: String,
+    target_branch: String,
     updated_at: String,
     references: References,
+}
+
+#[derive(Deserialize)]
+struct Project {
+    default_branch: Option<String>,
+    #[serde(default)]
+    archived: bool,
 }
 
 #[derive(Deserialize)]
@@ -358,9 +369,16 @@ pub fn mine(api: &Api, host: &str, limit: u8) -> Result<Vec<Mine>> {
     let mrs: Vec<MineMr> = api.get(&format!(
         "merge_requests?scope=created_by_me&state=opened&order_by=updated_at&per_page={limit}"
     ))?;
+    let mut projects: HashMap<u64, Project> = HashMap::new();
     mrs.into_iter()
         .map(|mr| -> Result<Mine> {
             let project = mr.references.project()?;
+            let info = match projects.entry(mr.project_id) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    entry.insert(api.get(&format!("projects/{}", mr.project_id))?)
+                }
+            };
             let path = view_path(&mr.project_id.to_string(), mr.iid);
             let detail: MrPipeline = api.get(&path)?;
             let pipeline = detail
@@ -378,6 +396,9 @@ pub fn mine(api: &Api, host: &str, limit: u8) -> Result<Vec<Mine>> {
                 url: mr.web_url,
                 title: mr.title,
                 draft: mr.draft || mr.work_in_progress,
+                base: mr.target_branch,
+                default_branch: info.default_branch.clone(),
+                archived: info.archived,
                 updated_at: mr.updated_at,
                 status: Status {
                     pipeline,

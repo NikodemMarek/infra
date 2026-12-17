@@ -88,6 +88,9 @@ pub struct Mine {
     url: String,
     title: String,
     draft: bool,
+    base: String,
+    default_branch: Option<String>,
+    archived: bool,
     updated_at: String,
     status: Status,
 }

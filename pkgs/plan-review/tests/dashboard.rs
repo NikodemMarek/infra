@@ -1412,6 +1412,270 @@ fn mr_row_not_mergeable_only_when_nothing_else_explains_it() {
     }
 }
 
+fn with_branches(mut m: Value, base: Value, default_branch: Value, archived: Value) -> Value {
+    m["base"] = base;
+    m["default_branch"] = default_branch;
+    m["archived"] = archived;
+    m
+}
+
+fn ready_mr(title: &str) -> Value {
+    mr_with(title, json!("success"), approved(), 0, json!(true), false)
+}
+
+fn failed_mr(title: &str) -> Value {
+    mr_with(title, json!("failed"), left(1), 0, json!(false), false)
+}
+
+fn stacked(m: Value) -> Value {
+    with_branches(m, json!("feature"), json!("main"), json!(false))
+}
+
+fn archived(m: Value) -> Value {
+    with_branches(m, json!("main"), json!("main"), json!(true))
+}
+
+const NEUTRAL_STACKED: &str = "<span class=\"pill neutral\">stacked</span>";
+const NEUTRAL_ARCHIVED: &str = "<span class=\"pill neutral\">archived</span>";
+
+#[test]
+fn mr_row_stacked_gets_neutral_pill_and_is_not_ready() {
+    let d = row_pills(stacked(ready_mr("T")));
+    assert!(d.contains(NEUTRAL_STACKED), "{d}");
+    assert!(!d.contains(">ready<"), "{d}");
+    assert!(!d.contains("not mergeable"), "{d}");
+}
+
+#[test]
+fn mr_row_archived_gets_neutral_pill_and_is_not_ready() {
+    let d = row_pills(archived(ready_mr("T")));
+    assert!(d.contains(NEUTRAL_ARCHIVED), "{d}");
+    assert!(!d.contains(">ready<"), "{d}");
+    assert!(!d.contains("stacked"), "{d}");
+}
+
+#[test]
+fn mr_row_stacked_and_archived_shows_both_pills() {
+    let d = row_pills(with_branches(
+        ready_mr("T"),
+        json!("feature"),
+        json!("main"),
+        json!(true),
+    ));
+    assert!(
+        d.contains(NEUTRAL_STACKED) && d.contains(NEUTRAL_ARCHIVED),
+        "{d}"
+    );
+    assert!(!d.contains(">ready<"), "{d}");
+}
+
+#[test]
+fn mr_row_base_equal_to_default_branch_is_not_stacked() {
+    let d = row_pills(with_branches(
+        ready_mr("T"),
+        json!("main"),
+        json!("main"),
+        json!(false),
+    ));
+    assert!(!d.contains("stacked") && !d.contains("archived"), "{d}");
+    assert_eq!(d.matches(">ready<").count(), 1, "{d}");
+}
+
+#[test]
+fn mr_row_missing_or_empty_branch_fields_are_not_stacked() {
+    for (b, db) in [
+        (Value::Null, json!("main")),
+        (json!("feature"), Value::Null),
+        (json!(""), json!("main")),
+        (json!("feature"), json!("")),
+        (Value::Null, Value::Null),
+    ] {
+        let d = row_pills(with_branches(ready_mr("T"), b, db, Value::Null));
+        assert!(!d.contains("stacked") && !d.contains("archived"), "{d}");
+        assert_eq!(d.matches(">ready<").count(), 1, "{d}");
+    }
+    let d = row_pills(ready_mr("T"));
+    assert!(!d.contains("stacked") && !d.contains("archived"), "{d}");
+    assert_eq!(d.matches(">ready<").count(), 1, "{d}");
+}
+
+#[test]
+fn mr_row_stacked_with_a_problem_keeps_the_problem_pill() {
+    let d = row_pills(stacked(failed_mr("T")));
+    assert!(d.contains(NEUTRAL_STACKED), "{d}");
+    assert!(d.contains("pipeline failed"), "{d}");
+    assert!(!d.contains("not mergeable"), "{d}");
+}
+
+#[test]
+fn mr_row_draft_stacked_is_not_not_mergeable() {
+    let d = row_pills(stacked(mr_with(
+        "T",
+        json!("success"),
+        approved(),
+        0,
+        json!(false),
+        true,
+    )));
+    assert!(d.contains("draft") && d.contains(NEUTRAL_STACKED), "{d}");
+    assert!(!d.contains("not mergeable"), "{d}");
+}
+
+#[test]
+fn waiting_failing_excludes_stacked_archived_and_draft() {
+    let e = Env::new();
+    let mut draft = failed_mr("Failing draft");
+    draft["draft"] = json!(true);
+    let unowned = json!([
+        stacked(failed_mr("Failing stacked")),
+        archived(failed_mr("Failing archived")),
+        draft,
+        failed_mr("Failing plain"),
+    ]);
+    let ev = sse_sections(&e, &base(json!([]), unowned));
+    let w = section(&ev, "waiting");
+    assert!(w.contains("Failing plain"), "{w}");
+    for t in ["Failing stacked", "Failing archived", "Failing draft"] {
+        assert!(!w.contains(t), "{t}: {w}");
+    }
+    let sessions = section(&ev, "others");
+    for t in ["Failing stacked", "Failing archived", "Failing draft"] {
+        assert!(sessions.contains(t), "{t}: {sessions}");
+    }
+    assert!(sessions.contains(NEUTRAL_STACKED), "{sessions}");
+    assert!(sessions.contains(NEUTRAL_ARCHIVED), "{sessions}");
+}
+
+#[test]
+fn waiting_with_only_stacked_or_archived_failing_says_nothing_needs_you() {
+    let e = Env::new();
+    let unowned = json!([
+        stacked(failed_mr("Failing stacked")),
+        archived(failed_mr("Failing archived")),
+        stacked(ready_mr("Ready stacked")),
+        archived(ready_mr("Ready archived")),
+    ]);
+    let ev = sse_sections(&e, &base(json!([]), unowned));
+    let w = section(&ev, "waiting");
+    assert!(w.contains("nothing needs you"), "{w}");
+    assert!(
+        !w.contains("Failing") && !w.contains("Ready to merge"),
+        "{w}"
+    );
+}
+
+#[test]
+fn waiting_ready_to_merge_excludes_stacked_and_archived() {
+    let e = Env::new();
+    let unowned = json!([
+        stacked(ready_mr("Ready stacked")),
+        archived(ready_mr("Ready archived")),
+        ready_mr("Ready plain"),
+    ]);
+    let ev = sse_sections(&e, &base(json!([]), unowned));
+    let w = section(&ev, "waiting");
+    assert!(
+        w.contains("Ready to merge") && w.contains("Ready plain"),
+        "{w}"
+    );
+    assert!(!w.contains("Ready stacked"), "{w}");
+    assert!(!w.contains("Ready archived"), "{w}");
+}
+
+#[test]
+fn stacked_and_archived_session_mrs_stay_in_the_session_with_pills() {
+    let e = Env::new();
+    let s = base(
+        json!([session_with(
+            "s-own",
+            "busy",
+            true,
+            vec![
+                stacked(failed_mr("Own stacked")),
+                archived(ready_mr("Own archived"))
+            ]
+        )]),
+        json!([]),
+    );
+    let ev = sse_sections(&e, &s);
+    let sessions = section(&ev, "sessions");
+    assert!(sessions.contains("Own stacked") && sessions.contains("Own archived"));
+    assert!(sessions.contains(NEUTRAL_STACKED), "{sessions}");
+    assert!(sessions.contains(NEUTRAL_ARCHIVED), "{sessions}");
+    let w = section(&ev, "waiting");
+    assert!(
+        !w.contains("Own stacked") && !w.contains("Own archived"),
+        "{w}"
+    );
+}
+
+fn review_request(title: &str, number: u64, draft: bool) -> Value {
+    json!({"forge": "gitlab", "host": "gitlab.example.com", "project": "grp/other",
+           "number": number, "ref": format!("grp/other!{number}"),
+           "url": format!("https://gitlab.example.com/grp/other/-/merge_requests/{number}"),
+           "title": title, "author": "alice", "draft": draft})
+}
+
+#[test]
+fn review_requests_list_only_non_draft_and_fold_drafts() {
+    let e = Env::new();
+    let mut s = base(json!([]), json!([]));
+    s["review_requests"] = json!([
+        review_request("Open request", 4, false),
+        review_request("Draft request", 5, true),
+    ]);
+    let ev = sse_sections(&e, &s);
+    let w = section(&ev, "waiting");
+    let details = w
+        .find("<details id=\"requests-draft\"")
+        .unwrap_or_else(|| panic!("no draft details in {w}"));
+    assert!(w.contains("1 draft review request"), "{w}");
+    assert!(!w.contains("1 draft review requests"), "{w}");
+    assert!(
+        w.find("Review requests").unwrap() < w.find("Open request").unwrap(),
+        "{w}"
+    );
+    assert!(w.find("Open request").unwrap() < details, "{w}");
+    assert!(w.find("Draft request").unwrap() > details, "{w}");
+    assert!(!w.contains("nothing needs you"), "{w}");
+}
+
+#[test]
+fn review_requests_draft_summary_is_plural_for_several() {
+    let e = Env::new();
+    let mut s = base(json!([]), json!([]));
+    s["review_requests"] = json!([
+        review_request("Draft one", 5, true),
+        review_request("Draft two", 6, true),
+    ]);
+    let ev = sse_sections(&e, &s);
+    let w = section(&ev, "waiting");
+    assert!(w.contains("<details id=\"requests-draft\""), "{w}");
+    assert!(w.contains("2 draft review requests"), "{w}");
+}
+
+#[test]
+fn only_draft_requests_say_nothing_needs_you() {
+    let e = Env::new();
+    let mut s = base(json!([]), json!([]));
+    s["review_requests"] = json!([review_request("Draft one", 5, true)]);
+    let ev = sse_sections(&e, &s);
+    let w = section(&ev, "waiting");
+    assert!(w.contains("nothing needs you"), "{w}");
+    assert!(w.contains("1 draft review request"), "{w}");
+}
+
+#[test]
+fn no_draft_requests_has_no_draft_details() {
+    let e = Env::new();
+    let mut s = base(json!([]), json!([]));
+    s["review_requests"] = json!([review_request("Open request", 4, false)]);
+    let ev = sse_sections(&e, &s);
+    let w = section(&ev, "waiting");
+    assert!(!w.contains("requests-draft"), "{w}");
+    assert!(!w.contains("draft review request"), "{w}");
+}
+
 #[test]
 fn mr_row_with_no_problem_shows_a_single_ready_pill() {
     let d = row_pills(mr_with(
