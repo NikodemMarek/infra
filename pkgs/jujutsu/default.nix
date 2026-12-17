@@ -2,6 +2,7 @@
   pkgs,
   jujutsu,
   jj-upload,
+  extraConfig ? [],
   ...
 }:
 pkgs.symlinkJoin {
@@ -9,7 +10,7 @@ pkgs.symlinkJoin {
   paths = [jujutsu];
   buildInputs = [pkgs.makeWrapper];
   postBuild = ''
-    wrapProgram $out/bin/jj --set JJ_CONFIG $out/.config/jujutsu/config.toml
+    wrapProgram $out/bin/jj --set JJ_CONFIG ${pkgs.lib.concatStringsSep ":" (["$out/.config/jujutsu/config.toml"] ++ map (f: "${f}") extraConfig)}
 
     mkdir -p $out/.config/jujutsu
     substitute ${./config.toml} $out/.config/jujutsu/config.toml \

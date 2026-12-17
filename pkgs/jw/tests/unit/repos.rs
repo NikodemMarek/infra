@@ -110,3 +110,90 @@ fn parse_url_forms() {
         );
     }
 }
+
+fn rules(json: &str) -> Rules {
+    serde_json::from_str(json).unwrap()
+}
+
+fn email(v: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([("user.email".to_string(), v.to_string())])
+}
+
+const OWNER_RULE: &str = r#"{"github.com/NikodemMarek": {"user.email": "a@example.com"}}"#;
+
+#[test]
+fn config_for_matches_ssh_and_https_case_insensitively() {
+    let r = rules(OWNER_RULE);
+    for url in [
+        "git@github.com:NikodemMarek/home-infra.git",
+        "https://github.com/nikodemmarek/ai",
+        "https://GitHub.com/NIKODEMMAREK/ai.git",
+    ] {
+        assert_eq!(config_for(url, &r), email("a@example.com"), "{url}");
+    }
+}
+
+#[test]
+fn config_for_matches_whole_segments_only() {
+    let r = rules(OWNER_RULE);
+    assert!(config_for("https://github.com/NikodemMarekX/foo", &r).is_empty());
+}
+
+#[test]
+fn config_for_other_host_or_unparseable_url_is_empty() {
+    let r = rules(OWNER_RULE);
+    for url in ["https://gitlab.example.com/NikodemMarek/x", "/tmp/remote"] {
+        assert!(config_for(url, &r).is_empty(), "{url}");
+    }
+}
+
+#[test]
+fn config_for_longest_prefix_wins() {
+    let r = rules(
+        r#"{"github.com": {"user.email": "a"}, "github.com/NikodemMarek": {"user.email": "b"}}"#,
+    );
+    assert_eq!(
+        config_for("https://github.com/NikodemMarek/x", &r),
+        email("b")
+    );
+    assert_eq!(config_for("https://github.com/other/x", &r), email("a"));
+}
+
+#[test]
+fn config_for_merges_keys_of_all_matching_rules() {
+    let r = rules(
+        r#"{"github.com": {"user.email": "a", "user.name": "n"}, "github.com/NikodemMarek": {"user.email": "b"}}"#,
+    );
+    let got = config_for("https://github.com/NikodemMarek/x", &r);
+    assert_eq!(got.get("user.email").map(String::as_str), Some("b"));
+    assert_eq!(got.get("user.name").map(String::as_str), Some("n"));
+}
+
+#[test]
+fn config_for_key_is_normalised_like_parse() {
+    let r = rules(r#"{"GitHub.com/NikodemMarek/": {"user.email": "a"}}"#);
+    assert_eq!(
+        config_for("https://github.com/NikodemMarek/x", &r),
+        email("a")
+    );
+}
+
+#[test]
+fn config_for_full_path_prefix_matches_dot_git_url() {
+    let r = rules(r#"{"github.com/NikodemMarek/ai": {"user.email": "a"}}"#);
+    assert_eq!(
+        config_for("https://github.com/NikodemMarek/ai.git", &r),
+        email("a")
+    );
+    assert!(config_for("https://github.com/NikodemMarek/aix", &r).is_empty());
+}
+
+#[test]
+fn config_for_example_com_hosts() {
+    let r = rules(r#"{"git.example.com/team": {"user.email": "t@example.com"}}"#);
+    assert_eq!(
+        config_for("git@git.example.com:team/p.git", &r),
+        email("t@example.com")
+    );
+    assert!(config_for("git@git.example.com:teams/p.git", &r).is_empty());
+}
