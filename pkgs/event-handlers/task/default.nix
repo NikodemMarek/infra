@@ -18,6 +18,7 @@ writeShellApplication {
 
     repo=$(jq -r '(.repo | strings) // ""' <<<"$event")
     revision=$(jq -r '(.revision | strings) // ""' <<<"$event")
+    url=$(jq -r '(.url | strings) // ""' <<<"$event")
     text=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "")' <<<"$event")
 
     title=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "") | split("\n") | map(select(test("\\S"))) | (.[0] // "") | .[0:200]' <<<"$event")
@@ -92,6 +93,12 @@ writeShellApplication {
     if [[ "$rc" != 0 || -z "$session" ]]; then
       reason=''${last#jw: }
       failed "''${reason:-jw exited with $rc}"
+    fi
+
+    if [[ -n "$url" ]]; then
+      if ! seterr=$(jw session set -s "$session" --url "$url" </dev/null 2>&1 >/dev/null); then
+        echo "event-handler-task: cannot set the url of $session: $seterr" >&2
+      fi
     fi
 
     body=$(jq -nc --arg project "$started_repo" --arg title "$title" --arg shpool "$session" '

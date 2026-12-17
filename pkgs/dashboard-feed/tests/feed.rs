@@ -16,6 +16,7 @@ fn seed(feed: &Feed) {
         session("s-b", "busy", &[URL_1, URL_MERGED]),
         json!({"name": "a-mate", "kind": "mate", "title": null, "status": "idle", "running": true, "reports_to": null, "mrs": []}),
         session("s-done", "done", &[URL_3]),
+        json!({"name": "s-review", "kind": "task", "title": null, "status": "done", "running": false, "reports_to": null, "mrs": [], "url": URL_7, "status_at": 1700000000.5}),
         json!({"name": "s-reaped", "kind": "task", "title": null, "status": "idle", "running": false, "reports_to": null, "mrs": [], "reaped": 1700000000}),
     ]));
     feed.set_forge(
@@ -80,10 +81,9 @@ fn first_snapshot_joins_everything() {
     assert!(!urls.contains(&URL_1));
     assert!(unowned.contains(&mr(HOST_A, 2, URL_2, "two")));
 
-    assert_eq!(
-        snap["review_requests"],
-        json!([requested(HOST_A, 7, URL_7, "review me")])
-    );
+    let mut expected = requested(HOST_A, 7, URL_7, "review me");
+    expected["session"] = json!({"name": "s-review", "status": "done", "running": false});
+    assert_eq!(snap["review_requests"], json!([expected]));
 
     assert_eq!(
         snap["todos"],

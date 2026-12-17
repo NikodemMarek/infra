@@ -74,6 +74,8 @@ Message text is quoted under a "Message from" header and stripped of control cha
 
 The record is the one source of truth for what a session is doing, as far as notifications and supervision go. Claude hooks write whether it is busy, idle or waiting; the headless runner writes busy and idle around its turns. A session is marked done by its own request, by `jw session take` (also with `--discard`) for a worker, or by jw when the first message of a new worker cannot be delivered; done is sticky. Only poll marks a session died. Starting or resuming a session clears the marks that say it is finished.
 
+`mrs` are the session's own MRs, which poll follows. `url` is the work item the session serves (for a review, the MR under review): notifications open it and the dashboard matches review requests by it. Never put a reviewed MR in `mrs`.
+
 The kill decisions of reap are deliberately not based on the record's status: they read the session registry Claude keeps itself, because a missed hook must never be able to stop a working session.
 
 The record and its results and queue live in a NATS key-value store, written with compare-and-set so concurrent writers (hooks, poll, reap, the runner) retry instead of locking.

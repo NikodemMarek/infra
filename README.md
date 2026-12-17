@@ -321,7 +321,7 @@ flowchart LR
 
 | Subject | Handler | Does |
 |---------|---------|------|
-| `events.task.new` | `task` | `jw agent -d` for `repo` (a registered name or a clone URL) at `revision` (optional), then `task.started` or `task.failed` |
+| `events.task.new` | `task` | `jw agent -d` for `repo` (a registered name or a clone URL) at `revision` (optional), then `task.started` or `task.failed`; an optional `url` becomes the session's work item (`jw session set --url`) |
 | `events.mate.task` | `mate-task` | message to the first mate with the task text and image paths (published by `agent-task`, the Super+C popup); a desktop notification when there is no or more than one mate |
 | `events.task.failed` | `notify-normal` | desktop notification |
 | `events.backup.>` | `notify-critical` | critical notification |
@@ -329,7 +329,7 @@ flowchart LR
 | `events.forge.pipeline_failed`, `events.forge.comment`, `events.forge.merged` | `forge` | message to the MR's session |
 | `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
 | `events.review.requested` | `review-intake` | notification that opens the review |
-| `events.forge.review_requested` | `mr-review` | `task.new` for the clone URL at the head commit (`forge pr view`) of a merge/pull request whose review is requested (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), with a review prompt |
+| `events.forge.review_requested` | `mr-review` | `task.new` for the clone URL at the head commit (`forge pr view`) of a merge/pull request whose review is requested, passing the MR url as `url` (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), with a review prompt |
 | `events.review.submitted` | `review` | feedback message to the session |
 | `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |
 

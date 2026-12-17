@@ -43,6 +43,8 @@ pub struct ListedSession {
     #[serde(default)]
     pub mrs: Vec<String>,
     pub reaped: Option<f64>,
+    pub url: Option<String>,
+    pub status_at: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -93,13 +95,29 @@ pub struct SessionView {
     pub mrs: Vec<Mr>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ReviewSession {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    pub running: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct ReviewRequest {
+    #[serde(flatten)]
+    pub request: Requested,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<ReviewSession>,
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Snapshot {
     pub generated_at: u64,
     pub usage: Option<Usage>,
     pub sessions: Vec<SessionView>,
     pub unowned_mrs: Vec<Mr>,
-    pub review_requests: Vec<Requested>,
+    pub review_requests: Vec<ReviewRequest>,
     pub todos: Vec<Todo>,
     pub errors: Vec<SourceError>,
 }
@@ -118,7 +136,32 @@ fn is_listed(session: &ListedSession) -> bool {
     session.status.as_deref() != Some("done") && session.reaped.is_none()
 }
 
+fn review_session(sessions: &[ListedSession], request: &Requested) -> Option<ReviewSession> {
+    let url = request.get("url")?.as_str()?;
+    let session = sessions
+        .iter()
+        .filter(|session| session.url.as_deref() == Some(url))
+        .max_by(|a, b| {
+            let a_at = a.status_at.unwrap_or(f64::INFINITY);
+            let b_at = b.status_at.unwrap_or(f64::INFINITY);
+            a_at.total_cmp(&b_at).then_with(|| a.name.cmp(&b.name))
+        })?;
+    Some(ReviewSession {
+        name: session.name.clone(),
+        status: session.status.clone(),
+        running: session.running && session.reaped.is_none(),
+    })
+}
+
 pub fn join(generated_at: u64, input: Input) -> Snapshot {
+    let review_requests = input
+        .requested
+        .into_iter()
+        .map(|request| ReviewRequest {
+            session: review_session(&input.sessions, &request),
+            request,
+        })
+        .collect();
     let mut listed: Vec<ListedSession> = input.sessions.into_iter().filter(is_listed).collect();
     listed.sort_by(|a, b| a.name.cmp(&b.name));
     let owned: HashSet<&str> = listed
@@ -153,7 +196,7 @@ pub fn join(generated_at: u64, input: Input) -> Snapshot {
         usage: input.usage,
         sessions,
         unowned_mrs,
-        review_requests: input.requested,
+        review_requests,
         todos: input.todos,
         errors: input.errors,
     }

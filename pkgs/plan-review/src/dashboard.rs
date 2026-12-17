@@ -132,6 +132,7 @@ pub struct ReviewRequest {
     pub author: String,
     #[serde(deserialize_with = "null_default")]
     pub draft: bool,
+    pub session: Option<Session>,
 }
 
 #[derive(Deserialize, Default)]
@@ -228,6 +229,7 @@ struct RequestView<'a> {
     label: &'a str,
     title: &'a str,
     author: &'a str,
+    session: Option<(&'a str, Pill)>,
 }
 
 struct SessionView<'a> {
@@ -501,6 +503,20 @@ fn request_view(request: &ReviewRequest) -> RequestView<'_> {
         label: &request.reference,
         title: &request.title,
         author: &request.author,
+        session: request
+            .session
+            .as_ref()
+            .filter(|s| !s.name.is_empty())
+            .map(|s| (s.name.as_str(), review_session_pill(s))),
+    }
+}
+
+fn review_session_pill(session: &Session) -> Pill {
+    match session.status.as_deref() {
+        Some("done") => pill("ok", "drafts ready"),
+        Some("died") => pill("bad", "died"),
+        _ if !session.running => pill("neutral", "not running"),
+        status => session_status(status),
     }
 }
 
