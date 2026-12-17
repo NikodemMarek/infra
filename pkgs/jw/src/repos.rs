@@ -142,6 +142,44 @@ pub fn same(a: &str, b: &str) -> bool {
     a == b || key(a).is_some_and(|a| key(b) == Some(a))
 }
 
+pub type Rules = BTreeMap<String, BTreeMap<String, String>>;
+
+pub fn load_rules() -> Result<Rules, String> {
+    let Some(path) = env::var("JW_REPO_CONFIG").ok().filter(|p| !p.is_empty()) else {
+        return Ok(Rules::new());
+    };
+    let fail = |e: &dyn std::fmt::Display| format!("JW_REPO_CONFIG {path}: {e}");
+    let data = fs::read(&path).map_err(|e| fail(&e))?;
+    serde_json::from_slice(&data).map_err(|e| fail(&e))
+}
+
+pub fn config_for(url: &str, rules: &Rules) -> BTreeMap<String, String> {
+    let Some((host, path)) = parse(url) else {
+        return BTreeMap::new();
+    };
+    let segments: Vec<String> = path.split('/').map(str::to_ascii_lowercase).collect();
+    let mut matching: Vec<(usize, &BTreeMap<String, String>)> = rules
+        .iter()
+        .filter_map(|(prefix, settings)| {
+            let prefix = prefix.trim_matches('/');
+            let (rule_host, rule_path) = prefix.split_once('/').unwrap_or((prefix, ""));
+            let prefix_segments: Vec<String> = rule_path
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect();
+            (rule_host.eq_ignore_ascii_case(&host) && segments.starts_with(&prefix_segments))
+                .then_some((prefix_segments.len(), settings))
+        })
+        .collect();
+    matching.sort_by_key(|(depth, _)| *depth);
+    let mut config = BTreeMap::new();
+    for (_, settings) in matching {
+        config.extend(settings.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    config
+}
+
 pub fn parse(url: &str) -> Option<(String, String)> {
     if url.chars().any(char::is_whitespace) {
         return None;

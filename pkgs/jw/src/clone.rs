@@ -8,10 +8,13 @@ use std::time::Duration;
 
 use crate::cmd::output_timeout;
 use crate::jj::{is_commit_id, Jj};
+use crate::repos;
 
 const START_BOOKMARK: &str = "jw-start";
 const CLONE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const REMOTE_REFS: [&str; 2] = ["refs/remotes/origin/", "refs/jj/remote-bookmarks/origin/"];
+
+type Config = std::collections::BTreeMap<String, String>;
 
 pub fn create(dir: &Path, url: &str, from: Option<(&str, &str)>) -> Result<(), String> {
     let (parent, name) = match (dir.parent(), dir.file_name().and_then(|n| n.to_str())) {
@@ -29,10 +32,13 @@ pub fn create(dir: &Path, url: &str, from: Option<(&str, &str)>) -> Result<(), S
     let parent = parent
         .to_str()
         .ok_or_else(|| format!("{}: not a UTF-8 path", dir.display()))?;
-    let made = match from {
-        None => clone(parent, name, url),
-        Some((git_dir, sha)) => copy(parent, name, url, git_dir, sha),
-    };
+    let made = repos::load_rules().and_then(|rules| {
+        let config = repos::config_for(url, &rules);
+        match from {
+            None => clone(parent, name, url, &config),
+            Some((git_dir, sha)) => copy(parent, name, url, &config, git_dir, sha),
+        }
+    });
     if made.is_err() {
         let _ = fs::remove_dir_all(dir);
     }
@@ -70,14 +76,22 @@ fn run(cmd: &mut Command, what: &str, input: Option<String>) -> Result<String, S
 
 // Non-colocated: nix ignores untracked files in colocated repos, and a `.git` in the
 // workspace is a git dir the sandbox would have to place.
-fn clone(parent: &str, name: &str, url: &str) -> Result<(), String> {
+fn clone(parent: &str, name: &str, url: &str, config: &Config) -> Result<(), String> {
     let mut cmd = Command::new("jj");
     cmd.current_dir(parent)
         .args(["--no-pager", "git", "clone", "--no-colocate", url, name]);
     run(&mut cmd, &format!("jj git clone {url}"), None)?;
-    Jj::in_dir(&format!("{parent}/{name}"))
-        .query(&["new", "trunk()"])
-        .map(|_| ())
+    let jj = Jj::in_dir(&format!("{parent}/{name}"));
+    apply_config(&jj, config)?;
+    jj.query(&["new", "trunk()"]).map(|_| ())
+}
+
+fn apply_config(jj: &Jj, config: &Config) -> Result<(), String> {
+    for (key, value) in config {
+        let quoted = serde_json::to_string(value).map_err(|e| format!("{key}: {e}"))?;
+        jj.query(&["config", "set", "--repo", key, &quoted])?;
+    }
+    Ok(())
 }
 
 // Pinned to the receiving git dir, so the repo config of jw's cwd (insteadOf,
@@ -137,7 +151,14 @@ pub fn fetch_refs(git_dir: &str, source: &str, refspecs: String) -> Result<(), S
     .map(|_| ())
 }
 
-fn copy(parent: &str, name: &str, url: &str, source: &str, sha: &str) -> Result<(), String> {
+fn copy(
+    parent: &str,
+    name: &str,
+    url: &str,
+    config: &Config,
+    source: &str,
+    sha: &str,
+) -> Result<(), String> {
     if !is_commit_id(sha) {
         return Err(format!("not a commit id: {sha}"));
     }
@@ -149,6 +170,7 @@ fn copy(parent: &str, name: &str, url: &str, source: &str, sha: &str) -> Result<
     let git_dir = format!("{dir}/.jj/repo/store/git");
     let bookmarks = remote_bookmarks(&git_dir, source)?;
     let jj = Jj::in_dir(&dir);
+    apply_config(&jj, config)?;
     jj.query(&["git", "remote", "add", "origin", url])?;
     let start_ref = format!("refs/heads/{START_BOOKMARK}");
     let mut refspecs = format!("+{sha}:{start_ref}\n");

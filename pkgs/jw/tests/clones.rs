@@ -290,3 +290,169 @@ fn c5_agent_in_a_sandbox_does_not_register_a_new_url() {
         serde_json::from_str(&fs::read_to_string(&registry).unwrap()).unwrap();
     assert_eq!(saved["newrepo"], new_url);
 }
+
+const RULE_URL: &str = "https://example.com/owner/ruled";
+const RULE_EMAIL: &str = "owner@example.com";
+
+fn rules_file(e: &Env) -> String {
+    let f = e.dir.join("repo-config.json");
+    fs::write(
+        &f,
+        json!({"example.com/owner": {"user.email": RULE_EMAIL, "user.name": "Rule Owner"}})
+            .to_string(),
+    )
+    .unwrap();
+    f.to_str().unwrap().to_string()
+}
+
+fn rewrite(e: &Env, from: &str) {
+    fs::write(
+        e.home.join(".gitconfig"),
+        format!("[url \"{}\"]\n\tinsteadOf = {from}\n", forge(e)),
+    )
+    .unwrap();
+}
+
+fn new_clones(root: &Path, before: &[&str]) -> Vec<PathBuf> {
+    fs::read_dir(root)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .filter(|n| !before.contains(&n.as_str()))
+        .map(|n| root.join(n))
+        .collect()
+}
+
+fn author_email(e: &Env, dir: &Path) -> String {
+    e.jj(
+        dir,
+        &["log", "--no-graph", "-r", "@", "-T", "author.email()"],
+    )
+    .trim()
+    .to_string()
+}
+
+fn config_get(e: &Env, dir: &Path, key: &str) -> String {
+    e.jj(dir, &["config", "get", key]).trim().to_string()
+}
+
+#[test]
+fn c6_clone_matching_a_rule_gets_the_repo_config_and_author() {
+    let e = Env::new();
+    rewrite(&e, RULE_URL);
+    let rules = rules_file(&e);
+    let root = sessions(&e);
+
+    e.jw_env(
+        &e.dir,
+        &[
+            ("JW_SESSIONS_ROOT", root.to_str().unwrap()),
+            ("JW_REPO_CONFIG", &rules),
+        ],
+        &["agent", "-d", RULE_URL, "--", "hello"],
+    )
+    .ok();
+    let made = new_clones(&root, &[]);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(config_get(&e, &made[0], "user.email"), RULE_EMAIL);
+    assert_eq!(config_get(&e, &made[0], "user.name"), "Rule Owner");
+    assert_eq!(author_email(&e, &made[0]), RULE_EMAIL);
+}
+
+#[test]
+fn c6b_copy_from_a_revision_gets_the_repo_config_and_author() {
+    let e = Env::new();
+    let url = format!("file://localhost{}", forge(&e));
+    register(&e, "ruled", &url);
+    let rules = e.dir.join("repo-config.json");
+    fs::write(
+        &rules,
+        json!({"localhost": {"user.email": RULE_EMAIL}}).to_string(),
+    )
+    .unwrap();
+    let rules = rules.to_str().unwrap().to_string();
+    let root = sessions(&e);
+    let parent = root.join("s-0101-000000");
+    clone_of(&e, &url, &parent);
+    fs::write(parent.join("wip"), "work in progress\n").unwrap();
+
+    e.jw_env(
+        &parent,
+        &[
+            ("JW_SESSIONS_ROOT", root.to_str().unwrap()),
+            ("JW_REPO_CONFIG", &rules),
+        ],
+        &["agent", "-d", "-r", "@", "--", "hello"],
+    )
+    .ok();
+    let made = new_clones(&root, &["s-0101-000000"]);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(config_get(&e, &made[0], "user.email"), RULE_EMAIL);
+    assert_eq!(author_email(&e, &made[0]), RULE_EMAIL);
+}
+
+#[test]
+fn c7_clone_not_matching_a_rule_keeps_the_default_identity() {
+    let e = Env::new();
+    let other = "https://example.com/elsewhere/plain";
+    rewrite(&e, other);
+    let rules = rules_file(&e);
+    let root = sessions(&e);
+
+    e.jw_env(
+        &e.dir,
+        &[
+            ("JW_SESSIONS_ROOT", root.to_str().unwrap()),
+            ("JW_REPO_CONFIG", &rules),
+        ],
+        &["agent", "-d", other, "--", "hello"],
+    )
+    .ok();
+    let made = new_clones(&root, &[]);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(config_get(&e, &made[0], "user.email"), "test@example.com");
+    assert_eq!(author_email(&e, &made[0]), "test@example.com");
+}
+
+#[test]
+fn c8_invalid_repo_config_fails_agent() {
+    let e = Env::new();
+    rewrite(&e, RULE_URL);
+    let root = sessions(&e);
+    let bad = e.dir.join("bad.json");
+    fs::write(&bad, "{not json").unwrap();
+    let missing = e.dir.join("missing.json");
+
+    for path in [&bad, &missing] {
+        let path = path.to_str().unwrap();
+        let out = e.jw_env(
+            &e.dir,
+            &[
+                ("JW_SESSIONS_ROOT", root.to_str().unwrap()),
+                ("JW_REPO_CONFIG", path),
+            ],
+            &["agent", "-d", RULE_URL, "--", "hello"],
+        );
+        out.fail(&format!("JW_REPO_CONFIG {path}"));
+        assert!(new_clones(&root, &[]).is_empty());
+    }
+}
+
+#[test]
+fn c8b_empty_repo_config_means_no_rules() {
+    let e = Env::new();
+    rewrite(&e, RULE_URL);
+    let root = sessions(&e);
+
+    e.jw_env(
+        &e.dir,
+        &[
+            ("JW_SESSIONS_ROOT", root.to_str().unwrap()),
+            ("JW_REPO_CONFIG", ""),
+        ],
+        &["agent", "-d", RULE_URL, "--", "hello"],
+    )
+    .ok();
+    let made = new_clones(&root, &[]);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(config_get(&e, &made[0], "user.email"), "test@example.com");
+}
