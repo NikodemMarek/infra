@@ -113,7 +113,7 @@ fn usage_event_ignores_unparseable_input() {
 }
 
 fn argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
-    crate::agent::launch_argv(role, headless, ask, None).join(" ")
+    crate::agent::launch_argv(role, headless, ask, None, false).join(" ")
 }
 
 fn sandboxed_argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
@@ -122,7 +122,7 @@ fn sandboxed_argv(role: &crate::agent::Role, headless: bool, ask: bool) -> Strin
         session: "s-1",
         dir: Path::new("/st/jw/workers/s-1"),
     };
-    crate::agent::launch_argv(role, headless, ask, Some(&sandbox)).join(" ")
+    crate::agent::launch_argv(role, headless, ask, Some(&sandbox), false).join(" ")
 }
 
 #[test]
@@ -225,6 +225,15 @@ fn read_head_file_rejects_a_directory() {
 fn worker_dir_is_under_the_state_home() {
     std::env::set_var("XDG_STATE_HOME", "/st");
     assert_eq!(worker_dir("s-1"), PathBuf::from("/st/jw/workers/s-1"));
+}
+
+#[test]
+fn launch_argv_chrome_is_last() {
+    use crate::agent::Role;
+    assert_eq!(
+        crate::agent::launch_argv(&Role::Coordinator, false, false, None, true).join(" "),
+        "claude --permission-mode dontAsk --setting-sources user --chrome"
+    );
 }
 
 #[test]

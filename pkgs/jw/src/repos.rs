@@ -68,9 +68,8 @@ fn lock(registry: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-// A sandboxed session must not claim a name the user will type later.
-pub fn registers() -> bool {
-    !env::var("AGENT_SANDBOX").is_ok_and(|v| v == "1")
+pub(crate) fn sandboxed() -> bool {
+    env::var("AGENT_SANDBOX").is_ok_and(|v| v == "1")
 }
 
 pub fn names() -> Result<Vec<String>, String> {

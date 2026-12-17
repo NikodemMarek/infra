@@ -89,6 +89,8 @@ pub struct Record {
     pub ask_permissions: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sandboxed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chrome: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_base: Option<u64>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -181,6 +183,7 @@ impl Record {
                 .get("sandboxed")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            chrome: map.get("chrome").and_then(Value::as_bool).unwrap_or(false),
             turn_base: map.get("turn_base").and_then(Value::as_u64),
             result_seq: map
                 .get("result_seq")

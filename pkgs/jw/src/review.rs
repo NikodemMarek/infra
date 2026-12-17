@@ -25,7 +25,7 @@ pub fn cmd_review(a: ReviewArgs) -> Result<(), String> {
         .ok_or_else(|| format!("no head commit for {}", a.url))?;
     let repo = repos::resolve(
         &format!("https://{}/{}.git", pr.host, pr.project),
-        repos::registers(),
+        !repos::sandboxed(),
     )?;
     let dir = sessions_root()?.join(review_name(&repo.name, pr.number));
     let path = dir.to_string_lossy().into_owned();
