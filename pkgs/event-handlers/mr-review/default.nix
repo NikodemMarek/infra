@@ -48,6 +48,6 @@ writeShellApplication {
     )
 
     jq -nc --arg repo "https://$host/$project.git" --arg revision "$sha" --arg prompt "$prompt" --arg url "$url" \
-      '{repo: $repo, revision: $revision, prompt: $prompt, url: $url}' | event-pub task.new >/dev/null
+      '{repo: $repo, revision: $revision, prompt: $prompt, url: $url, model: "sonnet"}' | event-pub task.new >/dev/null
   '';
 }

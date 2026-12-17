@@ -180,7 +180,9 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
                             | "--interactive"
                             | "--ask-permissions"
                             | "--chrome"
+                            | "--model"
                     ) || opt.starts_with("--revision=")
+                        || opt.starts_with("--model=")
                         || opt.starts_with("--reports-to=")
                         || opt.starts_with("--agent=")
                         || opt.starts_with("--task=") =>
@@ -193,25 +195,16 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
         }
         None => (default_repo(&args.join(" "))?, args),
     };
+    let start = Start {
+        repo,
+        revision: a.revision,
+        prompt,
+        task: a.task.as_deref(),
+        model: a.model.as_deref(),
+    };
     match reports_to.as_deref().filter(|_| !interactive) {
-        Some(supervisor) => start_headless(
-            repo,
-            a.revision,
-            prompt,
-            supervisor,
-            a.task.as_deref(),
-            agent,
-            ask_permissions,
-        ),
-        None => start_agent(
-            repo,
-            a.detach,
-            a.revision,
-            prompt,
-            reports_to.as_deref(),
-            a.task.as_deref(),
-            a.chrome,
-        ),
+        Some(supervisor) => start_headless(start, supervisor, agent, ask_permissions),
+        None => start_agent(start, a.detach, reports_to.as_deref(), a.chrome),
     }
 }
 
@@ -301,12 +294,23 @@ fn make_clone(plan: &Plan, path: &Path) -> Result<Record, String> {
     })
 }
 
-fn start_headless(
+struct Start<'a> {
     repo: Repo,
     revision: Option<String>,
-    prompt: &[String],
+    prompt: &'a [String],
+    task: Option<&'a str>,
+    model: Option<&'a str>,
+}
+
+fn start_headless(
+    Start {
+        repo,
+        revision,
+        prompt,
+        task,
+        model,
+    }: Start,
     reports_to: &str,
-    task: Option<&str>,
     agent: Option<&str>,
     ask_permissions: bool,
 ) -> Result<(), String> {
@@ -338,6 +342,7 @@ fn start_headless(
             r.clear_marks();
             r.headless = true;
             r.ask_permissions = ask_permissions;
+            r.model = model.map(str::to_string);
             r.sandboxed = agent.is_some() && worker::sandbox_launcher().is_some();
             true
         })
@@ -359,12 +364,15 @@ fn start_headless(
 }
 
 fn start_agent(
-    repo: Repo,
+    Start {
+        repo,
+        revision,
+        prompt,
+        task,
+        model,
+    }: Start,
     detach: bool,
-    revision: Option<String>,
-    prompt: &[String],
     reports_to: Option<&str>,
-    task: Option<&str>,
     chrome: bool,
 ) -> Result<(), String> {
     let plan = make_plan(repo, revision)?;
@@ -385,6 +393,7 @@ fn start_agent(
         Naming::New,
         &Role::Coordinator,
         chrome,
+        model,
     )
 }
 
@@ -454,6 +463,7 @@ pub(crate) fn launch_argv(
     ask_permissions: bool,
     sandbox: Option<&Sandboxed>,
     chrome: bool,
+    model: Option<&str>,
 ) -> Vec<String> {
     let dir = sandbox.map_or_else(String::new, |s| s.dir.to_string_lossy().into_owned());
     let mut argv: Vec<&str> = match (role, sandbox) {
@@ -497,6 +507,9 @@ pub(crate) fn launch_argv(
     if chrome {
         argv.push("--chrome");
     }
+    if let Some(model) = model {
+        argv.extend(["--model", model]);
+    }
     argv.into_iter().map(str::to_string).collect()
 }
 
@@ -512,6 +525,7 @@ fn launch(
     naming: Naming,
     role: &Role,
     chrome: bool,
+    model: Option<&str>,
 ) -> Result<(), String> {
     let rundir = runtime_dir();
     let records = Records::open()?;
@@ -574,12 +588,13 @@ fn launch(
             r.merge(fields.clone());
             r.clear_marks();
             r.chrome = chrome;
+            r.model = model.map(str::to_string);
             true
         });
         if let Err(e) = recorded {
             eprintln!("jw: {}", write_error(&e));
         }
-        let mut argv = launch_argv(role, false, false, None, chrome);
+        let mut argv = launch_argv(role, false, false, None, chrome, model);
         argv.extend(args.iter().map(|a| a.to_string()));
         let job = write_job(&rundir, &name, &dir, &argv)?;
         let started = Shpool.start(&name, &dir, &job, (!mate).then_some("1d"));
@@ -883,6 +898,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
     let record = Records::open()?.read(&name)?;
     let role = record.as_ref().map_or(Role::Coordinator, Role::of);
     let chrome = record.as_ref().is_some_and(|r| r.chrome);
+    let model = record.as_ref().and_then(|r| r.model.clone());
     let url = record.as_ref().and_then(|r| r.repo.clone());
     let place = url
         .as_deref()
@@ -905,6 +921,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         Naming::Resume(&name),
         &role,
         chrome,
+        model.as_deref(),
     )
 }
 
@@ -945,6 +962,7 @@ pub fn cmd_mate() -> Result<(), String> {
         Naming::New,
         &Role::Mate,
         false,
+        None,
     )
 }
 

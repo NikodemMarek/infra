@@ -92,6 +92,8 @@ pub struct Record {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub chrome: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_base: Option<u64>,
     #[serde(skip_serializing_if = "is_zero")]
     pub result_seq: u64,
@@ -184,6 +186,7 @@ impl Record {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             chrome: map.get("chrome").and_then(Value::as_bool).unwrap_or(false),
+            model: text("model"),
             turn_base: map.get("turn_base").and_then(Value::as_u64),
             result_seq: map
                 .get("result_seq")

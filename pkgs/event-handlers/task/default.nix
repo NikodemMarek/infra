@@ -19,6 +19,7 @@ writeShellApplication {
     repo=$(jq -r '(.repo | strings) // ""' <<<"$event")
     revision=$(jq -r '(.revision | strings) // ""' <<<"$event")
     url=$(jq -r '(.url | strings) // ""' <<<"$event")
+    model=$(jq -r '(.model | strings) // ""' <<<"$event")
     text=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "")' <<<"$event")
 
     title=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "") | split("\n") | map(select(test("\\S"))) | (.[0] // "") | .[0:200]' <<<"$event")
@@ -57,6 +58,10 @@ writeShellApplication {
       failed "invalid revision"
     fi
 
+    if [[ -n "$model" && ! "$model" =~ ^[A-Za-z0-9._-]+$ ]]; then
+      failed "invalid model"
+    fi
+
     if (($(printf %s "$text" | wc -c) > 100000)); then
       failed "task too long"
     fi
@@ -64,6 +69,9 @@ writeShellApplication {
     args=(agent -d)
     if [[ -n "$revision" ]]; then
       args+=(-r "$revision")
+    fi
+    if [[ -n "$model" ]]; then
+      args+=(--model "$model")
     fi
     if [[ -n "$repo" ]]; then
       args+=("$repo" --)

@@ -27,6 +27,7 @@ When the coder or verifier reports a false plan assumption or a plan problem, ta
 - A conflict is printed as the change ids it hit: resolve it in those changes.
 - A fix is a new worker on the current change, not a message to the old one.
 - Without `AGENT_SESSION` there are no workers: do the coder, tester and verifier work yourself.
+- With Claude in Chrome (`jw agent --chrome`), you plan and hand page navigation to the `browser` subagent (Sonnet) with a self-contained goal per task, instead of calling the `mcp__claude-in-chrome__*` tools yourself.
 
 ## Stacks: pipeline, don't wait
 

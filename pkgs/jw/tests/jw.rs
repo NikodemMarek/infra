@@ -3999,6 +3999,84 @@ fn ch9_resume_of_a_plain_record_has_no_chrome() {
 }
 
 #[test]
+fn md1_start_with_model_passes_flag_and_records_it() {
+    let e = Env::new();
+    e.repo();
+    let out = e.jw(
+        &e.root,
+        &["agent", "-d", "--model", "sonnet", "repo", "--", "hi"],
+    );
+    out.ok();
+    let name = started(&out);
+    let log = e.log("claude.log");
+    let a = claude_argv(&log);
+    assert!(has_pair(&a, "--model", "sonnet"), "{a:?}");
+    assert_eq!(e.record(&name)["model"], "sonnet");
+}
+
+#[test]
+fn md2_start_without_model_has_no_flag_and_no_key() {
+    let e = Env::new();
+    e.repo();
+    let out = e.jw(&e.root, &["agent", "-d", "repo", "--", "hi"]);
+    out.ok();
+    let name = started(&out);
+    let log = e.log("claude.log");
+    let a = claude_argv(&log);
+    assert!(!a.contains(&"--model"), "{a:?}");
+    assert!(e.record(&name).get("model").is_none());
+}
+
+#[test]
+fn md3_model_after_repo_fails() {
+    let e = Env::new();
+    e.repo();
+    e.jw(
+        &e.root,
+        &["agent", "-d", "repo", "--model", "sonnet", "--", "x"],
+    )
+    .fail("jw: options go before the repo");
+    e.jw(
+        &e.root,
+        &["agent", "-d", "repo", "--model=sonnet", "--", "x"],
+    )
+    .fail("jw: options go before the repo");
+    no_sessions(&e);
+}
+
+#[test]
+fn md4_resume_of_a_model_record_passes_model() {
+    let e = Env::new();
+    let log = resume_task_log(&e, r#","model":"sonnet""#);
+    let a = claude_argv(&log);
+    assert!(has_pair(&a, "--model", "sonnet"), "{a:?}");
+    assert_eq!(e.record("s-1124-000001")["model"], "sonnet");
+}
+
+#[test]
+fn md5_resume_of_a_plain_record_has_no_model() {
+    let e = Env::new();
+    let log = resume_task_log(&e, "");
+    let a = claude_argv(&log);
+    assert!(!a.contains(&"--model"), "{a:?}");
+}
+
+#[test]
+fn md6_headless_turn_passes_the_recorded_model() {
+    let e = Env::new();
+    headless(
+        &e,
+        json!({"status": "idle", "agent": "coder", "model": "sonnet"}),
+    );
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    turn(&e).ok();
+    let log = run_log(&e, 1);
+    let a = claude_argv(&log);
+    assert!(has_pair(&a, "--model", "sonnet"), "{a:?}");
+}
+
+#[test]
 fn ch10_headless_turn_never_has_chrome() {
     let e = Env::new();
     headless(
