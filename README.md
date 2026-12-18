@@ -145,6 +145,7 @@ Deploy nodes: ssh as `maintenance` (passwordless sudo only for deploy-rs). `tris
 | Other | Goodix fingerprint reader, Framework webcam module (2nd gen), HDMI expansion card |
 
 - `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`) is the login of headless claude runs, i.e. jw workers (`claude setup-token`, about a year): renew the item, then `host-switch` (see `pkgs/claude/README.md`, "Headless runs").
+- `yenn/GITHUB_COORDINATOR_TOKEN` (project `hosts`) is the GitHub token of sandboxed coordinators (`jw agent --sandbox`): renew the item, then `host-switch`.
 
 ### regis
 
