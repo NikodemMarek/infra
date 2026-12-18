@@ -20,7 +20,7 @@
     inherit claude;
     podman = config.virtualisation.podman.package;
     secrets.CLAUDE_CODE_OAUTH_TOKEN = config.secrets.claude_code_oauth_token.path;
-    coordinatorSecrets.GH_TOKEN = "/home/nikodem/.secrets/github-coordinator-token";
+    coordinatorSecrets.GH_TOKEN = config.secrets.github_coordinator_token.path;
   };
   jw = pkgs.jw.override {
     sessionsRoot = sessions;
@@ -196,6 +196,10 @@ in {
       path = "/home/nikodem/.ssh/id_ed25519";
     };
     claude_code_oauth_token = {
+      owner = "nikodem";
+      group = "users";
+    };
+    github_coordinator_token = {
       owner = "nikodem";
       group = "users";
     };
