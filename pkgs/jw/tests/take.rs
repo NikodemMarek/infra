@@ -392,21 +392,109 @@ fn tk9b_a_sandboxed_take_serves_the_worker_clone_in_an_offline_container() {
     f.assert_taken("C");
 }
 
+impl Fx {
+    fn sandbox_supervisor(&self) {
+        self.e.write_record(
+            P,
+            &json!({"kind": "task", "workspace": self.p.to_str().unwrap(), "sandboxed": true})
+                .to_string(),
+        );
+    }
+
+    fn sandboxed_take(&self, args: &[&str]) -> Out {
+        let sandbox = common::fake_bin().join("agent-sandbox");
+        let mut a = vec!["session", "take"];
+        a.extend(args);
+        self.e.jw_env(
+            &self.p,
+            &[
+                ("AGENT_SESSION", P),
+                ("JW_SANDBOX", sandbox.to_str().unwrap()),
+            ],
+            &a,
+        )
+    }
+}
+
 #[test]
-fn tk9d_take_refuses_when_the_supervisor_is_sandboxed() {
+fn tk9d_take_refuses_when_the_supervisor_is_sandboxed_and_this_jw_is_not() {
     let f = fx();
     f.worker("C", &[("g", "coder\n")]);
-    f.e.write_record(
-        P,
-        &json!({"kind": "task", "workspace": f.p.to_str().unwrap(), "sandboxed": true}).to_string(),
-    );
+    f.sandbox_supervisor();
     let op = f.op();
     let refs = f.refs();
-    f.take(&["C"]).fail("sandboxed");
+    f.take(&["C"]).fail("is sandboxed, this jw has no sandbox");
     assert_eq!(f.op(), op);
     assert_eq!(f.refs(), refs);
     assert!(f.e.record("C").get("taken").is_none());
     assert_ne!(f.e.record("C")["status"], "done");
+}
+
+#[test]
+fn tk9e_a_sandboxed_supervisors_take_runs_jj_and_git_in_an_offline_container() {
+    let f = fx();
+    let dir = f.worker("C", &[("g", "coder\n")]);
+    f.sandbox_supervisor();
+    f.sandboxed_take(&["C"]).ok();
+    let log = f.e.log("agent-sandbox.log");
+    let contained = format!(
+        "--offline --write {} --read {} -- ",
+        f.p.display(),
+        dir.display()
+    );
+    for tool in [
+        format!("jj -R {} ", f.p.display()),
+        "git --git-dir ".to_string(),
+    ] {
+        assert!(
+            log.lines()
+                .any(|l| l.starts_with(&format!("{contained}{tool}"))),
+            "{tool}: {log}"
+        );
+    }
+    assert!(
+        !log.lines().any(|l| l.starts_with("--offline --read ")),
+        "{log}"
+    );
+    assert_eq!(
+        f.e.jj(&f.p, &["file", "show", "-r", &f.change, "g"]),
+        "coder\n"
+    );
+    no_jw_bookmark(&f);
+    f.assert_taken("C");
+}
+
+#[test]
+fn tk9f_a_sandboxed_supervisors_take_refuses_a_symlinked_worker_store() {
+    let f = fx();
+    let dir = f.worker("C", &[("g", "coder\n")]);
+    f.sandbox_supervisor();
+    let elsewhere = f.e.dir.join("elsewhere");
+    fs::rename(dir.join(".jj/repo/store/git"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.join(".jj/repo/store/git")).unwrap();
+    let out = f.sandboxed_take(&["C"]);
+    assert_ne!(out.code, 0, "{}", out.stdout);
+    assert!(out.stderr.contains("is a symlink"), "{}", out.stderr);
+    assert!(f.e.record("C")["taken"].is_null());
+}
+
+#[test]
+fn tk9g_a_sandboxed_supervisor_can_discard_without_a_container() {
+    let f = fx();
+    f.worker("C", &[("g", "coder\n")]);
+    f.sandbox_supervisor();
+    f.take(&["--discard", "C"]).ok();
+    assert!(!f.e.logs.join("agent-sandbox.log").exists());
+    f.assert_taken("C");
+}
+
+#[test]
+fn tk9h_the_take_lock_lives_in_the_state_dir_not_in_the_clone() {
+    let f = fx();
+    f.worker("C", &[("g", "coder\n")]);
+    f.take(&["C"]).ok();
+    assert!(f.e.state.join("jw/take-locks").join(P).is_file());
+    assert!(!f.p.join(".jj/jw-take.lock").exists());
 }
 
 #[test]

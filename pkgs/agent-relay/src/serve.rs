@@ -99,6 +99,7 @@ fn peer(session: &str, name: &str) -> Option<Peer> {
     Some(Peer {
         reports_to: record["reports_to"].as_str().map(str::to_string),
         mate: record["kind"] == "mate",
+        agent: record["agent"].as_str().map(str::to_string),
     })
 }
 
