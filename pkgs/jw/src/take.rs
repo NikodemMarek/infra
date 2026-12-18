@@ -21,6 +21,18 @@ fn visible(jj: &Jj, change: &str) -> Result<Vec<String>, String> {
     Ok(out.split_whitespace().map(str::to_string).collect())
 }
 
+fn hidden_ancestors(jj: &Jj, start: &str) -> Result<Vec<String>, String> {
+    let out = jj.query(&[
+        "log",
+        "--no-graph",
+        "-r",
+        &format!("::{start} ~ ::visible_heads()"),
+        "-T",
+        r#"commit_id ++ "\n""#,
+    ])?;
+    Ok(out.split_whitespace().map(str::to_string).collect())
+}
+
 fn commit_count(git_dir: &str, args: &[&str]) -> Result<u64, String> {
     let out = clone::git_run(git_dir, args)?;
     out.trim()
@@ -141,6 +153,7 @@ fn integrate(dir: &str, name: &str, worker: &Record) -> Result<String, String> {
             format!("change {change} is divergent")
         });
     };
+    let revived = hidden_ancestors(&jj, start)?;
     let git_dir = jj.git_root()?;
     let temp = format!("refs/heads/jw-take-{name}");
     if !fetch_head(&git_dir, &source, &temp, name, start, head)? {
@@ -165,15 +178,16 @@ fn integrate(dir: &str, name: &str, worker: &Record) -> Result<String, String> {
             Err(restore) => format!("{e}; restoring operation {op} failed: {restore}"),
         });
     }
-    let leftover = start != target
-        && visible(&jj, &change).is_ok_and(|commits| commits.iter().any(|c| c == start));
-    let abandoned = if leftover {
-        jj.query(&["abandon", start]).map(|_| ())
-    } else {
+    let abandoned = if revived.is_empty() {
         Ok(())
+    } else {
+        let args = ["abandon"]
+            .into_iter()
+            .chain(revived.iter().map(String::as_str));
+        jj.query(&args.collect::<Vec<_>>()).map(|_| ())
     };
     if let Err(e) = abandoned {
-        eprintln!("jw: taken {name}, but couldn't abandon its start commit: {e}");
+        eprintln!("jw: taken {name}, but couldn't abandon the commits it revived: {e}");
     }
     Ok(settle(&jj, name, &change).unwrap_or_else(|e| {
         eprintln!("jw: taken {name}, but {e}");
