@@ -607,6 +607,30 @@ fn tk11_a_record_without_agent_is_not_a_worker() {
 fn tk12_failure_after_the_import_restores_the_operation_head() {
     let f = fx();
     f.worker("C", &[("g", "x\n")]);
+    for (key, value) in [
+        ("signing.backend", "ssh"),
+        ("signing.behavior", "force"),
+        ("signing.key", "x"),
+        ("signing.backends.ssh.program", "/nonexistent"),
+    ] {
+        f.e.jj(&f.p, &["config", "set", "--repo", key, value]);
+    }
+    let commits = visible_commits(&f);
+    let bookmarks = f.e.jj(&f.p, &["bookmark", "list", "--all"]);
+    f.take(&["C"]).fail("jj squash");
+    assert_eq!(visible_commits(&f), commits);
+    assert_eq!(f.e.jj(&f.p, &["bookmark", "list", "--all"]), bookmarks);
+    assert_eq!(f.change_commit(), f.start);
+    no_jw_bookmark(&f);
+    let r = f.e.record("C");
+    assert!(r.get("taken").is_none(), "{r}");
+    assert_eq!(r["status"], "idle", "{r}");
+}
+
+#[test]
+fn tk12b_an_immutable_start_lands_the_work_in_a_new_change_on_top() {
+    let f = fx();
+    f.worker("C", &[("g", "coder\n")]);
     f.e.jj(
         &f.p,
         &[
@@ -617,16 +641,23 @@ fn tk12_failure_after_the_import_restores_the_operation_head() {
             &format!("change_id({})", f.change),
         ],
     );
-    let commits = visible_commits(&f);
-    let bookmarks = f.e.jj(&f.p, &["bookmark", "list", "--all"]);
-    f.take(&["C"]).fail("immutable");
-    assert_eq!(visible_commits(&f), commits);
-    assert_eq!(f.e.jj(&f.p, &["bookmark", "list", "--all"]), bookmarks);
+    let out = f.take(&["C"]);
+    out.ok();
+
+    let landed = out.stdout.trim();
+    assert_eq!(
+        log1(&f.e, &f.p, &format!("{landed}-"), "commit_id"),
+        f.start
+    );
+    assert_eq!(
+        f.e.jj(&f.p, &["file", "show", "-r", landed, "g"]),
+        "coder\n"
+    );
+    assert_eq!(log1(&f.e, &f.p, landed, "description"), "worker work\n");
     assert_eq!(f.change_commit(), f.start);
+    assert_eq!(log1(&f.e, &f.p, "divergent()", "change_id"), "");
     no_jw_bookmark(&f);
-    let r = f.e.record("C");
-    assert!(r.get("taken").is_none(), "{r}");
-    assert_eq!(r["status"], "idle", "{r}");
+    f.assert_taken("C");
 }
 
 #[test]
