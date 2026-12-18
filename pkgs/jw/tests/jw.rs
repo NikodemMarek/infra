@@ -1,7 +1,7 @@
 mod common;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use common::{age, fake_bin, Env, Out};
 use serde_json::{json, Value};
@@ -1331,6 +1331,10 @@ fn task_record(e: &Env, ws: &Path) -> String {
 }
 
 fn write_transcript(e: &Env, id: &str, ws: &Path) {
+    write_transcript_in(&e.dir.join("claude"), id, ws);
+}
+
+fn write_transcript_in(config: &Path, id: &str, ws: &Path) {
     let key: String = ws
         .to_str()
         .unwrap()
@@ -1338,7 +1342,7 @@ fn write_transcript(e: &Env, id: &str, ws: &Path) {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     assert!(key.len() <= 64, "test dir too long: {key}");
-    let d = e.dir.join("claude/projects").join(key);
+    let d = config.join("projects").join(key);
     fs::create_dir_all(&d).unwrap();
     let line = json!({"type":"user","cwd":ws,"message":{"content":"hello"}});
     fs::write(d.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
@@ -4004,18 +4008,392 @@ fn ch5_chrome_with_reports_to_and_interactive_is_allowed() {
     assert!(claude_argv(&e.log("claude.log")).contains(&"--chrome"));
 }
 
+fn launcher_path() -> String {
+    fake_bin()
+        .join("agent-sandbox")
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn sandboxed_start(e: &Env, args: &[&str]) -> Out {
+    let launcher = launcher_path();
+    e.jw_env(&e.root, &[("JW_SANDBOX", &launcher)], args)
+}
+
+fn assert_conflict(out: &Out) {
+    assert_ne!(out.code, 0, "{}", out.stdout);
+    assert!(
+        out.stderr.contains("cannot be used with"),
+        "stderr: {}",
+        out.stderr
+    );
+}
+
 #[test]
-fn ch6_chrome_in_a_sandbox_is_refused() {
+fn ch6_chrome_with_a_sandbox_is_refused() {
+    let e = Env::new();
+    e.repo();
+    assert_conflict(&sandboxed_start(
+        &e,
+        &["agent", "-d", "--sandbox", "--chrome", "repo", "--", "x"],
+    ));
+    assert!(!e.logs.join("shpool.log").exists());
+    no_sessions(&e);
+}
+
+#[test]
+fn sbx1_a_sandboxed_coordinator_starts_through_the_launcher_in_a_scope() {
+    let e = Env::new();
+    e.repo();
+    let out = sandboxed_start(&e, &["agent", "-d", "--sandbox", "repo", "--", "hi"]);
+    out.ok();
+    let name = started(&out);
+    assert_eq!(e.record(&name)["sandboxed"], true);
+    let log = e.log("systemd-run.log");
+    let dir = e.state.join("jw/workers").join(&name);
+    let want = format!(
+        "--user --scope --quiet -p Delegate=yes -- {} --session {name} --dir {} --coordinator -- claude ",
+        launcher_path(),
+        dir.display()
+    );
+    assert!(log.contains(&want), "{log}");
+}
+
+#[test]
+fn sbx2_sandbox_without_a_launcher_is_refused() {
+    let e = Env::new();
+    e.repo();
+    e.jw(&e.root, &["agent", "-d", "--sandbox", "repo", "--", "x"])
+        .fail("JW_SANDBOX");
+    assert!(!e.logs.join("shpool.log").exists());
+    assert!(!e.logs.join("systemd-run.log").exists());
+    no_sessions(&e);
+}
+
+#[test]
+fn sbx3_sandbox_with_an_empty_launcher_is_refused() {
     let e = Env::new();
     e.repo();
     e.jw_env(
         &e.root,
-        &[("AGENT_SANDBOX", "1")],
-        &["agent", "-d", "--chrome", "repo", "--", "x"],
+        &[("JW_SANDBOX", "")],
+        &["agent", "-d", "--sandbox", "repo", "--", "x"],
     )
-    .fail("jw: --chrome: not in a sandbox");
-    assert!(!e.logs.join("shpool.log").exists());
+    .fail("JW_SANDBOX");
     no_sessions(&e);
+}
+
+#[test]
+fn sbx4_sandbox_with_agent_is_refused() {
+    let e = Env::new();
+    e.repo();
+    e.write_record("M", r#"{"kind":"mate"}"#);
+    assert_conflict(&sandboxed_start(
+        &e,
+        &[
+            "agent",
+            "-d",
+            "--sandbox",
+            "--agent",
+            "coder",
+            "--reports-to",
+            "M",
+            "repo",
+            "--",
+            "x",
+        ],
+    ));
+    no_sessions(&e);
+}
+
+#[test]
+fn sbx5_an_unsandboxed_coordinator_has_no_launcher_scope_or_record_flag() {
+    let e = Env::new();
+    e.repo();
+    let launcher = launcher_path();
+    let out = e.jw_env(
+        &e.root,
+        &[("JW_SANDBOX", &launcher)],
+        &["agent", "-d", "repo", "--", "hi"],
+    );
+    out.ok();
+    let name = started(&out);
+    assert_ne!(e.record(&name)["sandboxed"], true);
+    assert!(!e.logs.join("systemd-run.log").exists());
+    assert!(!e.logs.join("agent-sandbox.log").exists());
+    assert!(!claude_argv(&e.log("claude.log")).contains(&"--coordinator"));
+}
+
+#[test]
+fn sbx6_a_headless_sandboxed_coordinator_is_recorded_sandboxed() {
+    let e = Env::new();
+    e.repo();
+    e.write_record("M", r#"{"kind":"mate"}"#);
+    sandboxed_start(
+        &e,
+        &[
+            "agent",
+            "-d",
+            "--sandbox",
+            "--reports-to",
+            "M",
+            "repo",
+            "--",
+            "go",
+        ],
+    )
+    .ok();
+    let names: Vec<String> = e
+        .record_names()
+        .into_iter()
+        .filter(|n| n != "M" && !n.contains('.'))
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let record = e.record(&names[0]);
+    assert_eq!(record["sandboxed"], true);
+    assert_eq!(record["headless"], true);
+    assert!(record.get("agent").is_none_or(Value::is_null));
+}
+
+fn sandboxed_resume_record(e: &Env) -> (String, PathBuf) {
+    let name = "s-1124-000001";
+    e.repo();
+    let ws = e.session(name);
+    e.write_record(
+        name,
+        &json!({"kind": "task", "workspace": ws.to_str().unwrap(), "sandboxed": true}).to_string(),
+    );
+    let config = e.state.join("jw/workers").join(name).join("claude");
+    write_transcript_in(&config, "task-id", &ws);
+    (name.to_string(), ws)
+}
+
+#[test]
+fn sbx7_resume_of_a_sandboxed_record_relaunches_through_the_launcher() {
+    let e = Env::new();
+    let (name, _) = sandboxed_resume_record(&e);
+    let launcher = launcher_path();
+    e.jw_env(
+        &e.root,
+        &[("JW_SANDBOX", &launcher)],
+        &["resume", "-d", "--session", &name],
+    )
+    .ok();
+    let log = e.log("systemd-run.log");
+    let dir = e.state.join("jw/workers").join(&name);
+    let want = format!(
+        "--user --scope --quiet -p Delegate=yes -- {launcher} --session {name} --dir {} --coordinator -- claude ",
+        dir.display()
+    );
+    assert!(log.contains(&want), "{log}");
+    assert!(log.contains("--resume"), "{log}");
+    assert_eq!(e.record(&name)["sandboxed"], true);
+}
+
+#[test]
+fn sbx8_resume_of_a_sandboxed_record_without_a_launcher_is_refused() {
+    let e = Env::new();
+    let (name, _) = sandboxed_resume_record(&e);
+    e.jw(&e.root, &["resume", "-d", "--session", &name])
+        .fail("JW_SANDBOX");
+    assert!(!e.logs.join("systemd-run.log").exists());
+    assert!(!e.logs.join("claude.log").exists());
+}
+
+#[test]
+fn sbx9_poll_publishes_forge_events_of_a_sandboxed_session() {
+    let e = Env::new();
+    sandboxed_poll_env(&e, json!({}));
+    fixture(
+        &e,
+        "checks",
+        json!({"sha": "S0123456789", "state": "failed", "url": null, "failed": []}),
+    );
+    fixture(&e, "comments", json!([gh_comment(77)]));
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    stdout_has(&out, "notified p1");
+    let types: Vec<String> = pub_log(&e).into_iter().map(|(ty, _)| ty).collect();
+    assert_eq!(types, ["forge.pipeline_failed", "forge.comment"]);
+    assert_eq!(
+        e.record("p1")["mr_marks"][MR],
+        json!({"failed_sha": "S0123456789", "seen": ["comment:77"]})
+    );
+}
+
+fn sandboxed_poll_env(e: &Env, extra: Value) -> PathBuf {
+    e.repo();
+    let ws = e.session("p1");
+    let mut rec = json!({"workspace": dir_str(&ws), "status": "idle", "mrs": [MR],
+                         "sandboxed": true, "mr_marks": {MR: {"seen": []}}});
+    for (key, value) in extra.as_object().unwrap() {
+        rec[key] = value.clone();
+    }
+    e.write_record("p1", &rec.to_string());
+    fixture(e, "view", json!({"forge": "github", "state": "open"}));
+    ws
+}
+
+#[test]
+fn sbx9b_poll_finishes_a_sandboxed_session_without_the_stack_check() {
+    let e = Env::new();
+    let ws = sandboxed_poll_env(&e, json!({"headless": true}));
+    fs::write(ws.join(".jj/not-merged"), "").unwrap();
+    fixture(&e, "view", json!({"forge": "github", "state": "merged"}));
+    fixture(
+        &e,
+        "checks",
+        json!({"sha": "abc", "state": "success", "url": null, "failed": []}),
+    );
+    fixture(&e, "comments", json!([]));
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    assert!(
+        !out.stderr.contains("couldn't check the stack"),
+        "{}",
+        out.stderr
+    );
+    stdout_has(&out, "notified p1");
+    assert!(e.record("p1")["notified"].is_number());
+    assert_eq!(e.record("p1")["merged_mrs"], json!([MR]));
+}
+
+#[test]
+fn sbx9c_poll_does_not_finish_an_unsandboxed_session_with_an_unmerged_stack() {
+    let e = Env::new();
+    let ws = sandboxed_poll_env(&e, json!({"headless": true, "sandboxed": false}));
+    fs::write(ws.join(".jj/not-merged"), "").unwrap();
+    fixture(&e, "view", json!({"forge": "github", "state": "merged"}));
+    e.jw(&e.root, &["poll"]).ok();
+    assert!(e.record("p1").get("notified").is_none_or(Value::is_null));
+}
+
+fn reap_sandboxed_with_mr(e: &Env, mr_state: &str) -> PathBuf {
+    let ws = sandboxed_clone(e, "done");
+    let mut rec = e.record(KEEP);
+    rec["mrs"] = json!([MR]);
+    e.write_record(KEEP, &rec.to_string());
+    fixture(e, "view", json!({"forge": "github", "state": mr_state}));
+    ws
+}
+
+#[test]
+fn sbx13_reap_keeps_a_done_sandboxed_clone_while_its_mrs_are_not_merged() {
+    let e = Env::new();
+    let ws = reap_sandboxed_with_mr(&e, "open");
+    let state = e.state.join("jw/workers").join(KEEP);
+    fs::create_dir_all(&state).unwrap();
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(ws.join(".jj").is_dir(), "{}{}", out.stdout, out.stderr);
+    assert!(state.exists());
+    assert!(e.record(KEEP).get("reaped").is_none_or(Value::is_null));
+}
+
+#[test]
+fn sbx14_reap_removes_a_done_sandboxed_clone_once_its_mrs_are_merged() {
+    let e = Env::new();
+    let ws = reap_sandboxed_with_mr(&e, "merged");
+    let state = e.state.join("jw/workers").join(KEEP);
+    fs::create_dir_all(&state).unwrap();
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(!ws.exists(), "{}{}", out.stdout, out.stderr);
+    assert!(!state.exists());
+    assert!(e.record(KEEP)["reaped"].is_number());
+}
+
+#[test]
+fn sbx15_reap_removes_a_done_sandboxed_clone_with_only_recorded_merged_mrs() {
+    let e = Env::new();
+    let ws = reap_sandboxed_with_mr(&e, "open");
+    let mut rec = e.record(KEEP);
+    rec["merged_mrs"] = json!([MR]);
+    e.write_record(KEEP, &rec.to_string());
+    e.jw(&e.root, &["reap"]).ok();
+    assert!(!ws.exists());
+}
+
+fn hours_ago(hours: u64) -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - hours * 3600
+}
+
+fn sandboxed_clone_since(e: &Env, status: &str, hours: u64) -> PathBuf {
+    e.repo();
+    let ws = e.session(KEEP);
+    e.write_record(
+        KEEP,
+        &json!({
+            "kind": "task",
+            "workspace": dir_str(&ws),
+            "status": status,
+            "status_at": hours_ago(hours),
+            "sandboxed": true,
+        })
+        .to_string(),
+    );
+    age(&ws, OLD);
+    ws
+}
+
+fn sandboxed_clone(e: &Env, status: &str) -> PathBuf {
+    sandboxed_clone_since(e, status, OLD)
+}
+
+#[test]
+fn sbx10b_reap_keeps_a_recently_done_sandboxed_clone_without_mrs() {
+    let e = Env::new();
+    let ws = sandboxed_clone_since(&e, "done", 1);
+    local_work(&e, &ws);
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(ws.join(".jj").is_dir(), "{}{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("no MRs"), "{}", out.stdout);
+    assert!(e.record(KEEP).get("reaped").is_none());
+}
+
+#[test]
+fn sbx10_reap_removes_a_sandboxed_clone_done_over_7_days_ago() {
+    let e = Env::new();
+    let ws = sandboxed_clone(&e, "done");
+    local_work(&e, &ws);
+    fs::write(ws.join("untracked"), "x\n").unwrap();
+    let state = e.state.join("jw/workers").join(KEEP);
+    fs::create_dir_all(&state).unwrap();
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(!ws.exists(), "{}{}", out.stdout, out.stderr);
+    assert!(!state.exists());
+    assert!(e.record(KEEP).get("reaped").is_some());
+}
+
+#[test]
+fn sbx11_reap_keeps_a_live_sandboxed_clone() {
+    let e = Env::new();
+    let ws = sandboxed_clone(&e, "idle");
+    pushed_work(&e, &ws);
+    age(&ws, OLD);
+    e.jw(&e.root, &["reap"]).ok();
+    assert!(ws.join(".jj").is_dir());
+    assert!(e.record(KEEP).get("reaped").is_none());
+}
+
+#[test]
+fn sbx12_reap_never_treats_a_clone_with_a_worker_dir_as_an_orphan() {
+    let e = Env::new();
+    e.repo();
+    let ws = e.session(KEEP);
+    pushed_work(&e, &ws);
+    age(&ws, OLD);
+    fs::create_dir_all(e.state.join("jw/workers").join(KEEP)).unwrap();
+    let out = e.jw(&e.root, &["reap"]);
+    out.ok();
+    assert!(!out.stdout.contains(KEEP), "{}", out.stdout);
+    assert!(ws.join(".jj").is_dir());
 }
 
 #[test]

@@ -68,10 +68,6 @@ fn lock(registry: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-pub(crate) fn sandboxed() -> bool {
-    env::var("AGENT_SANDBOX").is_ok_and(|v| v == "1")
-}
-
 pub fn names() -> Result<Vec<String>, String> {
     Ok(load(&registry_path())?.into_keys().collect())
 }

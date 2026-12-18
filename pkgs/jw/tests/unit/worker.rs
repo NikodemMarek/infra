@@ -148,16 +148,49 @@ fn sandboxed_worker_argv_with_ask_permissions() {
     );
 }
 
+const SCOPE_PREFIX: &str = "systemd-run --user --scope --quiet -p Delegate=yes -- ";
+const LAUNCHER_PREFIX: &str = "/x/agent-sandbox --session s-1 --dir /st/jw/workers/s-1";
+
 #[test]
-fn sandbox_is_ignored_for_coordinator_and_mate() {
+fn sandboxed_interactive_coordinator_argv_runs_in_a_delegated_scope() {
     use crate::agent::Role;
-    for (headless, ask) in [(false, false), (false, true), (true, false), (true, true)] {
-        for role in [Role::Coordinator, Role::Mate] {
-            assert_eq!(
-                sandboxed_argv(&role, headless, ask),
-                argv(&role, headless, ask)
-            );
-        }
+    assert_eq!(
+        sandboxed_argv(&Role::Coordinator, false, false),
+        format!(
+            "{SCOPE_PREFIX}{LAUNCHER_PREFIX} --coordinator -- {}",
+            argv(&Role::Coordinator, false, false)
+        )
+    );
+}
+
+#[test]
+fn sandboxed_headless_coordinator_argv_has_no_scope() {
+    use crate::agent::Role;
+    for ask in [false, true] {
+        let got = sandboxed_argv(&Role::Coordinator, true, ask);
+        assert!(
+            got.starts_with(&format!("{LAUNCHER_PREFIX} --coordinator -- claude -p ")),
+            "{got}"
+        );
+        assert!(!got.contains("systemd-run"), "{got}");
+    }
+}
+
+#[test]
+fn sandboxed_worker_argv_has_no_coordinator_flag_and_no_scope() {
+    use crate::agent::Role;
+    let got = sandboxed_argv(&Role::Worker("coder"), true, false);
+    assert!(!got.contains("--coordinator"), "{got}");
+    assert!(got.starts_with(LAUNCHER_PREFIX), "{got}");
+}
+
+#[test]
+fn unsandboxed_coordinator_argv_has_no_launcher_scope_or_coordinator_flag() {
+    use crate::agent::Role;
+    for headless in [false, true] {
+        let got = argv(&Role::Coordinator, headless, false);
+        assert!(got.starts_with("claude "), "{got}");
+        assert!(!got.contains("--coordinator"), "{got}");
     }
 }
 
@@ -222,9 +255,10 @@ fn read_head_file_rejects_a_directory() {
 }
 
 #[test]
-fn worker_dir_is_under_the_state_home() {
+fn sandbox_dirs_are_under_the_state_home() {
     std::env::set_var("XDG_STATE_HOME", "/st");
-    assert_eq!(worker_dir("s-1"), PathBuf::from("/st/jw/workers/s-1"));
+    assert_eq!(sandbox_dirs(), PathBuf::from("/st/jw/workers"));
+    assert_eq!(sandbox_dir("s-1"), PathBuf::from("/st/jw/workers/s-1"));
 }
 
 #[test]

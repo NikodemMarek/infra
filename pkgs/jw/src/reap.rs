@@ -9,10 +9,11 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::agent::runtime_dir;
 use crate::cmd::which;
 use crate::jj::Jj;
+use crate::poll::all_mrs_merged;
 use crate::procs::{claude_sessions, in_use, live_claudes, session_procs, Claude};
 use crate::record::{now, write_error, Record, Records};
 use crate::shpool::Shpool;
-use crate::worker::worker_dir;
+use crate::worker::sandbox_dir;
 use crate::workspace::{
     ask_lost, clone_names, confirm, fetch, owned_name, realpath, recent, session_dir,
     sessions_root, untracked_work,
@@ -33,13 +34,16 @@ pub(crate) fn released(worker: &Record, supervisor: Option<&Record>) -> bool {
         || supervisor.is_none_or(|s| s.status.as_deref() == Some("done") || s.reaped.is_some())
 }
 
-fn released_worker(records: &[(String, Record)], r: &Record) -> bool {
+fn released_clone(records: &[(String, Record)], r: &Record) -> bool {
     let supervisor = r
         .reports_to
         .as_deref()
         .and_then(|name| records.iter().find(|(n, _)| n == name))
         .map(|(_, s)| s);
-    r.agent.is_some() && released(r, supervisor)
+    match r.agent {
+        Some(_) => released(r, supervisor),
+        None => r.sandboxed && r.status.as_deref() == Some("done"),
+    }
 }
 
 struct Kept {
@@ -256,19 +260,18 @@ fn kept_sessions(records: &[(String, Record)]) -> HashSet<String> {
             r.long_lived()
                 && r.reaped.is_none()
                 && r.status.as_deref() != Some("done")
-                && !released_worker(records, r)
+                && !released_clone(records, r)
         })
         .map(|(name, _)| name.clone())
         .collect()
 }
 
-// Worker clones are untrusted: only `reap_worker` touches them, and it never runs jj there.
 fn not_candidates(records: &[(String, Record)]) -> HashSet<String> {
     let mut names = kept_sessions(records);
     names.extend(
         records
             .iter()
-            .filter(|(_, r)| r.agent.is_some())
+            .filter(|(_, r)| r.untrusted_clone())
             .map(|(name, _)| name.clone()),
     );
     names
@@ -305,7 +308,11 @@ fn candidates(
     let mut found = vec![];
     for name in clone_names() {
         let dir = root.join(&name).to_string_lossy().into_owned();
-        if excluded.contains(&name) || skip.contains(&realpath(&dir)) || recent(&dir, age) {
+        if excluded.contains(&name)
+            || sandbox_dir(&name).exists()
+            || skip.contains(&realpath(&dir))
+            || recent(&dir, age)
+        {
             continue;
         }
         found.push(Candidate {
@@ -421,19 +428,19 @@ fn reap_worker(name: &str, r: &Record, now: f64, run: &mut Run) -> Option<String
         }
     }
     if !run.dry_run {
-        let state = worker_dir(name);
+        if let Some(path) = path.as_deref() {
+            if let Err(e) = fs::remove_dir_all(path) {
+                println!("kept {path}: {e}");
+                return Some(path.to_string());
+            }
+        }
+        let state = sandbox_dir(name);
         match fs::remove_dir_all(&state) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 println!("kept {}: {e}", state.display());
                 return path;
             }
             _ => {}
-        }
-        if let Some(path) = path.as_deref() {
-            if let Err(e) = fs::remove_dir_all(path) {
-                println!("kept {path}: {e}");
-                return Some(path.to_string());
-            }
         }
     }
     if path.is_some() {
@@ -456,10 +463,30 @@ fn reap_record(
     if !owned_name(name) || r.reaped.is_some() {
         return None;
     }
-    if r.agent.is_some() {
-        return released_worker(records, r)
-            .then(|| reap_worker(name, r, now, run))
-            .flatten();
+    if r.untrusted_clone() {
+        if !released_clone(records, r) {
+            return None;
+        }
+        if r.agent.is_none() {
+            if let Some(path) = session_dir(name, r) {
+                if !all_mrs_merged(r) {
+                    println!("kept {path}: MRs not merged");
+                    return Some(path);
+                }
+                let finished_at = r.status_at.unwrap_or(now);
+                if r.mrs.is_empty() && now - finished_at < ORPHAN_AGE.as_secs_f64() {
+                    println!("kept {path}: no MRs, any unpushed work stays for 7 days");
+                    return Some(path);
+                }
+                if !run.dry_run {
+                    match stop_sessions(&path, FINISHED_IDLE) {
+                        Ok(killed) => report_stopped(&killed, &path, &mut run.seen),
+                        Err(_) => return Some(path),
+                    }
+                }
+            }
+        }
+        return reap_worker(name, r, now, run);
     }
     let path = session_dir(name, r)?;
     if !(done || !r.mrs.is_empty()) {

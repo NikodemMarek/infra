@@ -794,6 +794,27 @@ fn prune_removes_reaped_headless_and_mate_records_sorted() {
 }
 
 #[test]
+fn prune_keeps_an_unreaped_untrusted_record_and_prunes_it_once_reaped() {
+    let t = Tmp::new();
+    let r = t.records();
+    plain(&t, "sbx", r#"{"kind":"task","sandboxed":true}"#);
+    plain(&t, "wrk", r#"{"kind":"task","agent":"coder"}"#);
+    plain(
+        &t,
+        "sbx-r",
+        r#"{"kind":"task","sandboxed":true,"reaped":1}"#,
+    );
+    plain(&t, "wrk-r", r#"{"kind":"task","agent":"coder","reaped":1}"#);
+    assert_eq!(
+        pruned(&r, later()),
+        vec!["sbx-r".to_string(), "wrk-r".to_string()]
+    );
+    assert!(r.read("sbx").unwrap().is_some());
+    assert!(r.read("wrk").unwrap().is_some());
+    assert!(r.read("sbx-r").unwrap().is_none());
+}
+
+#[test]
 fn prune_removes_an_unreadable_old_value() {
     let t = Tmp::new();
     let r = t.records();

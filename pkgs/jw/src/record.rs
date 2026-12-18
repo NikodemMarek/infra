@@ -203,6 +203,10 @@ impl Record {
         self.kind.as_deref() == Some(MATE_KIND) || self.headless
     }
 
+    pub fn untrusted_clone(&self) -> bool {
+        self.agent.is_some() || self.sandboxed
+    }
+
     pub fn awaits_merge(&self) -> bool {
         self.status.as_deref() != Some("done")
             && self.mrs.iter().any(|mr| !self.merged_mrs.contains(mr))
@@ -420,8 +424,9 @@ impl Records {
             let Some(entry) = self.kv.get(Bucket::Sessions, &key)? else {
                 continue;
             };
-            let kept = parse_record(&entry.value)
-                .is_some_and(|r| (r.long_lived() || r.awaits_merge()) && r.reaped.is_none());
+            let kept = parse_record(&entry.value).is_some_and(|r| {
+                (r.long_lived() || r.awaits_merge() || r.untrusted_clone()) && r.reaped.is_none()
+            });
             if entry.at >= cutoff || kept {
                 continue;
             }
