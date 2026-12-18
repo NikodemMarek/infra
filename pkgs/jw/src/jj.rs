@@ -4,6 +4,11 @@ use std::time::Duration;
 use crate::cmd::output_timeout;
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
+const FOREGROUND_GIT_MAINTENANCE: [(&str, &str); 3] = [
+    ("GIT_CONFIG_COUNT", "1"),
+    ("GIT_CONFIG_KEY_0", "maintenance.autoDetach"),
+    ("GIT_CONFIG_VALUE_0", "false"),
+];
 
 pub fn is_commit_id(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -93,7 +98,8 @@ impl Jj {
             "git",
             "fetch",
             "--all-remotes",
-        ]);
+        ])
+        .envs(FOREGROUND_GIT_MAINTENANCE);
         match output_timeout(&mut cmd, None, FETCH_TIMEOUT) {
             Ok(Some(out)) if out.status.success() => Ok(()),
             Ok(Some(_)) => Err(String::new()),

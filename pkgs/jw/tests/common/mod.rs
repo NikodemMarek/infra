@@ -66,6 +66,11 @@ impl Env {
         for d in [&e.root, &e.sessions, &e.state, &e.runtime, &e.logs] {
             fs::create_dir_all(d).unwrap();
         }
+        fs::write(
+            e.home.join(".gitconfig"),
+            "[maintenance]\n\tautoDetach = false\n",
+        )
+        .unwrap();
         fs::create_dir_all(e.dir.join("config")).unwrap();
         fs::create_dir_all(e.dir.join("claude")).unwrap();
         fs::write(
