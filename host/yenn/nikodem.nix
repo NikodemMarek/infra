@@ -20,6 +20,7 @@
     inherit claude;
     podman = config.virtualisation.podman.package;
     secrets.CLAUDE_CODE_OAUTH_TOKEN = config.secrets.claude_code_oauth_token.path;
+    coordinatorSecrets.GH_TOKEN = "/home/nikodem/.secrets/github-coordinator-token";
   };
   jw = pkgs.jw.override {
     sessionsRoot = sessions;
@@ -147,7 +148,7 @@ in {
       enableBashIntegration = true;
       enableFishIntegration = true;
       nix-direnv.enable = true;
-      settings.whitelist.prefix = [projects sessions];
+      settings.whitelist.prefix = [projects];
     };
     zoxide = {
       enable = true;

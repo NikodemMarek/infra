@@ -552,6 +552,36 @@ fn sb12_a_sandboxed_record_without_a_launcher_fails_closed() {
 }
 
 #[test]
+fn sb14_a_sandboxed_coordinator_turn_runs_claude_through_the_launcher() {
+    let e = Env::new();
+    worker(&e, json!({"agent": null, "sandboxed": true}));
+    result_out(&e);
+    sandboxed_turn(&e, &[], &[]).ok();
+    let log = e.log("agent-sandbox.log");
+    let dir = e.state.join("jw/workers/C");
+    let first = log.lines().next().unwrap();
+    assert!(
+        first.starts_with(&format!(
+            "--session C --dir {} --coordinator -- claude -p ",
+            dir.display()
+        )),
+        "{log}"
+    );
+    assert_eq!(e.result("C", 1)["text"], "done");
+}
+
+#[test]
+fn sb15_a_sandboxed_coordinator_record_without_a_launcher_fails_closed() {
+    let e = Env::new();
+    worker(&e, json!({"agent": null, "sandboxed": true}));
+    result_out(&e);
+    turn(&e);
+    assert_eq!(e.result("C", 1)["kind"], "died");
+    assert!(!e.logs.join("claude-run-1.log").exists());
+    assert!(!e.logs.join("agent-sandbox.log").exists());
+}
+
+#[test]
 fn sb13_an_unsandboxed_record_with_a_launcher_fails_closed() {
     let e = Env::new();
     worker(&e, json!({}));

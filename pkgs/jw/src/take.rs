@@ -225,6 +225,11 @@ pub(crate) fn take(caller: &str, name: &str, discard: bool) -> Result<String, St
     let supervisor = records
         .read(caller)?
         .ok_or_else(|| format!("no session record {caller}"))?;
+    if supervisor.sandboxed {
+        return Err(format!(
+            "{caller} is sandboxed: its clone is not trusted, so take runs nothing in it"
+        ));
+    }
     let dir =
         session_dir(caller, &supervisor).ok_or_else(|| format!("no clone for session {caller}"))?;
     let _lock = lock(&dir)?;

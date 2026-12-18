@@ -255,7 +255,7 @@ fn c4_reap_of_a_live_merged_session_checks_unpushed_and_untracked_work() {
 }
 
 #[test]
-fn c5_agent_in_a_sandbox_does_not_register_a_new_url() {
+fn c5_agent_registers_a_new_url() {
     let e = Env::new();
     let url = forge(&e);
     let root = sessions(&e);
@@ -266,19 +266,6 @@ fn c5_agent_in_a_sandbox_does_not_register_a_new_url() {
     )
     .unwrap();
     let registry = e.state.join("jw/repos.json");
-    let before = fs::read_to_string(&registry).unwrap();
-
-    e.jw_env(
-        &e.dir,
-        &[
-            ("JW_SESSIONS_ROOT", root.to_str().unwrap()),
-            ("AGENT_SANDBOX", "1"),
-        ],
-        &["agent", "-d", new_url, "--", "hello"],
-    )
-    .ok();
-    assert_eq!(fs::read_to_string(&registry).unwrap(), before);
-    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
 
     e.jw_env(
         &e.dir,
@@ -288,6 +275,33 @@ fn c5_agent_in_a_sandbox_does_not_register_a_new_url() {
     .ok();
     let saved: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&registry).unwrap()).unwrap();
+    assert_eq!(saved["newrepo"], new_url);
+}
+
+#[test]
+fn c5b_a_sandboxed_coordinator_registers_a_new_url() {
+    let e = Env::new();
+    let url = forge(&e);
+    let root = sessions(&e);
+    let new_url = "https://example.com/g/newrepo.git";
+    fs::write(
+        e.home.join(".gitconfig"),
+        format!("[url \"{url}\"]\n\tinsteadOf = {new_url}\n"),
+    )
+    .unwrap();
+    let sandbox = common::fake_bin().join("agent-sandbox");
+
+    e.jw_env(
+        &e.dir,
+        &[
+            ("JW_SESSIONS_ROOT", root.to_str().unwrap()),
+            ("JW_SANDBOX", sandbox.to_str().unwrap()),
+        ],
+        &["agent", "-d", "--sandbox", new_url, "--", "hello"],
+    )
+    .ok();
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(e.state.join("jw/repos.json")).unwrap()).unwrap();
     assert_eq!(saved["newrepo"], new_url);
 }
 

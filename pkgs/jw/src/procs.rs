@@ -10,12 +10,12 @@ use serde_json::Value;
 use crate::beneath::{read_beneath, read_dir_beneath};
 use crate::cmd::output_timeout;
 use crate::record::valid_name;
-use crate::workspace::{realpath, sessions_root};
+use crate::worker::sandbox_dirs;
+use crate::workspace::realpath;
 
 const STARTTIME_FIELD: usize = 19;
-const AGENT_STATE_DIR: &str = ".agent-state";
-const CONTAINER_PREFIX: &str = "jw-";
-const REGISTRY_REL: &str = "home/.local/share/claude/sessions";
+const CONTAINER_PREFIX: &str = "agent-";
+const REGISTRY_REL: &str = "claude/sessions";
 const REGISTRY_READ_CAP: u64 = 64 * 1024;
 const PODMAN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -204,9 +204,7 @@ fn container_pid_namespaces(sessions: &[&str]) -> HashMap<String, String> {
 }
 
 fn agent_state_dirs() -> Vec<(String, PathBuf)> {
-    let mut dirs: Vec<(String, PathBuf)> = sessions_root()
-        .ok()
-        .and_then(|root| fs::read_dir(root.join(AGENT_STATE_DIR)).ok())
+    let mut dirs: Vec<(String, PathBuf)> = fs::read_dir(sandbox_dirs())
         .into_iter()
         .flatten()
         .flatten()
@@ -284,14 +282,7 @@ pub fn session_procs(claudes: &[Claude], proc: &Path) -> HashSet<u32> {
     }
     let mut found = HashSet::new();
     for c in claudes {
-        let mut tree = HashSet::new();
-        let mut todo = vec![c.pid];
-        while let Some(pid) = todo.pop() {
-            if tree.insert(pid) {
-                todo.extend(children.get(&pid).into_iter().flatten());
-            }
-        }
-        found.extend(tree);
+        found.extend(subtree(&children, c.pid));
         let Some(agent) = &c.agent else {
             continue;
         };
@@ -301,15 +292,37 @@ pub fn session_procs(claudes: &[Claude], proc: &Path) -> HashSet<u32> {
             if pid == 0 || !walked.insert(pid) {
                 break;
             }
-            let environ = fs::read(proc.join(pid.to_string()).join("environ")).ok();
-            if environ.as_deref().and_then(agent_var).as_ref() != Some(agent) {
+            if process_agent(proc, pid).as_ref() != Some(agent) {
                 break;
             }
             found.insert(pid);
             next = parents.get(&pid).copied();
         }
+        if c.socket_root.is_some() {
+            found.extend(
+                parents
+                    .keys()
+                    .filter(|&&pid| process_agent(proc, pid).as_ref() == Some(agent))
+                    .flat_map(|&pid| subtree(&children, pid)),
+            );
+        }
     }
     found
+}
+
+fn process_agent(proc: &Path, pid: u32) -> Option<String> {
+    agent_var(&fs::read(proc.join(pid.to_string()).join("environ")).ok()?)
+}
+
+fn subtree(children: &HashMap<u32, Vec<u32>>, root: u32) -> HashSet<u32> {
+    let mut tree = HashSet::new();
+    let mut todo = vec![root];
+    while let Some(pid) = todo.pop() {
+        if tree.insert(pid) {
+            todo.extend(children.get(&pid).into_iter().flatten());
+        }
+    }
+    tree
 }
 
 pub fn in_use(d: &str, ignore: &HashSet<u32>) -> bool {

@@ -3,7 +3,7 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use chrono::{DateTime, Local};
 use serde_json::{Map, Value};
 
-use crate::beneath::open_beneath;
+use crate::beneath::{open_beneath, read_dir_beneath};
 use crate::clone;
 use crate::cmd::{output_with_input, stdin_is_tty};
 use crate::jj::Jj;
@@ -27,6 +27,15 @@ use crate::workspace::{
 use crate::{AgentArgs, AttachArgs, ResumeArgs};
 
 const TRANSCRIPT_READ_CAP: u64 = 16 * 1024 * 1024;
+const SCOPE: [&str; 7] = [
+    "systemd-run",
+    "--user",
+    "--scope",
+    "--quiet",
+    "-p",
+    "Delegate=yes",
+    "--",
+];
 
 pub fn sh_quote(word: &str) -> String {
     let safe = |b: u8| b.is_ascii_alphanumeric() || b"@%+=:,./-_".contains(&b);
@@ -82,7 +91,7 @@ fn cwd_clone() -> Option<(String, String)> {
 
 fn default_repo(task: &str) -> Result<Repo, String> {
     if let Some((_, origin)) = cwd_clone() {
-        return repos::resolve(&origin, !repos::sandboxed());
+        return repos::resolve(&origin, true);
     }
     let named = task
         .split_whitespace()
@@ -105,6 +114,11 @@ fn valid_agent(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+fn sandbox_launcher_required() -> Result<String, String> {
+    worker::sandbox_launcher()
+        .ok_or_else(|| "sandbox requested, but JW_SANDBOX is unset: this jw has no sandbox".into())
+}
+
 pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     if let Some(agent) = &a.agent {
         if !valid_agent(agent) {
@@ -116,17 +130,16 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     } else if a.ask_permissions {
         return Err("--ask-permissions: only with --agent".to_string());
     }
-    if a.chrome {
-        if a.agent.is_some() || (a.reports_to.is_some() && !a.interactive) {
-            return Err("--chrome: only for interactive sessions".to_string());
-        }
-        if repos::sandboxed() {
-            return Err("--chrome: not in a sandbox".to_string());
-        }
+    if a.chrome && (a.agent.is_some() || (a.reports_to.is_some() && !a.interactive)) {
+        return Err("--chrome: only for interactive sessions".to_string());
     }
     let interactive = a.interactive;
     let ask_permissions = a.ask_permissions;
     let agent = a.agent.as_deref();
+    if a.sandbox {
+        sandbox_launcher_required()?;
+    }
+    let sandboxed = a.sandbox || (agent.is_some() && worker::sandbox_launcher().is_some());
     let supervisor = a.reports_to.or_else(|| {
         agent.and_then(|_| {
             env::var("AGENT_SESSION")
@@ -158,7 +171,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     let first = args.first().filter(|f| !literal && !f.is_empty());
     let named = match first {
         Some(first) if repos::parse(first).is_some() || args.get(1).is_some_and(|s| s == "--") => {
-            Some(repos::resolve(first, !repos::sandboxed())?)
+            Some(repos::resolve(first, true)?)
         }
         Some(first) => repos::resolve(first, false).ok(),
         None => None,
@@ -180,6 +193,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
                             | "--interactive"
                             | "--ask-permissions"
                             | "--chrome"
+                            | "--sandbox"
                             | "--model"
                     ) || opt.starts_with("--revision=")
                         || opt.starts_with("--model=")
@@ -203,8 +217,8 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
         model: a.model.as_deref(),
     };
     match reports_to.as_deref().filter(|_| !interactive) {
-        Some(supervisor) => start_headless(start, supervisor, agent, ask_permissions),
-        None => start_agent(start, a.detach, reports_to.as_deref(), a.chrome),
+        Some(supervisor) => start_headless(start, supervisor, agent, ask_permissions, sandboxed),
+        None => start_agent(start, a.detach, reports_to.as_deref(), a.chrome, sandboxed),
     }
 }
 
@@ -313,6 +327,7 @@ fn start_headless(
     reports_to: &str,
     agent: Option<&str>,
     ask_permissions: bool,
+    sandboxed: bool,
 ) -> Result<(), String> {
     let text = prompt.join(" ");
     if text.trim().is_empty() {
@@ -343,7 +358,7 @@ fn start_headless(
             r.headless = true;
             r.ask_permissions = ask_permissions;
             r.model = model.map(str::to_string);
-            r.sandboxed = agent.is_some() && worker::sandbox_launcher().is_some();
+            r.sandboxed = sandboxed;
             true
         })
         .map_err(|e| write_error(&e))?;
@@ -374,6 +389,7 @@ fn start_agent(
     detach: bool,
     reports_to: Option<&str>,
     chrome: bool,
+    sandboxed: bool,
 ) -> Result<(), String> {
     let plan = make_plan(repo, revision)?;
     let text = prompt.join(" ");
@@ -393,6 +409,7 @@ fn start_agent(
         Naming::New,
         &Role::Coordinator,
         chrome,
+        sandboxed,
         model,
     )
 }
@@ -466,20 +483,38 @@ pub(crate) fn launch_argv(
     model: Option<&str>,
 ) -> Vec<String> {
     let dir = sandbox.map_or_else(String::new, |s| s.dir.to_string_lossy().into_owned());
-    let mut argv: Vec<&str> = match (role, sandbox) {
-        (Role::Worker(_), Some(s)) => vec![
+    let scope: &[&str] = if headless || sandbox.is_none() {
+        &[]
+    } else {
+        &SCOPE
+    };
+    let mut argv: Vec<&str> = scope.to_vec();
+    argv.extend(match (role, sandbox) {
+        (Role::Worker(_), Some(s)) => {
+            vec![
+                s.launcher,
+                "--session",
+                s.session,
+                "--dir",
+                &dir,
+                "--",
+                "claude",
+            ]
+        }
+        (Role::Coordinator, Some(s)) => vec![
             s.launcher,
             "--session",
             s.session,
             "--dir",
             &dir,
+            "--coordinator",
             "--",
             "claude",
         ],
         (Role::Worker(_), None) => vec!["direnv", "exec", ".", "claude"],
-        (Role::Coordinator, _) => vec!["claude"],
+        (Role::Coordinator, None) => vec!["claude"],
         (Role::Mate, _) => vec!["claude-mate"],
-    };
+    });
     if headless {
         argv.extend([
             "-p",
@@ -525,8 +560,10 @@ fn launch(
     naming: Naming,
     role: &Role,
     chrome: bool,
+    sandboxed: bool,
     model: Option<&str>,
 ) -> Result<(), String> {
+    let launcher = sandboxed.then(sandbox_launcher_required).transpose()?;
     let rundir = runtime_dir();
     let records = Records::open()?;
     let (name, dir) = {
@@ -584,17 +621,28 @@ fn launch(
         if mate {
             fields.kind = Some(MATE_KIND.to_string());
         }
+        let sandbox_dir = worker::sandbox_dir(&name);
+        let sandbox = launcher.as_deref().map(|launcher| Sandboxed {
+            launcher,
+            session: &name,
+            dir: &sandbox_dir,
+        });
+        if sandbox.is_some() {
+            worker::reset_sandbox_dir(&sandbox_dir)
+                .map_err(|e| format!("{}: {e}", sandbox_dir.display()))?;
+        }
         let recorded = records.update(&name, |r| {
             r.merge(fields.clone());
             r.clear_marks();
             r.chrome = chrome;
+            r.sandboxed = sandboxed;
             r.model = model.map(str::to_string);
             true
         });
         if let Err(e) = recorded {
             eprintln!("jw: {}", write_error(&e));
         }
-        let mut argv = launch_argv(role, false, false, None, chrome, model);
+        let mut argv = launch_argv(role, false, false, sandbox.as_ref(), chrome, model);
         argv.extend(args.iter().map(|a| a.to_string()));
         let job = write_job(&rundir, &name, &dir, &argv)?;
         let started = Shpool.start(&name, &dir, &job, (!mate).then_some("1d"));
@@ -756,20 +804,25 @@ impl Row {
     }
 }
 
-fn newest_transcript(name: &str, dir: &str, skip_live: bool) -> Result<Option<Row>, String> {
-    let base = format!("{}/projects/{}", claude_dir(), project_key(dir)?);
-    let mut files: Vec<(SystemTime, String)> = fs::read_dir(&base)
+fn newest_transcript(
+    name: &str,
+    dir: &str,
+    sandboxed: bool,
+    skip_live: bool,
+) -> Result<Option<Row>, String> {
+    let config = if sandboxed {
+        worker::sandbox_dir(name).join("claude")
+    } else {
+        PathBuf::from(claude_dir())
+    };
+    let rel = Path::new("projects").join(project_key(dir)?);
+    let base = config.join(&rel).to_string_lossy().into_owned();
+    let mut files: Vec<(SystemTime, String)> = read_dir_beneath(&config, &rel)
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let id = e
-                .file_name()
-                .into_string()
-                .ok()?
-                .strip_suffix(".jsonl")?
-                .to_string();
-            let mtime = fs::symlink_metadata(e.path())
+        .filter_map(|file| {
+            let id = file.into_string().ok()?.strip_suffix(".jsonl")?.to_string();
+            let mtime = fs::symlink_metadata(Path::new(&base).join(format!("{id}.jsonl")))
                 .ok()
                 .filter(fs::Metadata::is_file)?
                 .modified()
@@ -848,7 +901,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         if Shpool.list()?.contains_key(&name) {
             return Err(format!("session {name} is running"));
         }
-        let Some(row) = newest_transcript(&name, &dir, false)? else {
+        let Some(row) = newest_transcript(&name, &dir, record.sandboxed, false)? else {
             return Err(format!("no sessions to resume for {name}"));
         };
         if live_claudes()
@@ -878,7 +931,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
             let Some(dir) = existing_dir(&name, &record) else {
                 continue;
             };
-            if let Some(row) = newest_transcript(&name, &dir, true)? {
+            if let Some(row) = newest_transcript(&name, &dir, record.sandboxed, true)? {
                 rows.push((row, dir));
             }
         }
@@ -898,6 +951,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
     let record = Records::open()?.read(&name)?;
     let role = record.as_ref().map_or(Role::Coordinator, Role::of);
     let chrome = record.as_ref().is_some_and(|r| r.chrome);
+    let sandboxed = record.as_ref().is_some_and(|r| r.sandboxed);
     let model = record.as_ref().and_then(|r| r.model.clone());
     let url = record.as_ref().and_then(|r| r.repo.clone());
     let place = url
@@ -921,6 +975,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         Naming::Resume(&name),
         &role,
         chrome,
+        sandboxed,
         model.as_deref(),
     )
 }
@@ -961,6 +1016,7 @@ pub fn cmd_mate() -> Result<(), String> {
         Place::Existing(dir),
         Naming::New,
         &Role::Mate,
+        false,
         false,
         None,
     )

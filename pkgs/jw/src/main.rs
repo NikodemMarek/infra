@@ -191,6 +191,11 @@ struct AgentArgs {
     #[arg(help = "turn on Claude in Chrome (interactive sessions only)")]
     #[arg(long)]
     chrome: bool,
+    #[arg(
+        help = "run the coordinator inside the agent sandbox (needs a jw built with one); resuming it uses the sandbox again"
+    )]
+    #[arg(long, conflicts_with_all = ["agent", "chrome"])]
+    sandbox: bool,
     #[arg(help = "Claude model for the session, e.g. sonnet")]
     #[arg(long, value_name = "MODEL")]
     model: Option<String>,

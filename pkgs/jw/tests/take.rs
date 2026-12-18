@@ -393,6 +393,23 @@ fn tk9b_a_sandboxed_take_serves_the_worker_clone_in_an_offline_container() {
 }
 
 #[test]
+fn tk9d_take_refuses_when_the_supervisor_is_sandboxed() {
+    let f = fx();
+    f.worker("C", &[("g", "coder\n")]);
+    f.e.write_record(
+        P,
+        &json!({"kind": "task", "workspace": f.p.to_str().unwrap(), "sandboxed": true}).to_string(),
+    );
+    let op = f.op();
+    let refs = f.refs();
+    f.take(&["C"]).fail("sandboxed");
+    assert_eq!(f.op(), op);
+    assert_eq!(f.refs(), refs);
+    assert!(f.e.record("C").get("taken").is_none());
+    assert_ne!(f.e.record("C")["status"], "done");
+}
+
+#[test]
 fn tk9c_a_sandboxed_take_refuses_a_symlinked_store() {
     let f = fx();
     let dir = f.worker("C", &[("g", "coder\n")]);

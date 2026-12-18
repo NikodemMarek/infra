@@ -529,6 +529,13 @@ fn check_mrs(name: &str, r: &Record) -> Option<Polled> {
     Some(polled)
 }
 
+pub(crate) fn all_mrs_merged(r: &Record) -> bool {
+    r.mrs.iter().all(|url| {
+        r.merged_mrs.contains(url)
+            || forge_json::<Pr>(&["pr", "view", url]).is_some_and(|pr| pr.state == "merged")
+    })
+}
+
 fn poll_record(name: &str, r: &Record) {
     if r.mrs.is_empty()
         || r.agent.is_some()
@@ -549,13 +556,15 @@ fn poll_record(name: &str, r: &Record) {
         || live_claudes()
             .iter()
             .any(|c| c.agent.as_deref() == Some(name));
-    let finished = running && mrs_merged(&polled.states) && {
-        let stack = Jj::in_dir(&path).stack_merged();
-        if stack.is_none() {
-            eprintln!("jw: {name}: couldn't check the stack");
-        }
-        stack == Some(true)
-    };
+    let finished = running
+        && mrs_merged(&polled.states)
+        && (r.sandboxed || {
+            let stack = Jj::in_dir(&path).stack_merged();
+            if stack.is_none() {
+                eprintln!("jw: {name}: couldn't check the stack");
+            }
+            stack == Some(true)
+        });
     let newly = newly_merged(&r.mrs, &polled.states, &r.merged_mrs);
     let mut events = polled.events;
     let merged = merged_event(name, &newly, finished, running, r.task.as_deref());

@@ -41,11 +41,15 @@ pub(crate) fn sandbox_launcher() -> Option<String> {
     env::var("JW_SANDBOX").ok().filter(|v| !v.is_empty())
 }
 
-pub(crate) fn worker_dir(name: &str) -> PathBuf {
-    state_dir().join("jw/workers").join(name)
+pub(crate) fn sandbox_dirs() -> PathBuf {
+    state_dir().join("jw/workers")
 }
 
-fn reset_worker_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn sandbox_dir(name: &str) -> PathBuf {
+    sandbox_dirs().join(name)
+}
+
+pub(crate) fn reset_sandbox_dir(dir: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     match fs::remove_file(dir.join("head")) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -377,15 +381,15 @@ fn run_claude(
     input: String,
 ) -> (Result<(Value, u64), String>, Option<String>) {
     let role = Role::of(record);
-    let launcher = sandbox_launcher().filter(|_| matches!(role, Role::Worker(_)));
-    let dir = worker_dir(name);
+    let launcher = sandbox_launcher().filter(|_| record.sandboxed);
+    let dir = sandbox_dir(name);
     let sandbox = launcher.as_deref().map(|launcher| Sandboxed {
         launcher,
         session: name,
         dir: &dir,
     });
     if sandbox.is_some() {
-        if let Err(e) = reset_worker_dir(&dir) {
+        if let Err(e) = reset_sandbox_dir(&dir) {
             let cannot = format!("cannot prepare {}: {e}", dir.display());
             return (Err(died_text(name, &cannot, &[])), None);
         }
@@ -531,12 +535,13 @@ fn prepare(records: &Records, name: &str) -> Result<(String, Record), String> {
     let record = records
         .read(name)?
         .ok_or_else(|| format!("no session record {name}"))?;
-    if matches!(Role::of(&record), Role::Worker(_)) {
-        match (record.sandboxed, sandbox_launcher().is_some()) {
-            (true, false) => return Err("worker started sandboxed, this jw has no sandbox".into()),
-            (false, true) => return Err("worker started unsandboxed, this jw is sandboxed".into()),
-            _ => {}
+    let worker = matches!(Role::of(&record), Role::Worker(_));
+    match (record.sandboxed, sandbox_launcher().is_some()) {
+        (true, false) => return Err("session started sandboxed, this jw has no sandbox".into()),
+        (false, true) if worker => {
+            return Err("worker started unsandboxed, this jw is sandboxed".into())
         }
+        _ => {}
     }
     Ok((workspace, record))
 }
@@ -624,7 +629,7 @@ fn run_turn(
             // The coder has no Bash to report its own head, so the runner records it.
             if matches!(Role::of(&record), Role::Worker(_)) {
                 let read = if sandbox_launcher().is_some() {
-                    read_head_file(&worker_dir(name))
+                    read_head_file(&sandbox_dir(name))
                 } else {
                     read_head(&workspace)
                 };
