@@ -328,7 +328,7 @@ fn s1_session_set_keeps_record_written_by_python() {
     assert_eq!(got["description"], "new");
     assert_eq!(got["status"], "idle");
     assert_eq!(num(&got["status_at"]), 1700000000.5);
-    assert_eq!(num(&got["notified"]), 1700000100.25);
+    assert!(got.get("notified").is_none_or(Value::is_null), "{got}");
     assert_eq!(num(&got["cache_expires_at"]), 1700000200.0);
     assert_eq!(
         got["mrs"],
@@ -2830,6 +2830,58 @@ fn p5_poll_headless_record_gets_merged_wrap_up() {
         merged[0].1,
         json!({"type": "forge.merged", "session": "C", "mrs": [MR], "finished": true})
     );
+}
+
+#[test]
+fn p6_adding_an_mr_after_the_wrap_up_reopens_polling() {
+    let e = Env::new();
+    e.repo();
+    let ws = e.session("C");
+    let second = "https://github.com/o/r/pull/2";
+    e.write_record(
+        "C",
+        &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"status":"idle",
+                "mrs":[MR],"merged_mrs":[MR],"notified":1.0,"task":"ship it"})
+        .to_string(),
+    );
+
+    e.jw(&e.home, &["session", "set", "-s", "C", "--mr", MR])
+        .ok();
+    assert_eq!(e.record("C")["notified"], 1.0);
+
+    e.jw(&e.home, &["session", "set", "-s", "C", "--mr", second])
+        .ok();
+    assert!(e.record("C").get("notified").is_none(), "{}", e.record("C"));
+    assert!(e.record("C").get("task").is_none(), "{}", e.record("C"));
+
+    fixture(&e, "view", json!({"forge": "github", "state": "open"}));
+    fixture(
+        &e,
+        "checks",
+        json!({"sha": "S0123456789", "state": "pending", "url": null, "failed": []}),
+    );
+    fixture(&e, "comments", json!([]));
+    e.jw(&e.root, &["poll"]).ok();
+    let finished = |calls: &[(String, Value)]| {
+        calls
+            .iter()
+            .filter(|(t, b)| t == "forge.merged" && b["finished"] == true)
+            .count()
+    };
+    assert_eq!(finished(&pub_log(&e)), 0);
+    assert!(e.record("C").get("notified").is_none(), "{}", e.record("C"));
+
+    fixture(&e, "view", json!({"forge": "github", "state": "merged"}));
+    e.jw(&e.root, &["poll"]).ok();
+    let calls = pub_log(&e);
+    assert_eq!(finished(&calls), 1, "{calls:?}");
+    assert!(
+        calls
+            .iter()
+            .all(|(t, b)| t != "forge.merged" || b.get("task").is_none()),
+        "{calls:?}"
+    );
+    assert!(e.record("C")["notified"].is_number());
 }
 
 #[test]
