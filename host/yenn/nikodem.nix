@@ -19,6 +19,7 @@
   sandbox = pkgs.agent-sandbox.override {
     inherit claude;
     podman = config.virtualisation.podman.package;
+    secrets.CLAUDE_CODE_OAUTH_TOKEN = config.secrets.claude_code_oauth_token.path;
   };
   jw = pkgs.jw.override {
     sessionsRoot = sessions;
