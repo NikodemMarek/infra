@@ -105,6 +105,8 @@ pub struct Record {
     pub head: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stall_reported: Option<f64>,
 }
 
 impl Record {
@@ -196,6 +198,7 @@ impl Record {
             agent: text("agent"),
             head: text("head"),
             taken: number("taken"),
+            stall_reported: number("stall_reported"),
         })
     }
 
@@ -205,6 +208,16 @@ impl Record {
 
     pub fn untrusted_clone(&self) -> bool {
         self.agent.is_some() || self.sandboxed
+    }
+
+    pub fn finished(&self) -> bool {
+        self.status.as_deref() == Some("done") || self.reaped.is_some()
+    }
+
+    pub fn supervisor(&self, name: &str) -> Option<&str> {
+        self.reports_to
+            .as_deref()
+            .filter(|to| valid_name(to) && *to != name)
     }
 
     pub fn awaits_merge(&self) -> bool {
@@ -234,6 +247,7 @@ impl Record {
         self.reaped = None;
         self.turn_base = None;
         self.claude_session = None;
+        self.stall_reported = None;
     }
 }
 
@@ -601,16 +615,19 @@ impl Records {
         Ok(record.result_seq.max(stored))
     }
 
+    pub fn result(&self, name: &str, seq: u64) -> Result<Option<TurnResult>, String> {
+        let Some(entry) = self.kv.get(Bucket::Results, &result_key(name, seq))? else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_slice(&entry.value)
+            .map_err(|_| eprintln!("jw: {name}: unreadable result {seq}"))
+            .ok())
+    }
+
     pub fn results(&self, name: &str) -> Result<Vec<TurnResult>, String> {
         let mut results = vec![];
         for seq in self.result_seqs(name)? {
-            let Some(entry) = self.kv.get(Bucket::Results, &result_key(name, seq))? else {
-                continue;
-            };
-            match serde_json::from_slice(&entry.value) {
-                Ok(result) => results.push(result),
-                Err(_) => eprintln!("jw: {name}: unreadable result {seq}"),
-            }
+            results.extend(self.result(name, seq)?);
         }
         Ok(results)
     }
@@ -635,6 +652,13 @@ pub struct Queued {
     pub id: String,
     pub text: String,
     pub revision: u64,
+}
+
+impl Queued {
+    pub fn queued_at(&self) -> Option<f64> {
+        let (nanos, _) = self.id.split_once('-')?;
+        nanos.parse::<u64>().ok().map(|n| n as f64 / 1e9)
+    }
 }
 
 fn queue_key(name: &str, id: &str) -> String {

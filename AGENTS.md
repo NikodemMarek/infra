@@ -138,5 +138,6 @@ Sessions:
 - jw's `Record` keeps only the keys it declares: an older jw that writes a record drops newer keys.
 - `jw msg` and reap's kill guard read Claude Code's undocumented `sessions/<pid>.json` (`messagingSocketPath`, `procStart`, `status`): if they break after a Claude Code bump, check that format first.
 - In a jj repo without a remote `trunk()` resolves to `root()`, and `jj stack status` calls an empty stack merged. The mate is the one session without a remote: it lives in `<sessionsRoot>/mate`, a local `jj git init` repo whose `trunk()` `ensure_main` aliases to `main`, and prune/reap only consider directories jw names itself (`s-*` sessions, `r-<repo>-<n>` reviews), so it is never removed as merged.
+- Stalled children are reported to their supervisor (jw poll, session.stalled), never poked directly: a headless child gets a message only after its turn ends and one stuck in a tool call never reads it.
 - A sandboxed session reaches jw records, events and plan-review only through `agent-relay`; policy lives in `authorize`.
 - `jw agent` passes everything after the repo to the prompt: an option written there is silently prompt text unless `agent.rs` lists it as "options go before the repo".

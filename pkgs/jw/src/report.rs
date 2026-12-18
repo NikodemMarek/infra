@@ -6,8 +6,11 @@ use crate::msg::MSG_MAX;
 use crate::poll::quoted_head;
 use crate::record::{valid_name, Record, Records, ResultKind};
 use crate::shpool::Shpool;
+use crate::stall::{Stall, StallEvent, STALLED};
 
 const WAITING: &str = "waiting";
+const WAITING_EVENT: &str = "claude.waiting";
+const RESULT_EVENT: &str = "session.result";
 
 const QUOTE_MAX: usize = MSG_MAX - 1000;
 
@@ -69,12 +72,59 @@ fn result_text(
     )))
 }
 
+fn stall_text(
+    records: &Records,
+    child: &str,
+    record: &Record,
+    event: &Map<String, Value>,
+) -> Result<Option<String>, String> {
+    let Ok(StallEvent {
+        stall,
+        minutes,
+        seq,
+        ..
+    }) = serde_json::from_value(Value::Object(event.clone()))
+    else {
+        return Ok(None);
+    };
+    if record.status.as_deref() == Some("done") {
+        return Ok(None);
+    }
+    Ok(match (stall, seq) {
+        (Stall::Busy, _) => Some(format!(
+            "Session {child}, which reports to you, has been in the same turn for {minutes} min and may hang: check it (`jw session get {child}`) and report it if it still hangs."
+        )),
+        (Stall::Waiting, _) => Some(format!(
+            "Session {child}, which reports to you, has been waiting for an answer for {minutes} min: check it (`jw session get {child}`)."
+        )),
+        (Stall::Queued, _) => Some(format!(
+            "Session {child}, which reports to you, has had messages queued for {minutes} min with no turn running them: start one with `jw msg {child} -- continue`."
+        )),
+        (Stall::Unhandled, None) => None,
+        (Stall::Unhandled, Some(seq)) => {
+            let pending = records.result_seqs(child)?.contains(&seq);
+            match (pending, record.agent.is_some()) {
+                (false, _) => None,
+                (true, false) => Some(format!(
+                    "Session {child}, which reports to you, ended a turn {minutes} min ago and nothing has handled it: read it with `jw session results -s {child}`, handle it, then `jw session ack {child} {seq}`."
+                )),
+                (true, true) => Some(format!(
+                    "Worker {child}, which reports to you, finished {minutes} min ago and is not taken: `jw session take {child}` (or `--discard`)."
+                )),
+            }
+        }
+    })
+}
+
 fn notice(input: &str) -> Result<Option<String>, String> {
     let event = match serde_json::from_str::<Value>(input) {
         Ok(Value::Object(map)) if map.get("type").is_some_and(Value::is_string) => map,
         _ => return Err("invalid claude event".to_string()),
     };
-    if event["type"] != "claude.waiting" && event["type"] != "session.result" {
+    if ![WAITING_EVENT, RESULT_EVENT, STALLED]
+        .iter()
+        .any(|kind| event["type"] == *kind)
+    {
         return Ok(None);
     }
     let Some(child) = event
@@ -88,23 +138,19 @@ fn notice(input: &str) -> Result<Option<String>, String> {
     let Some(record) = records.read(child)? else {
         return Ok(None);
     };
-    let Some(to) = record
-        .reports_to
-        .as_deref()
-        .filter(|s| valid_name(s) && *s != child)
-    else {
+    let Some(to) = record.supervisor(child) else {
         return Ok(None);
     };
     let Some(supervisor) = records.read(to)? else {
         return Ok(None);
     };
-    if supervisor.status.as_deref() == Some("done") || supervisor.reaped.is_some() {
+    if supervisor.finished() {
         return Ok(None);
     }
-    let text = if event["type"] == "session.result" {
-        result_text(&records, child, &event)?
-    } else {
-        waiting_text(child, &record, &event)
+    let text = match event["type"].as_str() {
+        Some(RESULT_EVENT) => result_text(&records, child, &event)?,
+        Some(STALLED) => stall_text(&records, child, &record, &event)?,
+        _ => waiting_text(child, &record, &event),
     };
     Ok(text.map(|text| serde_json::json!({"to": to, "text": text}).to_string()))
 }

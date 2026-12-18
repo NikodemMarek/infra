@@ -3111,6 +3111,208 @@ fn h3_8_headless_start_failure_marks_record_done() {
     assert_eq!(r["reports_to"], "M");
 }
 
+fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+fn minutes_ago(minutes: f64) -> f64 {
+    unix_now() - minutes * 60.0
+}
+
+fn stalled_events(e: &Env) -> Vec<Value> {
+    pub_log(e)
+        .into_iter()
+        .filter(|(t, _)| t == "session.stalled")
+        .map(|(_, v)| v)
+        .collect()
+}
+
+fn busy_headless_env() -> Env {
+    let e = Env::new();
+    headless(
+        &e,
+        json!({"status": "busy", "status_at": minutes_ago(46.0), "turn_base": 0}),
+    );
+    set_active(&e, "active\n");
+    e
+}
+
+#[test]
+fn st_poll_busy_headless_publishes_once_and_marks_the_record() {
+    let e = busy_headless_env();
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    stdout_has(&out, "stalled C");
+    let events = stalled_events(&e);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["type"], "session.stalled");
+    assert_eq!(events[0]["session"], "C");
+    assert_eq!(events[0]["stall"], "busy");
+    assert!(
+        (46..=47).contains(&events[0]["minutes"].as_u64().unwrap()),
+        "{}",
+        events[0]
+    );
+    assert!(events[0].get("seq").is_none(), "{}", events[0]);
+    assert!(e.record("C")["stall_reported"].is_number());
+
+    let again = e.jw(&e.root, &["poll"]);
+    again.ok();
+    assert_eq!(stalled_events(&e).len(), 1);
+    assert!(!again.stdout.contains("stalled C"), "{}", again.stdout);
+}
+
+#[test]
+fn st_poll_publish_failure_leaves_stall_reported_unset() {
+    let e = busy_headless_env();
+    fs::write(
+        e.logs.join("event-pub.fail"),
+        "event-pub: cannot publish events.session.stalled: x\n",
+    )
+    .unwrap();
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    assert!(!out.stdout.contains("stalled C"), "{}", out.stdout);
+    assert!(e.record("C").get("stall_reported").is_none());
+}
+
+#[test]
+fn st_poll_old_queue_entry_on_an_idle_headless_child_is_queued() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle"}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    stdout_has(&out, "stalled C");
+    let events = stalled_events(&e);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["stall"], "queued");
+    assert_eq!(events[0]["session"], "C");
+    assert!(events[0]["minutes"].is_number());
+    assert!(events[0].get("seq").is_none(), "{}", events[0]);
+    assert!(e.record("C")["stall_reported"].is_number());
+}
+
+#[test]
+fn st_poll_old_unacked_result_under_a_mate_is_unhandled() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle", "result_seq": 2}));
+    let body = json!({"seq": 2, "kind": "result", "text": "done", "at": minutes_ago(50.0)});
+    e.put_result("C", 2, &body.to_string());
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    stdout_has(&out, "stalled C");
+    let events = stalled_events(&e);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["stall"], "unhandled");
+    assert_eq!(events[0]["seq"], 2);
+    assert!((50..=51).contains(&events[0]["minutes"].as_u64().unwrap()));
+    assert!(e.record("C")["stall_reported"].is_number());
+}
+
+fn stalled_notice(e: &Env, stall: &str, extra: Value) -> Out {
+    let mut event = json!({"type": "session.stalled", "session": "W", "stall": stall});
+    extra
+        .as_object()
+        .unwrap()
+        .iter()
+        .for_each(|(k, v)| event[k] = v.clone());
+    notice(e, &event.to_string())
+}
+
+fn notice_text(out: &Out) -> String {
+    out.ok();
+    let v: Value =
+        serde_json::from_str(out.stdout.trim()).unwrap_or_else(|x| panic!("{x}: {}", out.stdout));
+    assert_eq!(v["to"], "P");
+    v["text"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn rn_stalled_busy_warns_it_may_hang() {
+    let e = worker_env(&[(2, "result", "x")]);
+    let text = notice_text(&stalled_notice(&e, "busy", json!({"minutes": 47})));
+    assert!(text.contains("may hang"), "{text}");
+}
+
+#[test]
+fn rn_stalled_queued_suggests_continuing_the_worker() {
+    let e = worker_env(&[(2, "result", "x")]);
+    let text = notice_text(&stalled_notice(&e, "queued", json!({"minutes": 47})));
+    assert!(text.contains("jw msg W -- continue"), "{text}");
+}
+
+#[test]
+fn rn_stalled_unhandled_for_a_non_worker_suggests_ack() {
+    let e = worker_env(&[(2, "result", "x")]);
+    let text = notice_text(&stalled_notice(
+        &e,
+        "unhandled",
+        json!({"minutes": 47, "seq": 2}),
+    ));
+    assert!(text.contains("jw session ack W 2"), "{text}");
+}
+
+#[test]
+fn rn_stalled_unhandled_for_a_worker_suggests_take() {
+    let e = worker_env(&[(2, "result", "x")]);
+    e.write_record(
+        "W",
+        r#"{"kind":"task","headless":true,"reports_to":"P","result_seq":2,"agent":"coder"}"#,
+    );
+    let text = notice_text(&stalled_notice(
+        &e,
+        "unhandled",
+        json!({"minutes": 47, "seq": 2}),
+    ));
+    assert!(text.contains("jw session take W"), "{text}");
+}
+
+#[test]
+fn rn_stalled_is_silent_without_a_usable_target() {
+    let cases = [
+        ("unknown-stall", "sleepy", json!({"minutes": 47})),
+        ("missing-minutes", "busy", json!({})),
+        ("unhandled-without-seq", "unhandled", json!({"minutes": 47})),
+        (
+            "seq-not-a-result",
+            "unhandled",
+            json!({"minutes": 47, "seq": 5}),
+        ),
+        ("child-done", "busy", json!({"minutes": 47})),
+    ];
+    for (case, stall, extra) in cases {
+        let e = worker_env(&[(2, "result", "x")]);
+        if case == "child-done" {
+            e.write_record(
+                "W",
+                r#"{"kind":"task","headless":true,"reports_to":"P","result_seq":2,"status":"done"}"#,
+            );
+        }
+        let o = stalled_notice(&e, stall, extra);
+        o.ok();
+        assert_eq!(o.stdout, "", "{case}");
+    }
+    let e = worker_env(&[(2, "result", "x")]);
+    let o = notice(
+        &e,
+        r#"{"type":"session.stalled","session":"W","minutes":47}"#,
+    );
+    o.ok();
+    assert_eq!(o.stdout, "", "missing-stall");
+}
+
+#[test]
+fn rn_stalled_waiting_says_the_child_waits_for_an_answer() {
+    let e = worker_env(&[(2, "result", "x")]);
+    let text = notice_text(&stalled_notice(&e, "waiting", json!({"minutes": 47})));
+    assert!(text.contains("waiting for an answer for 47 min"), "{text}");
+    assert!(text.contains("jw session get W"), "{text}");
+}
+
 fn l2_env(rec: Value, shpool: Option<&str>, reports: bool) -> Env {
     let e = Env::new();
     e.repo();
@@ -3151,6 +3353,24 @@ fn l2_1_interactive_busy_gone_reports_died() {
     assert_eq!(rec["status"], "died");
     assert_eq!(rec["result_seq"], 1);
     assert_eq!(event_seqs(&e), vec![1]);
+}
+
+#[test]
+fn st_poll_interactive_waiting_child_is_reported_unless_attached() {
+    let rec = json!({"status": "waiting", "status_at": minutes_ago(46.0)});
+    let disconnected = l2_env(rec.clone(), Some("C disconnected\n"), true);
+    let out = disconnected.jw(&disconnected.root, &["poll"]);
+    out.ok();
+    stdout_has(&out, "stalled C");
+    let events = stalled_events(&disconnected);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["stall"], "waiting");
+
+    let attached = l2_env(rec, Some("C attached\n"), true);
+    let out = attached.jw(&attached.root, &["poll"]);
+    out.ok();
+    assert!(!out.stdout.contains("stalled C"), "{}", out.stdout);
+    assert!(stalled_events(&attached).is_empty());
 }
 
 #[test]

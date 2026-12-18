@@ -70,7 +70,7 @@ in {
       };
 
       jw-reap = {
-        Unit.Description = "Publish MR activity of agent sessions, stop finished or long-idle ones and remove the clones whose work is safe";
+        Unit.Description = "Publish MR activity and stalls of agent sessions, stop finished or long-idle ones and remove the clones whose work is safe";
         Service = {
           Type = "oneshot";
           Environment = {

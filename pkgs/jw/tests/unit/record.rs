@@ -160,6 +160,51 @@ fn clear_marks_closes_the_turn() {
     assert_eq!(rec.result_seq, 2);
 }
 
+fn queued(id: &str) -> Queued {
+    Queued {
+        id: id.to_string(),
+        text: String::new(),
+        revision: 0,
+    }
+}
+
+#[test]
+fn queued_at_reads_the_id_prefix_as_nanoseconds() {
+    assert_eq!(queued("00000000000000000001-7").queued_at(), Some(1e-9));
+    assert_eq!(queued("01700000000000000000-7").queued_at(), Some(1.7e9));
+}
+
+#[test]
+fn queued_at_is_none_without_a_numeric_prefix() {
+    ["x-1", "123", ""]
+        .iter()
+        .for_each(|id| assert_eq!(queued(id).queued_at(), None, "{id:?}"));
+}
+
+#[test]
+fn stall_reported_round_trips_and_is_skipped_when_unset() {
+    let rec = Record {
+        stall_reported: Some(12.5),
+        ..Record::default()
+    };
+    let value = serde_json::to_value(&rec).unwrap();
+    assert_eq!(value["stall_reported"], 12.5);
+    let parsed = parse_record(value.to_string().as_bytes()).unwrap();
+    assert_eq!(parsed.stall_reported, Some(12.5));
+    let bare = serde_json::to_value(Record::default()).unwrap();
+    assert!(bare.get("stall_reported").is_none());
+}
+
+#[test]
+fn clear_marks_clears_stall_reported() {
+    let mut rec = Record {
+        stall_reported: Some(1.0),
+        ..Record::default()
+    };
+    rec.clear_marks();
+    assert_eq!(rec.stall_reported, None);
+}
+
 #[test]
 fn result_kind_serializes_lowercase() {
     assert_eq!(

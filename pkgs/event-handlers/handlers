@@ -9,6 +9,7 @@ events.mate.task event-handler-mate-task
 events.usage.updated event-handler-usage
 events.claude.waiting event-handler-report
 events.session.result event-handler-report
+events.session.stalled event-handler-report
 events.forge.pipeline_failed event-handler-forge
 events.forge.comment event-handler-forge
 events.forge.merged event-handler-forge
