@@ -73,6 +73,14 @@ impl Fx {
     }
 
     fn register(&self, name: &str, dir: &Path, head: &str) {
+        self.register_as(name, dir, head, false);
+    }
+
+    fn mark_sandboxed(&self, name: &str, dir: &Path) {
+        self.register_as(name, dir, &log1(&self.e, dir, "@", "commit_id"), true);
+    }
+
+    fn register_as(&self, name: &str, dir: &Path, head: &str, sandboxed: bool) {
         self.e.write_record(
             name,
             &json!({
@@ -84,6 +92,7 @@ impl Fx {
                 "status": "idle",
                 "start": self.start,
                 "head": head,
+                "sandboxed": sandboxed,
             })
             .to_string(),
         );
@@ -351,6 +360,69 @@ fn tk9_discard_leaves_the_clone_alone() {
     assert_eq!(f.op(), op);
     assert_eq!(f.refs(), refs);
     f.assert_taken("C");
+}
+
+#[test]
+fn tk9b_a_sandboxed_take_serves_the_worker_clone_in_an_offline_container() {
+    let f = fx();
+    let dir = f.worker("C", &[("g", "coder\n")]);
+    f.mark_sandboxed("C", &dir);
+    let sandbox = common::fake_bin().join("agent-sandbox");
+    let out = f.e.jw_env(
+        &f.p,
+        &[
+            ("AGENT_SESSION", P),
+            ("JW_SANDBOX", sandbox.to_str().unwrap()),
+        ],
+        &["session", "take", "C"],
+    );
+    out.ok();
+    let log = f.e.log("agent-sandbox.log");
+    assert!(
+        log.lines().any(|l| l.starts_with(&format!(
+            "--offline --read {} -- git -c uploadpack.allowAnySHA1InWant=true upload-pack",
+            dir.display()
+        ))),
+        "{log}"
+    );
+    assert_eq!(
+        f.e.jj(&f.p, &["file", "show", "-r", &f.change, "g"]),
+        "coder\n"
+    );
+    f.assert_taken("C");
+}
+
+#[test]
+fn tk9c_a_sandboxed_take_refuses_a_symlinked_store() {
+    let f = fx();
+    let dir = f.worker("C", &[("g", "coder\n")]);
+    f.mark_sandboxed("C", &dir);
+    let elsewhere = f.e.dir.join("elsewhere");
+    fs::rename(dir.join(".jj/repo/store/git"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.join(".jj/repo/store/git")).unwrap();
+    let sandbox = common::fake_bin().join("agent-sandbox");
+    let out = f.e.jw_env(
+        &f.p,
+        &[
+            ("AGENT_SESSION", P),
+            ("JW_SANDBOX", sandbox.to_str().unwrap()),
+        ],
+        &["session", "take", "C"],
+    );
+    assert_ne!(out.code, 0, "{}", out.stdout);
+    assert!(out.stderr.contains("is a symlink"), "{}", out.stderr);
+    assert!(f.e.record("C")["taken"].is_null());
+}
+
+#[test]
+fn tk9d_a_sandboxed_worker_is_not_taken_by_a_jw_without_a_sandbox() {
+    let f = fx();
+    let dir = f.worker("C", &[("g", "coder\n")]);
+    f.mark_sandboxed("C", &dir);
+    let out = f.take(&["C"]);
+    assert_ne!(out.code, 0, "{}", out.stdout);
+    assert!(out.stderr.contains("has no sandbox"), "{}", out.stderr);
+    assert!(f.e.record("C")["taken"].is_null());
 }
 
 #[test]

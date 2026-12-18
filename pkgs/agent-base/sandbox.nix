@@ -41,6 +41,50 @@ in
       name = "agent-sandbox";
       runtimeInputs = [agent-relay podman coreutils];
       text = ''
+        ref=${image.imageName}:${image.imageTag}
+        offline_timeout_seconds=1800
+
+        load_image() {
+          podman image exists "$ref" || ${image} | podman load >&2
+        }
+
+        offline_usage() {
+          echo "usage: agent-sandbox --offline [--write DIR]... [--read DIR]... -- CMD..." >&2
+          exit 2
+        }
+
+        offline_mount() {
+          case $2 in
+            /*) ;;
+            *) offline_usage ;;
+          esac
+          if [ ! -d "$2" ] || [ -L "$2" ]; then
+            offline_usage
+          fi
+          offline_mounts+=(-v "$2:$2$1")
+        }
+
+        offline() {
+          offline_mounts=()
+          while [ $# -gt 0 ]; do
+            case $1 in
+              --write) [ $# -ge 2 ] || offline_usage; offline_mount "" "$2"; shift 2 ;;
+              --read) [ $# -ge 2 ] || offline_usage; offline_mount ":ro" "$2"; shift 2 ;;
+              --) shift; break ;;
+              *) offline_usage ;;
+            esac
+          done
+          [ $# -gt 0 ] || offline_usage
+          load_image
+          exec podman run --rm --pull=never --timeout="$offline_timeout_seconds" -i --init \
+            --userns=keep-id --read-only --cap-drop=all \
+            --security-opt=no-new-privileges --network=none --memory=6g \
+            --tmpfs "$HOME:rw,mode=1777" -w / -v /nix/store:/nix/store:ro \
+            "''${offline_mounts[@]}" "$ref" "$@"
+        }
+
+        [ "''${1:-}" = --offline ] && { shift; offline "$@"; }
+
         session=""
         dir=""
         while [ $# -gt 0 ]; do
@@ -57,10 +101,9 @@ in
         fi
 
         ws=$PWD
-        ref=${image.imageName}:${image.imageTag}
         knowledge="${claude.knowledgeFile}"
 
-        podman image exists "$ref" || ${image} | podman load >&2
+        load_image
         mkdir -p "$dir/claude"
 
         mounts=()
@@ -87,12 +130,8 @@ in
             -e CLAUDE_CONFIG_DIR=/run/agent/claude -e AGENT_RELAY_SOCKET=/run/agent/relay.sock \
             "$ref" "$@" || status=$?
 
-        timeout 60 podman run --rm --replace --pull=never --name "agent-$session-head" \
-          --cgroups=split --userns=keep-id --read-only --cap-drop=all \
-          --security-opt=no-new-privileges --network=none \
-          --tmpfs "$HOME:rw,mode=1777" -w "$ws" \
-          -v "$ws:$ws" -v /nix/store:/nix/store:ro \
-          "$ref" jj log --no-graph -r @ -T commit_id | head -c 64 > "$dir/head" || true
+        offline --write "$ws" -- \
+          jj -R "$ws" log --no-graph -r @ -T commit_id | head -c 64 > "$dir/head" || true
 
         exit "$status"
       '';

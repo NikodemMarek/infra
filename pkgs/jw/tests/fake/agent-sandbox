@@ -1,5 +1,12 @@
 #!/bin/sh
 echo "$*" >> "$FAKE_LOG_DIR/agent-sandbox.log"
+case "${1:-}" in
+--offline)
+	while [ "$1" != "--" ]; do shift; done
+	shift
+	exec "$@"
+	;;
+esac
 dir=
 while [ $# -gt 0 ]; do
 	case "$1" in
