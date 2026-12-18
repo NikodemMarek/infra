@@ -78,13 +78,57 @@ fn fetch_head(
     staged.and_then(|changed| dropped.map(|_| changed))
 }
 
+fn is_immutable(jj: &Jj, start: &str) -> Result<bool, String> {
+    let out = jj.query(&[
+        "log",
+        "--no-graph",
+        "-r",
+        &format!("{start} & immutable()"),
+        "-T",
+        r#"commit_id ++ "\n""#,
+    ])?;
+    Ok(!out.trim().is_empty())
+}
+
+fn change_of(jj: &Jj, revision: &str) -> Result<String, String> {
+    let out = jj.query(&["log", "--no-graph", "-r", revision, "-T", "change_id"])?;
+    Ok(out.trim().to_string())
+}
+
+fn start_target(jj: &Jj, start: &str) -> Result<(String, String), String> {
+    let change = change_of(jj, start)?;
+    let current = visible(jj, &change)?;
+    match current.as_slice() {
+        [commit] => Ok((change, commit.clone())),
+        [] => Err(format!("change {change} was abandoned")),
+        _ => Err(format!("change {change} is divergent")),
+    }
+}
+
+fn fold_into_head(jj: &Jj, start: &str, head: &str) -> Result<(), String> {
+    let below = format!("({start}..{head}) ~ {head}");
+    let found = jj.query(&["log", "--no-graph", "-r", &below, "-T", "commit_id"])?;
+    if found.trim().is_empty() {
+        return Ok(());
+    }
+    jj.query(&[
+        "squash",
+        "--from",
+        &below,
+        "--into",
+        head,
+        "--use-destination-message",
+    ])
+    .map(|_| ())
+}
+
 fn squash_head(
     jj: &Jj,
     store: &Store,
     temp: &str,
     start: &str,
     head: &str,
-    target: &str,
+    target: Option<&str>,
 ) -> Result<(), String> {
     jj.query(&["git", "import"])?;
     store.run(&["update-ref", "-d", temp])?;
@@ -94,15 +138,19 @@ fn squash_head(
         "git",
         "import",
     ])?;
-    jj.query(&[
-        "squash",
-        "--from",
-        &format!("{start}..{head}"),
-        "--into",
-        target,
-        "--use-destination-message",
-    ])
-    .map(|_| ())
+    match target {
+        Some(target) => jj
+            .query(&[
+                "squash",
+                "--from",
+                &format!("{start}..{head}"),
+                "--into",
+                target,
+                "--use-destination-message",
+            ])
+            .map(|_| ()),
+        None => fold_into_head(jj, start, head),
+    }
 }
 
 fn settle(jj: &Jj, name: &str, change: &str) -> Result<String, String> {
@@ -179,17 +227,10 @@ fn integrate(
         None => Jj::in_dir(dir),
     };
     jj.status()?;
-    let change = jj
-        .query(&["log", "--no-graph", "-r", start, "-T", "change_id"])?
-        .trim()
-        .to_string();
-    let current = visible(&jj, &change)?;
-    let [target] = current.as_slice() else {
-        return Err(if current.is_empty() {
-            format!("change {change} was abandoned")
-        } else {
-            format!("change {change} is divergent")
-        });
+    let target = if is_immutable(&jj, start)? {
+        None
+    } else {
+        Some(start_target(&jj, start)?)
     };
     let revived = hidden_ancestors(&jj, start)?;
     let store = Store::new(&jj.git_root()?, contained);
@@ -217,7 +258,8 @@ fn integrate(
         ])?
         .trim()
         .to_string();
-    if let Err(e) = squash_head(&jj, &store, &temp, start, head, target) {
+    let target_commit = target.as_ref().map(|(_, commit)| commit.as_str());
+    if let Err(e) = squash_head(&jj, &store, &temp, start, head, target_commit) {
         let _ = store.run(&["update-ref", "-d", &temp]);
         return Err(match jj.query(&["op", "restore", &op]) {
             Ok(_) => e,
@@ -235,6 +277,10 @@ fn integrate(
     if let Err(e) = abandoned {
         eprintln!("jw: taken {name}, but couldn't abandon the commits it revived: {e}");
     }
+    let change = match target {
+        Some((change, _)) => change,
+        None => change_of(&jj, head)?,
+    };
     Ok(settle(&jj, name, &change).unwrap_or_else(|e| {
         eprintln!("jw: taken {name}, but {e}");
         change
