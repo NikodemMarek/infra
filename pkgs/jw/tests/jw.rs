@@ -568,6 +568,44 @@ fn p1_prune_merged_and_unmerged() {
     assert!(keep.join(".jj").is_dir());
 }
 
+#[test]
+fn p2_prune_fetch_runs_git_maintenance_in_the_foreground() {
+    let e = Env::new();
+    e.repo();
+    let merged = e.session(MERGED);
+    age(&merged, 2);
+    fs::write(
+        e.home.join(".gitconfig"),
+        "[maintenance]\n\tautoDetach = true\n",
+    )
+    .unwrap();
+    let trace = e.logs.join("git-trace2.log");
+
+    let out = e.jw_env(
+        &e.root,
+        &[("GIT_TRACE2_EVENT", trace.to_str().unwrap())],
+        &["prune", "--yes"],
+    );
+    out.ok();
+    assert!(
+        out.stderr.contains(&format!("jw: removed {MERGED}")),
+        "{}",
+        out.stderr
+    );
+    let events = fs::read_to_string(&trace).unwrap_or_default();
+    let maintenance = events
+        .lines()
+        .filter(|l| l.contains("\"event\":\"child_start\"") && l.contains("\"maintenance\""));
+    assert!(
+        maintenance.clone().any(|l| l.contains("\"--no-detach\"")),
+        "{events}"
+    );
+    assert!(
+        !maintenance.clone().any(|l| l.contains("\"--detach\"")),
+        "{events}"
+    );
+}
+
 fn dir_str(p: &Path) -> &str {
     p.to_str().unwrap()
 }
