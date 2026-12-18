@@ -78,7 +78,9 @@ impl Env {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        wait_for(&self.socket());
+        wait_until("relay to accept connections", || {
+            UnixStream::connect(self.socket()).is_ok()
+        });
         Server { child }
     }
 
