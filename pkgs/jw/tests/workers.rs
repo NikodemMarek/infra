@@ -83,6 +83,104 @@ fn wk1b_a_sandboxed_jw_copies_the_parent_clone_without_the_container() {
     assert!(!e.logs.join("agent-sandbox.log").exists());
 }
 
+fn sandboxed_parent(e: &Env) -> PathBuf {
+    let p = parent_clone(e);
+    e.write_record(
+        P,
+        &json!({
+            "kind": "task",
+            "workspace": p.to_str().unwrap(),
+            "repo": e.forge_url(),
+            "sandboxed": true,
+        })
+        .to_string(),
+    );
+    p
+}
+
+fn relayed(e: &Env, sandbox: Option<&str>, args: &[&str]) -> Out {
+    let mut envs = vec![("AGENT_SESSION", P)];
+    envs.extend(sandbox.map(|sandbox| ("JW_SANDBOX", sandbox)));
+    let mut argv = vec!["agent", "--agent", "coder", "--reports-to", P];
+    argv.extend(args);
+    e.jw_env(&e.root, &envs, &argv)
+}
+
+#[test]
+fn wk1c_a_sandboxed_parents_clone_is_resolved_and_copied_through_offline_containers() {
+    let e = Env::new();
+    let p = sandboxed_parent(&e);
+    let sandbox = sandbox_bin();
+    relayed(&e, Some(sandbox.as_str()), &["-r", "@-", "--", "do it"]).ok();
+    let names = children(&e);
+    assert_eq!(names.len(), 1, "{names:?}");
+    let r = e.record(&names[0]);
+    assert_eq!(r["agent"], "coder");
+    assert_eq!(r["reports_to"], P);
+    assert_eq!(r["sandboxed"], true);
+    assert_eq!(r["repo"], e.forge_url().as_str());
+    assert_eq!(r["start"], commit_of(&e, &p, "@-").as_str());
+    assert!(e.sessions.join(&names[0]).join("feature").exists());
+    assert_eq!(e.queue(&names[0]), ["do it"]);
+    let log = e.log("agent-sandbox.log");
+    for (access, tool) in [
+        (
+            "write",
+            format!("jj -R {} --no-pager --ignore-working-copy log", p.display()),
+        ),
+        (
+            "read",
+            "git -c uploadpack.allowAnySHA1InWant=true upload-pack".to_string(),
+        ),
+    ] {
+        let contained = format!("--offline --{access} {} -- ", p.display());
+        assert!(
+            log.lines()
+                .any(|l| l.starts_with(&format!("{contained}{tool}"))),
+            "{tool}: {log}"
+        );
+    }
+}
+
+#[test]
+fn wk1d_a_sandboxed_parent_needs_a_jw_with_a_sandbox() {
+    let e = Env::new();
+    sandboxed_parent(&e);
+    relayed(&e, None, &["-r", "@-", "--", "do it"]).fail("has no sandbox");
+    assert!(children(&e).is_empty(), "{:?}", children(&e));
+}
+
+#[test]
+fn wk1e_a_sandboxed_parents_brief_is_never_read_as_a_repo() {
+    let e = Env::new();
+    let p = sandboxed_parent(&e);
+    let sandbox = sandbox_bin();
+    let url = e.forge_url();
+    relayed(
+        &e,
+        Some(sandbox.as_str()),
+        &["-r", "@-", "--", &url, "do it"],
+    )
+    .ok();
+    let names = children(&e);
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert_eq!(e.queue(&names[0]), [format!("{url} do it")]);
+    assert_eq!(
+        e.record(&names[0])["start"],
+        commit_of(&e, &p, "@-").as_str()
+    );
+}
+
+#[test]
+fn wk1f_a_sandboxed_parent_needs_a_revision() {
+    let e = Env::new();
+    sandboxed_parent(&e);
+    let sandbox = sandbox_bin();
+    relayed(&e, Some(sandbox.as_str()), &["--", "do it"])
+        .fail("--agent: run it in a clone of the repo with -r <change>");
+    assert!(children(&e).is_empty(), "{:?}", children(&e));
+}
+
 #[test]
 fn wk2_an_explicit_reports_to_wins() {
     let e = Env::new();

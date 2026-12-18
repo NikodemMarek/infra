@@ -7,18 +7,27 @@ fn lookup(name: &str) -> Option<Peer> {
         "s-a" => Some(Peer {
             reports_to: Some("s-boss".into()),
             mate: false,
+            agent: None,
         }),
         "s-boss" | "s-x" => Some(Peer {
             reports_to: None,
             mate: false,
+            agent: None,
         }),
         "s-kid" => Some(Peer {
             reports_to: Some("s-a".into()),
             mate: false,
+            agent: Some("coder".into()),
+        }),
+        "s-worker" => Some(Peer {
+            reports_to: Some("s-boss".into()),
+            mate: false,
+            agent: Some("coder".into()),
         }),
         "mate" => Some(Peer {
             reports_to: None,
             mate: true,
+            agent: None,
         }),
         _ => None,
     }
@@ -66,6 +75,18 @@ fn not_forwarded(program: &str, requests: &[&str]) -> Vec<String> {
             Err(_) => None,
             other => Some(format!("{request}: {other:?}")),
         })
+        .collect()
+}
+
+fn session_denials(session: &str, requests: &[&str]) -> Vec<String> {
+    requests
+        .iter()
+        .filter_map(
+            |request| match authorize(session, "jw", &words(request), "", &lookup) {
+                Err(Denied::Session(_)) => None,
+                other => Some(format!("{request}: {other:?}")),
+            },
+        )
         .collect()
 }
 
@@ -130,6 +151,23 @@ fn jw_requests_forwarded_with_expected_argv() {
         ("msg --from s-a s-boss -- hi", "msg --from s-a s-boss -- hi"),
         ("msg s-kid go", "msg --from s-a s-kid -- go"),
         ("msg mate hi", "msg --from s-a mate -- hi"),
+        (
+            "agent --agent coder -- do it",
+            "agent --agent coder --reports-to s-a -- do it",
+        ),
+        (
+            "agent --agent tester -r @- -- do it now",
+            "agent --agent tester --reports-to s-a -r @- -- do it now",
+        ),
+        (
+            "agent --agent coder -- --reports-to s-x -d",
+            "agent --agent coder --reports-to s-a -- --reports-to s-x -d",
+        ),
+        ("session take s-kid", "session take s-kid"),
+        (
+            "session take --discard s-kid",
+            "session take --discard s-kid",
+        ),
     ];
     let failures: Vec<String> = rows
         .iter()
@@ -190,6 +228,84 @@ fn jw_requests_denied_with_expected_reason() {
     ];
     let failures = denial_failures("jw", &rows);
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn starting_and_taking_workers_is_denied_with_expected_reason() {
+    let rows = [
+        ("agent --agent coder", c()),
+        ("agent --agent coder --", c()),
+        ("agent --agent coder -r @ --", c()),
+        ("agent --agent coder -- ", c()),
+        ("agent -- brief", c()),
+        ("agent --agent -- brief", c()),
+        ("agent --agent coder brief", c()),
+        ("agent --agent coder -r @ brief", c()),
+        ("agent --agent coder --reports-to s-x -- brief", c()),
+        ("agent --agent coder -r @ --reports-to s-x -- brief", c()),
+        ("agent --reports-to s-x --agent coder -- brief", c()),
+        ("agent --agent coder -d -- brief", c()),
+        ("agent --agent coder --detach -- brief", c()),
+        ("agent --agent coder --sandbox -- brief", c()),
+        ("agent --agent coder --interactive -- brief", c()),
+        ("agent --agent coder repo -- brief", c()),
+        ("agent --agent coder -r -d -- brief", c()),
+        ("agent --agent coder -r @ -r @- -- brief", c()),
+        ("agent --agent=coder -- brief", c()),
+        ("agent -r @ --agent coder -- brief", c()),
+        ("session take", c()),
+        ("session take --discard", s()),
+        ("session take s-kid s-kid", c()),
+        ("session take --reports-to s-a s-kid", c()),
+        ("session take --discard --discard s-kid", c()),
+        ("session take --discard s-kid extra", c()),
+        ("session take --discard=true s-kid", c()),
+        ("session take s-x", s()),
+        ("session take s-boss", s()),
+        ("session take s-a", s()),
+        ("session take nobody", s()),
+        ("session take --discard s-x", s()),
+        ("session take -s s-kid", c()),
+    ];
+    let failures = denial_failures("jw", &rows);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn workers_cannot_start_or_take_workers() {
+    let requests = [
+        "agent --agent coder -- brief",
+        "agent --agent coder -r @ -- brief",
+        "session take s-kid",
+        "session take --discard s-kid",
+    ];
+    let failures = session_denials("s-worker", &requests);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn unknown_sessions_cannot_start_or_take_workers() {
+    let requests = ["agent --agent coder -- brief", "session take s-kid"];
+    let failures = session_denials("nobody", &requests);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn started_workers_always_report_to_the_caller() {
+    let forward = jw("agent --agent coder -r @ -- --reports-to s-x brief").unwrap();
+    let head: Vec<&str> = forward
+        .argv
+        .iter()
+        .map(String::as_str)
+        .take_while(|word| *word != "--")
+        .collect();
+    assert_eq!(
+        head,
+        ["agent", "--agent", "coder", "--reports-to", S, "-r", "@"]
+    );
+    assert_eq!(forward.stdin, "");
+    assert_eq!(forward.keep_line, None);
+    assert!(!forward.stdin_file);
 }
 
 #[test]

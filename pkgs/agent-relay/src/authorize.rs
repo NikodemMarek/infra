@@ -40,6 +40,7 @@ impl Program {
 pub struct Peer {
     pub reports_to: Option<String>,
     pub mate: bool,
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,9 +182,65 @@ fn jw(session: &str, words: &[&str], stdin: &str, lookup: Lookup) -> Result<Forw
             Ok(pass(owned(words)))
         }
         ["session", "ack", child, _] => Err(not_yours(child)),
+        ["session", "take", rest @ ..] => take_args(session, rest, lookup).map(pass),
+        ["agent", rest @ ..] => agent_args(session, rest, lookup).map(pass),
         ["done"] => Ok(pass(owned(words))),
         ["msg", rest @ ..] => msg(session, rest, lookup).map(pass),
         _ => Err(not_allowed(Program::Jw.name(), words)),
+    }
+}
+
+fn coordinator(session: &str, lookup: Lookup) -> Result<(), Denied> {
+    match lookup(session) {
+        Some(Peer { agent: None, .. }) => Ok(()),
+        _ => Err(Denied::Session(format!(
+            "{session} is not a coordinator: only coordinators start and take workers"
+        ))),
+    }
+}
+
+fn start_args(session: &str, agent: &str, revision: &[&str], brief: &[&str]) -> Vec<String> {
+    [
+        owned(&["agent", "--agent", agent, "--reports-to", session]),
+        owned(revision),
+        owned(&["--"]),
+        owned(brief),
+    ]
+    .concat()
+}
+
+fn agent_args(session: &str, words: &[&str], lookup: Lookup) -> Result<Vec<String>, Denied> {
+    coordinator(session, lookup)?;
+    match words {
+        ["--agent", agent, "-r", revision, "--", brief @ ..]
+            if is_value(agent) && is_value(revision) && !brief.is_empty() =>
+        {
+            Ok(start_args(session, agent, &["-r", *revision], brief))
+        }
+        ["--agent", agent, "--", brief @ ..] if is_value(agent) && !brief.is_empty() => {
+            Ok(start_args(session, agent, &[], brief))
+        }
+        _ => Err(Denied::Command(
+            "jw agent takes --agent NAME, optionally -r REV, then -- and the brief".to_string(),
+        )),
+    }
+}
+
+fn take_args(session: &str, words: &[&str], lookup: Lookup) -> Result<Vec<String>, Denied> {
+    coordinator(session, lookup)?;
+    let (flags, child) = match words {
+        ["--discard", child] => (vec!["--discard"], *child),
+        [child] => (vec![], *child),
+        _ => {
+            return Err(Denied::Command(
+                "jw session take takes [--discard] and a session name".to_string(),
+            ))
+        }
+    };
+    if is_value(child) && reports_to(child, session, lookup) {
+        Ok([owned(&["session", "take"]), owned(&flags), owned(&[child])].concat())
+    } else {
+        Err(not_yours(child))
     }
 }
 

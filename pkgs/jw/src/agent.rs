@@ -13,8 +13,9 @@ use serde_json::{Map, Value};
 
 use crate::beneath::{open_beneath, read_dir_beneath};
 use crate::clone;
+use crate::clone::SOURCE_GIT_DIR;
 use crate::cmd::{output_with_input, stdin_is_tty};
-use crate::jj::Jj;
+use crate::jj::{Contained, Jj};
 use crate::procs::{claude_dir, live_claudes};
 use crate::record::{now, valid_name, write_error, Record, Records, MATE_KIND};
 use crate::repos::{self, Repo};
@@ -150,25 +151,33 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     if agent.is_some() && supervisor.is_none() {
         return Err("--agent: needs --reports-to or a jw session".to_string());
     }
-    if agent.is_some() && (a.revision.is_none() || cwd_clone().is_none()) {
-        return Err("--agent: run it in a clone of the repo with -r <change>".to_string());
-    }
-    let reports_to = supervisor
+    let supervisor = supervisor
         .map(|name| {
             let name = session_name(Some(&name))?;
             match Records::open()?.read(&name)? {
-                Some(_) => Ok(name),
+                Some(record) => Ok((name, record)),
                 None => Err(format!("no session record {name}")),
             }
         })
         .transpose()?;
+    let source = supervisor
+        .as_ref()
+        .filter(|(_, record)| agent.is_some() && record.sandboxed)
+        .map(|(name, record)| source_clone(name, record))
+        .transpose()?;
+    if agent.is_some() && (a.revision.is_none() || (source.is_none() && cwd_clone().is_none())) {
+        return Err("--agent: run it in a clone of the repo with -r <change>".to_string());
+    }
+    let reports_to = supervisor.map(|(name, _)| name);
     let argv: Vec<String> = env::args().collect();
     let literal = argv
         .iter()
         .position(|w| w == "--")
         .is_some_and(|i| argv.len() - i - 1 == a.args.len());
     let args = a.args.as_slice();
-    let first = args.first().filter(|f| !literal && !f.is_empty());
+    let first = args
+        .first()
+        .filter(|f| !literal && !f.is_empty() && source.is_none());
     let named = match first {
         Some(first) if repos::parse(first).is_some() || args.get(1).is_some_and(|s| s == "--") => {
             Some(repos::resolve(first, true)?)
@@ -176,8 +185,9 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
         Some(first) => repos::resolve(first, false).ok(),
         None => None,
     };
-    let (repo, prompt) = match named {
-        Some(repo) => {
+    let (repo, prompt) = match (named, &source) {
+        (_, Some(source)) => (repos::resolve(&source.repo, true)?, args),
+        (Some(repo), None) => {
             let mut prompt = &args[1..];
             match prompt.first().map(String::as_str) {
                 Some("--") => prompt = &prompt[1..],
@@ -207,7 +217,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
             }
             (repo, prompt)
         }
-        None => (default_repo(&args.join(" "))?, args),
+        (None, None) => (default_repo(&args.join(" "))?, args),
     };
     let start = Start {
         repo,
@@ -215,6 +225,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
         prompt,
         task: a.task.as_deref(),
         model: a.model.as_deref(),
+        source,
     };
     match reports_to.as_deref().filter(|_| !interactive) {
         Some(supervisor) => start_headless(start, supervisor, agent, ask_permissions, sandboxed),
@@ -222,11 +233,29 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     }
 }
 
+struct SourceClone {
+    dir: String,
+    repo: String,
+    launcher: String,
+}
+
+fn source_clone(name: &str, record: &Record) -> Result<SourceClone, String> {
+    Ok(SourceClone {
+        launcher: sandbox_launcher_required()?,
+        dir: session_dir(name, record).ok_or_else(|| format!("no clone for session {name}"))?,
+        repo: record
+            .repo
+            .clone()
+            .ok_or_else(|| format!("the record of {name} names no repo"))?,
+    })
+}
+
 struct Plan {
     repo: Repo,
     revision: Option<String>,
     start: Option<String>,
     from: Option<(String, String)>,
+    offline_launcher: Option<String>,
     trunk: Option<String>,
 }
 
@@ -244,12 +273,23 @@ fn single_commit(jj: &Jj, revision: &str, snapshot: bool) -> Result<String, Stri
     Ok(commit.clone())
 }
 
-fn make_plan(repo: Repo, revision: Option<String>) -> Result<Plan, String> {
+fn make_plan(
+    repo: Repo,
+    revision: Option<String>,
+    source: Option<&SourceClone>,
+) -> Result<Plan, String> {
     let revision = revision.filter(|r| !r.is_empty());
     let mut start = None;
     let mut from = None;
     let mut trunk = None;
-    if let Some(revision) = &revision {
+    let mut offline_launcher = None;
+    if let (Some(revision), Some(source)) = (&revision, source) {
+        let contained = Contained::new(&source.launcher, &[("--write", &source.dir)]);
+        let sha = single_commit(&Jj::contained(&source.dir, contained), revision, false)?;
+        from = Some((format!("{}{SOURCE_GIT_DIR}", source.dir), sha.clone()));
+        start = Some(sha);
+        offline_launcher = Some(source.launcher.clone());
+    } else if let Some(revision) = &revision {
         let here = cwd_clone().filter(|(_, origin)| repos::same(origin, &repo.url));
         if let Some((root, _)) = here {
             let jj = Jj::in_dir(&root);
@@ -264,6 +304,7 @@ fn make_plan(repo: Repo, revision: Option<String>) -> Result<Plan, String> {
         revision,
         start,
         from,
+        offline_launcher,
         trunk,
     })
 }
@@ -283,10 +324,11 @@ fn reserve(dir: &Path) -> Result<(), String> {
 }
 
 fn make_clone(plan: &Plan, path: &Path) -> Result<Record, String> {
-    let from = plan
-        .from
-        .as_ref()
-        .map(|(git_dir, sha)| (git_dir.as_str(), sha.as_str()));
+    let from = plan.from.as_ref().map(|(git_dir, sha)| clone::Source {
+        git_dir,
+        sha,
+        offline_launcher: plan.offline_launcher.as_deref(),
+    });
     clone::create(path, &plan.repo.url, from)?;
     let dir = path.to_string_lossy().into_owned();
     let finish = || -> Result<Option<String>, String> {
@@ -314,6 +356,7 @@ struct Start<'a> {
     prompt: &'a [String],
     task: Option<&'a str>,
     model: Option<&'a str>,
+    source: Option<SourceClone>,
 }
 
 fn start_headless(
@@ -323,6 +366,7 @@ fn start_headless(
         prompt,
         task,
         model,
+        source,
     }: Start,
     reports_to: &str,
     agent: Option<&str>,
@@ -333,7 +377,7 @@ fn start_headless(
     if text.trim().is_empty() {
         return Err("a headless session needs a prompt".to_string());
     }
-    let plan = make_plan(repo, revision)?;
+    let plan = make_plan(repo, revision, source.as_ref())?;
     if agent.is_some() && plan.from.is_none() {
         return Err("--agent: run it in a clone of the repo with -r <change>".to_string());
     }
@@ -385,13 +429,14 @@ fn start_agent(
         prompt,
         task,
         model,
+        ..
     }: Start,
     detach: bool,
     reports_to: Option<&str>,
     chrome: bool,
     sandboxed: bool,
 ) -> Result<(), String> {
-    let plan = make_plan(repo, revision)?;
+    let plan = make_plan(repo, revision, None)?;
     let text = prompt.join(" ");
     let args: Vec<&str> = if prompt.is_empty() {
         vec![]

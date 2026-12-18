@@ -3,12 +3,28 @@
     stub =
       pkgs.writeShellApplication {
         name = "claude";
-        runtimeInputs = [pkgs.coreutils];
+        runtimeInputs = [pkgs.coreutils pkgs.gnused];
         text = ''
           prompt=$(tr '\n' ' ')
           case " $* " in
-            *" --agent "*) echo work > worker.txt ;;
-            *) while [ ! -e release ]; do sleep 1; done ;;
+            *" --agent "*) echo "$prompt" > worker.txt ;;
+            *)
+              while [ ! -e release ]; do sleep 1; done
+              case "$prompt" in
+                *coordinate*)
+                  started=$(jw agent --agent coder -r @ -- relayed 2>&1)
+                  worker=$(printf '%s\n' "$started" | sed -n 's/^jw: started \([^ ]*\) in .*/\1/p')
+                  while :; do
+                    results=$(jw session results -s "$worker")
+                    case "$results" in
+                      *"token present: relayed"*) break ;;
+                    esac
+                    sleep 1
+                  done
+                  jw session take "$worker" > /dev/null
+                  ;;
+              esac
+              ;;
           esac
           secret=missing
           [ -n "''${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && secret=present
@@ -110,6 +126,7 @@ in
       alice(f"touch ~/sessions/{coordinator}/release")
       machine.wait_until_succeeds(wrap(f"jw session results -s {coordinator} | grep -q 'token present: coordinate'"))
       machine.wait_until_fails(wrap(f"podman ps --format '{{{{.Names}}}}' | grep -x agent-{coordinator}"))
+      alice(f"cd ~/sessions/{coordinator} && jj file show -r @ worker.txt | grep -q relayed")
 
       alice(f"jw msg {coordinator} -- again")
       machine.wait_until_succeeds(wrap(f"jw session results -s {coordinator} | grep -q 'token present: .*again'"), timeout=120)

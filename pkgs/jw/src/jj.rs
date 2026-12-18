@@ -14,27 +14,73 @@ pub fn is_commit_id(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+#[derive(Clone)]
+pub struct Contained {
+    launcher: String,
+    mounts: Vec<String>,
+}
+
+impl Contained {
+    pub fn new(launcher: &str, mounts: &[(&str, &str)]) -> Contained {
+        Contained {
+            launcher: launcher.to_string(),
+            mounts: mounts
+                .iter()
+                .flat_map(|(access, dir)| [access.to_string(), dir.to_string()])
+                .collect(),
+        }
+    }
+
+    pub fn command(&self, program: &str) -> Command {
+        let mut cmd = Command::new(&self.launcher);
+        cmd.arg("--offline")
+            .args(&self.mounts)
+            .args(["--", program]);
+        cmd
+    }
+}
+
 pub struct Jj {
     dir: Option<String>,
+    contained: Option<Contained>,
 }
 
 impl Jj {
     pub fn here() -> Jj {
-        Jj { dir: None }
+        Jj {
+            dir: None,
+            contained: None,
+        }
     }
 
     pub fn in_dir(dir: &str) -> Jj {
         Jj {
             dir: Some(dir.to_string()),
+            contained: None,
+        }
+    }
+
+    pub fn contained(dir: &str, contained: Contained) -> Jj {
+        Jj {
+            dir: Some(dir.to_string()),
+            contained: Some(contained),
         }
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new("jj");
-        if let Some(dir) = &self.dir {
-            cmd.current_dir(dir);
+        match (&self.dir, &self.contained) {
+            (Some(dir), Some(contained)) => {
+                let mut cmd = contained.command("jj");
+                cmd.args(["-R", dir]);
+                cmd
+            }
+            (Some(dir), None) => {
+                let mut cmd = Command::new("jj");
+                cmd.current_dir(dir);
+                cmd
+            }
+            (None, _) => Command::new("jj"),
         }
-        cmd
     }
 
     pub fn query(&self, args: &[&str]) -> Result<String, String> {

@@ -238,7 +238,13 @@ fn create_from_parent_keeps_wip_snapshot_and_leaves_parent_alone() {
     let parent_bookmarks = bookmarks(&parent);
 
     let dir = root.join("child");
-    create(&dir, &url, Some((&git_dir(&parent), &sha))).unwrap();
+    let parent_git = git_dir(&parent);
+    let source = Source {
+        git_dir: &parent_git,
+        sha: &sha,
+        offline_launcher: None,
+    };
+    create(&dir, &url, Some(source)).unwrap();
 
     assert!(!dir.join(".git").exists());
     assert_eq!(commit_of(&dir, "@-"), sha);
@@ -266,7 +272,13 @@ fn create_missing_sha_fails_and_removes_dir() {
     let dir = root.join("child");
 
     let missing = "0123456789abcdef0123456789abcdef01234567";
-    assert!(create(&dir, &url, Some((&git_dir(&parent), missing))).is_err());
+    let parent_git = git_dir(&parent);
+    let source = Source {
+        git_dir: &parent_git,
+        sha: missing,
+        offline_launcher: None,
+    };
+    assert!(create(&dir, &url, Some(source)).is_err());
     assert!(!dir.exists());
     fs::remove_dir_all(&root).unwrap();
 }
