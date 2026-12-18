@@ -70,6 +70,7 @@ in {
         };
         extraPrefs = ''lockPref("xpinstall.signatures.required", false);'';
       })
+      pkgs.google-chrome
       (pkgs.obsidian.override {dataDir = "${generated}/obsidian";})
       pkgs.ripgrep
       pkgs.eza
