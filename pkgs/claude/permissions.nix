@@ -31,6 +31,7 @@
     "Bash(jj git remote list:*)"
     "Bash(jj new:*)"
     "Bash(jj squash:*)"
+    "Bash(jj absorb:*)"
     "Bash(jj split:*)"
     "Bash(jj edit:*)"
     "Bash(jj describe:*)"
