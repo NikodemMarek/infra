@@ -148,7 +148,9 @@ impl NatsServer {
 
     pub fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
+            if let Ok(pid) = i32::try_from(child.id()) {
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+            }
             let _ = child.wait();
         }
     }
