@@ -117,23 +117,27 @@
           installPhase = "touch $out";
           dontFixup = true;
         });
-    in {
-      pre-commit = inputs.git-hooks.lib.${system}.run {
-        src = ./.;
-        hooks = {
-          treefmt = {
-            enable = true;
-            package = self.formatter.${system};
+    in
+      {
+        pre-commit = inputs.git-hooks.lib.${system}.run {
+          src = ./.;
+          hooks = {
+            treefmt = {
+              enable = true;
+              package = self.formatter.${system};
+            };
+            statix.enable = true;
+            deadnix.enable = true;
+            ruff.enable = true;
+            shellcheck.enable = true;
           };
-          statix.enable = true;
-          deadnix.enable = true;
-          ruff.enable = true;
-          shellcheck.enable = true;
         };
-      };
 
-      clippy = pkgs.linkFarmFromDrvs "clippy" (map (name: clippyOf pkgs.${name}) crates);
-    });
+        clippy = pkgs.linkFarmFromDrvs "clippy" (map (name: clippyOf pkgs.${name}) crates);
+      }
+      // lib.optionalAttrs (system == "x86_64-linux") {
+        agent-sandbox = import ./pkgs/agent-base/test.nix {inherit pkgs;};
+      });
 
     nixosConfigurations = let
       mkHost = host: system:
