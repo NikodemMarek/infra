@@ -14,6 +14,7 @@
   quickshell = pkgs.callPackage ./quickshell {inherit (prev) quickshell;};
   obsidian = pkgs.callPackage ./obsidian {inherit (prev) obsidian;};
   zen-browser = pkgs.callPackage ./zen-browser {inherit (prev) zen-browser;};
+  google-chrome = pkgs.callPackage ./google-chrome {inherit (prev) google-chrome;};
   heroic = pkgs.callPackage ./heroic {inherit (prev) heroic;};
   moonlight-qt = pkgs.callPackage ./moonlight-qt {inherit (prev) moonlight-qt;};
   prismlauncher = pkgs.callPackage ./prismlauncher {inherit (prev) prismlauncher;};

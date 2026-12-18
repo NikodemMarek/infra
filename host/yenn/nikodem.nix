@@ -72,7 +72,7 @@ in {
         };
         extraPrefs = ''lockPref("xpinstall.signatures.required", false);'';
       })
-      pkgs.google-chrome
+      (pkgs.google-chrome.override {dataDir = "${generated}/google-chrome";})
       (pkgs.obsidian.override {dataDir = "${generated}/obsidian";})
       pkgs.ripgrep
       pkgs.eza
@@ -114,6 +114,13 @@ in {
       pkgs.wine
       pkgs.winetricks
     ];
+    etc."opt/chrome/native-messaging-hosts/com.anthropic.claude_code_browser_extension.json".text = builtins.toJSON {
+      name = "com.anthropic.claude_code_browser_extension";
+      description = "Claude Code Browser Extension Native Host";
+      path = "${pkgs.writeShellScript "claude-chrome-native-host" "exec ${claude}/bin/claude --chrome-native-host"}";
+      type = "stdio";
+      allowed_origins = ["chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/"];
+    };
     sessionVariables = {
       CARGO_HOME = "/persist/generated$HOME/cargo";
       NPM_CONFIG_CACHE = "/persist/generated$HOME/npm";
