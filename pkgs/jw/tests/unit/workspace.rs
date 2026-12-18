@@ -80,6 +80,45 @@ fn session_dir_accepts_only_real_clones_in_the_sessions_root() {
 }
 
 #[test]
+fn legacy_workdir_accepts_the_old_repo_agents_layout_only_when_exact() {
+    let root = fixture("session-workdir");
+    let sessions = root.join("sessions");
+    fs::create_dir_all(sessions.join("a/.jj")).unwrap();
+    fs::create_dir_all(root.join("repo/.jj")).unwrap();
+    fs::create_dir_all(root.join("repo.agents/d/.jj")).unwrap();
+    fs::create_dir_all(root.join("repo.agents/other/.jj")).unwrap();
+    fs::create_dir_all(root.join("norepo.agents/d/.jj")).unwrap();
+    fs::create_dir_all(root.join("repo2/.jj")).unwrap();
+    fs::create_dir_all(root.join("repo2/d/.jj")).unwrap();
+    fs::create_dir_all(root.join("repo.agents/nojj")).unwrap();
+    symlink(root.join("repo.agents/d"), root.join("repo.agents/link")).unwrap();
+
+    let rec = |ws: &Path| Record {
+        workspace: Some(ws.to_str().unwrap().to_string()),
+        ..Record::default()
+    };
+    let old = root.join("repo.agents/d");
+    assert_eq!(
+        legacy_workdir("d", &rec(&old)),
+        Some(old.to_str().unwrap().to_string())
+    );
+    assert!(legacy_workdir("a", &rec(&sessions.join("a"))).is_none());
+    assert!(legacy_workdir("x", &rec(&old)).is_none());
+    assert!(legacy_workdir("d", &rec(&root.join("norepo.agents/d"))).is_none());
+    assert!(legacy_workdir("d", &rec(&root.join("repo2/d"))).is_none());
+    assert!(legacy_workdir("nojj", &rec(&root.join("repo.agents/nojj"))).is_none());
+    assert!(legacy_workdir("link", &rec(&root.join("repo.agents/link"))).is_none());
+    assert!(legacy_workdir("d", &rec(Path::new("repo.agents/d"))).is_none());
+    assert!(legacy_workdir("d", &Record::default()).is_none());
+    let worker = Record {
+        agent: Some("coder".to_string()),
+        ..rec(&old)
+    };
+    assert!(legacy_workdir("d", &worker).is_none());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn owned_names_are_only_the_ones_jw_makes() {
     for name in [
         "s-1215-172648",

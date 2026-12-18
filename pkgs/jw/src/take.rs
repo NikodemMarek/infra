@@ -4,7 +4,7 @@ use crate::clone;
 use crate::jj::{is_commit_id, Jj};
 use crate::record::{now, Record, Records};
 use crate::session::agent_session_name;
-use crate::workspace::session_dir;
+use crate::workspace::{session_dir, session_workdir};
 use crate::SessionTakeArgs;
 
 const NOTHING_TO_TAKE: &str = "nothing to take";
@@ -211,8 +211,8 @@ pub(crate) fn take(caller: &str, name: &str, discard: bool) -> Result<String, St
     let supervisor = records
         .read(caller)?
         .ok_or_else(|| format!("no session record {caller}"))?;
-    let dir =
-        session_dir(caller, &supervisor).ok_or_else(|| format!("no clone for session {caller}"))?;
+    let dir = session_workdir(caller, &supervisor)
+        .ok_or_else(|| format!("no clone for session {caller}"))?;
     let _lock = lock(&dir)?;
     let worker = records
         .read(name)?

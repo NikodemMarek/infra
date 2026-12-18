@@ -2171,6 +2171,44 @@ fn wt1_turn_runs_claude_and_writes_the_result() {
 }
 
 #[test]
+fn wt1b_turn_runs_in_an_old_repo_agents_workspace_and_reap_leaves_it() {
+    let e = Env::new();
+    e.repo();
+    let ws = e.workspace("C");
+    e.write_record(
+        "C",
+        &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"reports_to":"M",
+                "title":"t","status":"idle"})
+        .to_string(),
+    );
+    e.write_record("M", r#"{"kind":"mate"}"#);
+    add_queue(&e, "C", "1-1.txt", "do the thing");
+    claude_out(&e, &[result_event("all done")]);
+    let o = turn(&e);
+    o.ok();
+    assert!(
+        !o.stderr.contains("no workspace for session"),
+        "{}",
+        o.stderr
+    );
+    assert_eq!(read_result(&e, "C", 1)["text"], "all done");
+    assert_eq!(
+        run_log(&e, 1).lines().find_map(|l| l.strip_prefix("pwd=")),
+        Some(ws.to_str().unwrap())
+    );
+
+    let old = e.workspace(KEEP);
+    age(&old, 200);
+    e.write_record(
+        KEEP,
+        &json!({"kind":"task","workspace":dir_str(&old),"status":"done"}).to_string(),
+    );
+    e.jw(&e.root, &["reap"]).ok();
+    assert!(old.join(".jj").is_dir());
+    assert!(e.record(KEEP).get("reaped").is_none());
+}
+
+#[test]
 fn wt2_turn_resumes_the_stored_session_not_the_newest_transcript() {
     let e = Env::new();
     let ws = headless(&e, json!({"status": "idle", "claude_session": "own-id"}));
@@ -2813,6 +2851,30 @@ fn p5_poll_headless_record_gets_merged_wrap_up() {
     let e = Env::new();
     e.repo();
     let ws = e.session("C");
+    e.write_record(
+        "C",
+        &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"status":"idle",
+                "mrs":[MR]})
+        .to_string(),
+    );
+    fixture(&e, "view", json!({"forge": "github", "state": "merged"}));
+
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    let calls = pub_log(&e);
+    let merged: Vec<_> = calls.iter().filter(|(t, _)| t == "forge.merged").collect();
+    assert_eq!(merged.len(), 1, "{calls:?} stderr: {}", out.stderr);
+    assert_eq!(
+        merged[0].1,
+        json!({"type": "forge.merged", "session": "C", "mrs": [MR], "finished": true})
+    );
+}
+
+#[test]
+fn p5_poll_old_layout_record_gets_merged_wrap_up() {
+    let e = Env::new();
+    e.repo();
+    let ws = e.workspace("C");
     e.write_record(
         "C",
         &json!({"kind":"task","headless":true,"workspace":dir_str(&ws),"status":"idle",

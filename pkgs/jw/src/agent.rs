@@ -22,7 +22,7 @@ use crate::session::session_name;
 use crate::shpool::Shpool;
 use crate::worker;
 use crate::workspace::{
-    basename, dirname, is_dir, pick, repo_name, session_dir, session_path, sessions_root,
+    basename, dirname, is_dir, pick, repo_name, session_path, session_workdir, sessions_root,
 };
 use crate::{AgentArgs, AttachArgs, ResumeArgs};
 
@@ -808,7 +808,7 @@ fn mate_path() -> Result<String, String> {
 }
 
 fn existing_dir(name: &str, record: &Record) -> Option<String> {
-    session_dir(name, record).or_else(|| {
+    session_workdir(name, record).or_else(|| {
         let mate = mate_path().ok()?;
         let is_mate = record.kind.as_deref() == Some(MATE_KIND)
             && record.workspace.as_deref() == Some(mate.as_str());

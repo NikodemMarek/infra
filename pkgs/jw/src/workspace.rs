@@ -32,11 +32,7 @@ pub fn session_path(name: &str, record: &Record) -> Option<String> {
 }
 
 fn session_path_in(root: &Path, name: &str, record: &Record) -> Option<String> {
-    let workspace = record
-        .workspace
-        .as_deref()
-        .filter(|w| !w.contains('\0') && Path::new(w).is_absolute())?;
-    let workspace = Path::new(workspace);
+    let workspace = record_workspace(record)?;
     if !valid_name(name)
         || workspace.file_name().and_then(|n| n.to_str()) != Some(name)
         || realpath(workspace.parent()?) != realpath(root)
@@ -53,6 +49,36 @@ pub fn session_dir(name: &str, record: &Record) -> Option<String> {
 pub fn session_dir_in(root: &Path, name: &str, record: &Record) -> Option<String> {
     let dir = session_path_in(root, name, record)?;
     is_clone(Path::new(&dir)).then_some(dir)
+}
+
+pub fn session_workdir(name: &str, record: &Record) -> Option<String> {
+    session_dir(name, record).or_else(|| legacy_workdir(name, record))
+}
+
+fn record_workspace(record: &Record) -> Option<&Path> {
+    record
+        .workspace
+        .as_deref()
+        .filter(|w| !w.contains('\0') && Path::new(w).is_absolute())
+        .map(Path::new)
+}
+
+fn legacy_workdir(name: &str, record: &Record) -> Option<String> {
+    if record.agent.is_some() {
+        return None;
+    }
+    let path = record_workspace(record)?;
+    let agents = path.parent()?;
+    let repo = agents
+        .file_name()?
+        .to_str()?
+        .strip_suffix(".agents")
+        .filter(|repo| valid_name(repo))?;
+    let valid = valid_name(name)
+        && path.file_name().and_then(|n| n.to_str()) == Some(name)
+        && agents.parent()?.join(repo).join(".jj").is_dir()
+        && is_clone(path);
+    valid.then(|| path.to_string_lossy().into_owned())
 }
 
 fn is_clone(dir: &Path) -> bool {
