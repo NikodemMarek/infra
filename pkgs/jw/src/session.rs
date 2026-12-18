@@ -133,6 +133,9 @@ pub fn cmd_session_set(a: SessionSetArgs) -> Result<(), String> {
         for url in &a.mr {
             if !r.mrs.contains(url) {
                 r.mrs.push(url.clone());
+                if r.notified.take().is_some() {
+                    r.task = None;
+                }
             }
         }
         true

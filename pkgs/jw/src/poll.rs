@@ -581,7 +581,7 @@ fn poll_record(name: &str, r: &Record) {
                         changed = true;
                     }
                 }
-                if finished && rec.notified.is_none() {
+                if finished && rec.notified.is_none() && rec.mrs == r.mrs {
                     rec.notified = Some(now());
                     changed = true;
                 }
