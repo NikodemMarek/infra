@@ -55,7 +55,7 @@ Whether a worker is sandboxed is fixed when it starts (`sandboxed` in the record
 
 The supervisor integrates the work with `jw session take C`:
 
-- Take never runs jj or git in the worker's clone: its store is not trusted. Only `git upload-pack` reads it, through the same fetch that makes the clone of a session (the objects are copied, and none of the worker's git config runs).
+- Take never runs jj or git on the host in the worker's clone: its store is not trusted. Only `git upload-pack` reads it, through a fetch (the objects are copied); for a sandboxed worker that upload-pack, and so the worker's git config, runs only inside an offline container that mounts the source clone read-only, and a symlink or non-directory in the clone's git dir path is refused. Take of a sandboxed worker fails on a jw without a sandbox.
 - The head is fetched into a temporary ref of the supervisor's clone, and every commit from `start` to the head must descend from `start` (a worker that rebased its work elsewhere is refused). The change of `start` is resolved before fetching, because importing the head makes the old `start` visible again next to any rewrite of it.
 - The work is squashed into that change, keeping the change's description, and a `start` that was rewritten meanwhile is abandoned. A conflict with the supervisor's later edits is not an error: the conflicted change ids are printed.
 - A head whose tree equals the tree of `start` is nothing to take: the temporary ref is dropped and nothing is imported. A failure before the squash restores the supervisor's operation log to where it was; once the squash is in, the worker is marked taken and later problems (a leftover `start`, a divergent change) are warnings. Takes in one clone are serialized by a lock in its `.jj`.
@@ -111,7 +111,7 @@ Reap also stops detached sessions idle (or stuck on a permission prompt, which h
 
 - Everything starts through jw; there is no other launcher.
 - Workers run in bypass mode unless started with the opt-out; then a headless turn denies what needs a prompt and reports it. Coordinators run in `dontAsk` mode and never in the dev shell.
-- Take never runs jj or git in a worker's clone: it reads it through `git upload-pack` only. On unsandboxed hosts the worker's runner does read its `@` with jj on the worker's side; with a sandbox it reads a file the launcher wrote instead.
+- On unsandboxed hosts the worker's runner does read its `@` with jj on the worker's side; with a sandbox it reads a file the launcher wrote instead.
 - jw never deletes work it cannot account for: reap and prune ask jj. What jj cannot read is kept, unless a person confirms its deletion in an interactive prune.
 - A name is reserved by creating its empty directory under the naming lock; the clone runs outside the lock and its directory is removed on failure or timeout (the clone's whole process group is killed). If jw itself is killed mid-clone, the reserved directory stays behind (empty or partial); `jw agent` skips that name, and it is left for you to delete.
 - One mechanism per concern: one record for status, one result path for turn ends and deaths, one wake path for supervisors.

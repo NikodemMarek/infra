@@ -115,6 +115,74 @@ fn snapshot(repo: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
+fn upload_pack_runs_offline_with_only_the_clone_root_shell_quoted() {
+    let root = fixture("serve-launcher");
+    fs::create_dir_all(root.join(".jj/repo/store/git")).unwrap();
+    let served = upload_pack_in(
+        "/bin/agent'sandbox",
+        &git_dir(&root),
+        "git -c uploadpack.allowAnySHA1InWant=true upload-pack",
+    );
+    assert_eq!(
+        served,
+        Ok(format!(
+            "'/bin/agent'\\''sandbox' --offline --read '{}' -- git -c uploadpack.allowAnySHA1InWant=true upload-pack",
+            root.display()
+        ))
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn upload_pack_quotes_a_root_with_spaces_and_quotes() {
+    let root = fixture("serve-quoted").join("it's here");
+    fs::create_dir_all(root.join(".jj/repo/store/git")).unwrap();
+    let served = upload_pack_in("/bin/agent-sandbox", &git_dir(&root), "git upload-pack").unwrap();
+    assert!(
+        served.contains(&format!(
+            "--read '{}'",
+            root.display().to_string().replace('\'', r"'\''")
+        )),
+        "{served}"
+    );
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn upload_pack_refuses_a_regular_file_in_the_git_dir_path() {
+    let root = fixture("serve-file");
+    fs::create_dir_all(root.join(".jj/repo/store")).unwrap();
+    fs::write(root.join(".jj/repo/store/git"), "x").unwrap();
+    let served = upload_pack_in("/bin/agent-sandbox", &git_dir(&root), "git upload-pack");
+    assert!(served.is_err_and(|e| e.contains("is not a directory")));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn upload_pack_refuses_a_symlinked_component_of_the_git_dir() {
+    for link in [".jj", ".jj/repo", ".jj/repo/store", ".jj/repo/store/git"] {
+        let root = fixture("serve-symlink");
+        let elsewhere = root.join("elsewhere");
+        for tail in ["repo/store/git", "store/git", "git"] {
+            fs::create_dir_all(elsewhere.join(tail)).unwrap();
+        }
+        fs::create_dir_all(root.join(".jj/repo/store/git")).unwrap();
+        let path = root.join(link);
+        fs::remove_dir_all(&path).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), &path).unwrap();
+        let served = upload_pack_in("/bin/agent-sandbox", &git_dir(&root), "git upload-pack");
+        assert!(served.is_err_and(|e| e.contains("is a symlink")), "{link}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[test]
+fn upload_pack_refuses_a_path_that_is_not_a_clone_git_dir() {
+    let served = upload_pack_in("/bin/agent-sandbox", "/srv/repo.git", "git upload-pack");
+    assert!(served.is_err());
+}
+
+#[test]
 fn create_plain_clone_is_non_colocated_on_trunk() {
     let root = fixture("plain");
     let url = forge(&root);

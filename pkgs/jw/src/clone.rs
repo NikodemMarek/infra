@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -13,6 +13,8 @@ use crate::repos;
 const START_BOOKMARK: &str = "jw-start";
 const CLONE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const REMOTE_REFS: [&str; 2] = ["refs/remotes/origin/", "refs/jj/remote-bookmarks/origin/"];
+const SOURCE_GIT_DIR: &str = "/.jj/repo/store/git";
+const FETCH_UPLOAD_PACK: &str = "git -c uploadpack.allowAnySHA1InWant=true upload-pack";
 
 type Config = std::collections::BTreeMap<String, String>;
 
@@ -102,6 +104,40 @@ fn git(git_dir: &str) -> Command {
     cmd
 }
 
+fn source_root(source: &str) -> Result<String, String> {
+    let root = source
+        .strip_suffix(SOURCE_GIT_DIR)
+        .filter(|root| root.starts_with('/'))
+        .ok_or_else(|| format!("{source} is not a clone's git dir"))?;
+    Path::new(SOURCE_GIT_DIR.trim_start_matches('/'))
+        .components()
+        .scan(PathBuf::from(root), |path, part| {
+            path.push(part);
+            Some(path.clone())
+        })
+        .try_for_each(|path| match fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => Err(format!("{} is a symlink", path.display())),
+            Ok(m) if m.is_dir() => Ok(()),
+            Ok(_) => Err(format!("{} is not a directory", path.display())),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        })?;
+    Ok(root.to_string())
+}
+
+fn shell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+fn upload_pack_in(launcher: &str, source: &str, command: &str) -> Result<String, String> {
+    source_root(source).map(|root| {
+        format!(
+            "{} --offline --read {} -- {command}",
+            shell_quote(launcher),
+            shell_quote(&root)
+        )
+    })
+}
+
 // jj keeps remote bookmarks under refs/jj/remote-bookmarks; older versions, and exports,
 // leave them under refs/remotes.
 fn remote_bookmarks(git_dir: &str, source: &str) -> Result<BTreeMap<String, String>, String> {
@@ -135,14 +171,23 @@ pub fn git_run(git_dir: &str, args: &[&str]) -> Result<String, String> {
 // A fetch, not `git clone <path>`: that hardlinks the objects, and a sandbox running as the
 // same uid could rewrite a shared inode in place. Only upload-pack runs in the source, so
 // none of the source's git config (fsmonitor, hooks) runs here.
-pub fn fetch_refs(git_dir: &str, source: &str, refspecs: String) -> Result<(), String> {
+pub fn fetch_refs(
+    git_dir: &str,
+    source: &str,
+    refspecs: String,
+    offline_launcher: Option<&str>,
+) -> Result<(), String> {
+    let serve = offline_launcher
+        .map(|launcher| upload_pack_in(launcher, source, FETCH_UPLOAD_PACK))
+        .transpose()?
+        .unwrap_or_else(|| FETCH_UPLOAD_PACK.to_string());
     run(
         git(git_dir).args([
             "fetch",
             "--no-tags",
             "--no-write-fetch-head",
             "--stdin",
-            "--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack",
+            &format!("--upload-pack={serve}"),
             source,
         ]),
         &format!("git fetch from {source}"),
@@ -177,7 +222,7 @@ fn copy(
     for (bookmark, target) in &bookmarks {
         refspecs.push_str(&format!("+{target}:refs/remotes/origin/{bookmark}\n"));
     }
-    fetch_refs(&git_dir, source, refspecs)?;
+    fetch_refs(&git_dir, source, refspecs, None)?;
     jj.query(&["git", "import"])?;
     jj.query(&["new", sha])?;
     git_run(&git_dir, &["update-ref", "-d", &start_ref])?;

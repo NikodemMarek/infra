@@ -4,6 +4,7 @@ use crate::clone;
 use crate::jj::{is_commit_id, Jj};
 use crate::record::{now, Record, Records};
 use crate::session::agent_session_name;
+use crate::worker::sandbox_launcher;
 use crate::workspace::session_dir;
 use crate::SessionTakeArgs;
 
@@ -63,8 +64,9 @@ fn fetch_head(
     name: &str,
     start: &str,
     head: &str,
+    launcher: Option<&str>,
 ) -> Result<bool, String> {
-    let staged = clone::fetch_refs(git_dir, source, format!("+{head}:{temp}\n"))
+    let staged = clone::fetch_refs(git_dir, source, format!("+{head}:{temp}\n"), launcher)
         .and_then(|()| on_top_of(git_dir, name, start, head))
         .and_then(|()| same_tree(git_dir, head, start).map(|same| !same));
     if staged == Ok(true) {
@@ -139,6 +141,10 @@ fn integrate(dir: &str, name: &str, worker: &Record) -> Result<String, String> {
     if head == start {
         return Ok(NOTHING_TO_TAKE.to_string());
     }
+    let launcher = match (worker.sandboxed, sandbox_launcher()) {
+        (true, None) => return Err("worker started sandboxed, this jw has no sandbox".into()),
+        (sandboxed, launcher) => launcher.filter(|_| sandboxed),
+    };
     let jj = Jj::in_dir(dir);
     jj.status()?;
     let change = jj
@@ -156,7 +162,15 @@ fn integrate(dir: &str, name: &str, worker: &Record) -> Result<String, String> {
     let revived = hidden_ancestors(&jj, start)?;
     let git_dir = jj.git_root()?;
     let temp = format!("refs/heads/jw-take-{name}");
-    if !fetch_head(&git_dir, &source, &temp, name, start, head)? {
+    if !fetch_head(
+        &git_dir,
+        &source,
+        &temp,
+        name,
+        start,
+        head,
+        launcher.as_deref(),
+    )? {
         return Ok(NOTHING_TO_TAKE.to_string());
     }
     let op = jj

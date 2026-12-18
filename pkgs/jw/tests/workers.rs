@@ -67,6 +67,23 @@ fn wk1_agent_starts_a_worker_reporting_to_the_calling_session() {
 }
 
 #[test]
+fn wk1b_a_sandboxed_jw_copies_the_parent_clone_without_the_container() {
+    let e = Env::new();
+    let p = parent_clone(&e);
+    let sandbox = sandbox_bin();
+    let out = e.jw_env(
+        &p,
+        &[("AGENT_SESSION", P), ("JW_SANDBOX", &sandbox)],
+        &["agent", "--agent", "coder", "-r", "@-", "--", "do it"],
+    );
+    out.ok();
+    let names = children(&e);
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(e.sessions.join(&names[0]).join(".jj").is_dir());
+    assert!(!e.logs.join("agent-sandbox.log").exists());
+}
+
+#[test]
 fn wk2_an_explicit_reports_to_wins() {
     let e = Env::new();
     let p = parent_clone(&e);
