@@ -53,6 +53,19 @@
     ];
   };
 
+  coderGuard = shellHook {
+    bashOptions = [
+      "errexit"
+      "nounset"
+      "pipefail"
+    ];
+    name = "claude-coder-guard";
+    src = ./coder-bash-guard.sh;
+    runtimeInputs = [
+      jq
+    ];
+  };
+
   statusHook = shellHook {
     name = "claude-status-hook";
     src = ./status-hook.sh;
@@ -88,6 +101,7 @@ in
     paths = [
       guardWrites
       verifierGuard
+      coderGuard
       statusHook
       stopHook
       mcpDefaults
