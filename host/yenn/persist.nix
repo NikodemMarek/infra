@@ -20,6 +20,8 @@
         ".config/LM Studio"
         ".lmstudio"
 
+        ".config/google-chrome"
+
         ".local/share/zoxide"
         ".local/share/direnv"
         ".local/share/claude"
