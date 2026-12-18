@@ -475,6 +475,104 @@ fn tk13_start_rewritten_with_content_leaves_one_commit_for_the_change() {
     f.assert_taken("C");
 }
 
+fn stack_fx() -> (Fx, String) {
+    let e = Env::new();
+    e.repo();
+    let p = e.session(P);
+    fs::write(p.join("a"), "a\n").unwrap();
+    e.jj(&p, &["commit", "-m", "below"]);
+    let below = log1(&e, &p, "@-", "change_id");
+    fs::write(p.join("f"), "a\n").unwrap();
+    e.jj(&p, &["commit", "-m", "feature"]);
+    e.write_record(
+        P,
+        &json!({"kind": "task", "workspace": p.to_str().unwrap()}).to_string(),
+    );
+    let start = log1(&e, &p, "@-", "commit_id");
+    let change = log1(&e, &p, "@-", "change_id");
+    (
+        Fx {
+            e,
+            p,
+            start,
+            change,
+        },
+        below,
+    )
+}
+
+fn commits_of(f: &Fx, change: &str) -> Vec<String> {
+    log1(
+        &f.e,
+        &f.p,
+        &format!("change_id({change}) & all()"),
+        "commit_id ++ \"\\n\"",
+    )
+    .lines()
+    .map(str::to_string)
+    .collect()
+}
+
+fn assert_clean_stack(f: &Fx, below: &str, old: &[&str]) {
+    assert_eq!(commits_of(f, below).len(), 1, "{:?}", commits_of(f, below));
+    assert_eq!(
+        commits_of(f, &f.change).len(),
+        1,
+        "{:?}",
+        commits_of(f, &f.change)
+    );
+    assert_eq!(log1(&f.e, &f.p, "divergent()", "change_id"), "");
+    let reachable = log1(&f.e, &f.p, "::visible_heads()", "commit_id ++ \"\\n\"");
+    for id in old {
+        assert!(!reachable.contains(id), "old commit {id} visible");
+    }
+    assert_eq!(
+        f.e.jj(&f.p, &["file", "show", "-r", &f.change, "g"]),
+        "coder\n"
+    );
+    f.assert_taken("C");
+}
+
+#[test]
+fn tk17_commit_below_the_start_rewritten_leaves_no_divergence() {
+    let (f, below) = stack_fx();
+    let old_below = log1(&f.e, &f.p, &below, "commit_id");
+    f.worker("C", &[("g", "coder\n")]);
+    f.e.jj(&f.p, &["edit", &below]);
+    fs::write(f.p.join("a"), "a rewritten\n").unwrap();
+    f.e.jj(&f.p, &["describe", "-m", "below reworded"]);
+    f.e.jj(&f.p, &["new"]);
+    assert_ne!(f.change_commit(), f.start);
+    f.take(&["C"]).ok();
+
+    assert_clean_stack(&f, &below, &[&old_below, &f.start]);
+    assert_eq!(log1(&f.e, &f.p, &below, "description"), "below reworded\n");
+    assert_eq!(
+        f.e.jj(&f.p, &["file", "show", "-r", &f.change, "a"]),
+        "a rewritten\n"
+    );
+}
+
+#[test]
+fn tk18_stack_rebased_onto_a_new_base_leaves_no_divergence() {
+    let (f, below) = stack_fx();
+    let old_below = log1(&f.e, &f.p, &below, "commit_id");
+    f.worker("C", &[("g", "coder\n")]);
+    f.e.jj(&f.p, &["new", &format!("{below}-"), "-m", "new base"]);
+    fs::write(f.p.join("base"), "base\n").unwrap();
+    f.e.jj(&f.p, &["new"]);
+    let base = log1(&f.e, &f.p, "@-", "commit_id");
+    f.e.jj(&f.p, &["rebase", "-s", &below, "-d", &base]);
+    assert_ne!(f.change_commit(), f.start);
+    f.take(&["C"]).ok();
+
+    assert_clean_stack(&f, &below, &[&old_below, &f.start]);
+    assert_eq!(
+        f.e.jj(&f.p, &["file", "show", "-r", &f.change, "base"]),
+        "base\n"
+    );
+}
+
 const WORKER: &str = "s-0101-000099";
 
 fn marker_script(f: &Fx) -> (PathBuf, String) {
