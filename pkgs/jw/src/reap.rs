@@ -30,8 +30,7 @@ const REAP_DEADLINE: Duration = Duration::from_secs(600);
 type Stopped = (String, String);
 
 pub(crate) fn released(worker: &Record, supervisor: Option<&Record>) -> bool {
-    worker.taken.is_some()
-        || supervisor.is_none_or(|s| s.status.as_deref() == Some("done") || s.reaped.is_some())
+    worker.taken.is_some() || supervisor.is_none_or(Record::finished)
 }
 
 fn released_clone(records: &[(String, Record)], r: &Record) -> bool {
@@ -256,12 +255,7 @@ fn killed_note(killed: &[Stopped]) -> String {
 fn kept_sessions(records: &[(String, Record)]) -> HashSet<String> {
     records
         .iter()
-        .filter(|(_, r)| {
-            r.long_lived()
-                && r.reaped.is_none()
-                && r.status.as_deref() != Some("done")
-                && !released_clone(records, r)
-        })
+        .filter(|(_, r)| r.long_lived() && !r.finished() && !released_clone(records, r))
         .map(|(name, _)| name.clone())
         .collect()
 }
@@ -280,7 +274,7 @@ fn not_candidates(records: &[(String, Record)]) -> HashSet<String> {
 fn live_workspaces(records: &[(String, Record)]) -> HashSet<PathBuf> {
     records
         .iter()
-        .filter(|(_, r)| r.reaped.is_none() && r.status.as_deref() != Some("done"))
+        .filter(|(_, r)| !r.finished())
         .filter_map(|(_, r)| {
             let ws = r
                 .workspace

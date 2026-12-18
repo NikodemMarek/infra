@@ -15,6 +15,7 @@ mod repos;
 mod review;
 mod session;
 mod shpool;
+mod stall;
 mod systemd;
 mod take;
 mod worker;
@@ -56,7 +57,7 @@ enum Command {
     )]
     Reap(ReapArgs),
     #[command(
-        about = "publish failed pipelines, new comments and reviews and merges of agent sessions' MRs as forge.* events"
+        about = "publish failed pipelines, new comments and reviews and merges of agent sessions' MRs as forge.* events, and report died and stalled sessions"
     )]
     Poll,
     #[command(
@@ -65,7 +66,7 @@ enum Command {
     #[command(hide = true)]
     ForgeNotice,
     #[command(
-        about = "turn a claude turn-end event on stdin into the JSON line `jw msg` delivers to the session it reports to (used by the report event handler)"
+        about = "turn a claude turn-end, session result or session stalled event on stdin into the JSON line `jw msg` delivers to the session it reports to (used by the report event handler)"
     )]
     #[command(hide = true)]
     ReportNotice,

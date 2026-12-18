@@ -574,6 +574,7 @@ fn compact_session(records: &Records, name: &str, seq: u64) -> Result<(), String
             r.turn_base = Some(seq);
             status = r.status.clone();
             status_at = r.status_at;
+            r.status_at = Some(now());
         }
         idle
     })?;

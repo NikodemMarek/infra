@@ -9,8 +9,9 @@ use crate::cmd::event_pub;
 use crate::forge::Forge;
 use crate::jj::Jj;
 use crate::procs::live_claudes;
-use crate::record::{now, valid_name, write_error, MrMark, Record, Records, ResultKind};
+use crate::record::{now, write_error, MrMark, Record, Records, ResultKind};
 use crate::shpool::Shpool;
+use crate::stall::{report_stalls, Listed};
 use crate::systemd::Systemd;
 use crate::worker;
 use crate::workspace::session_dir;
@@ -537,12 +538,7 @@ pub(crate) fn all_mrs_merged(r: &Record) -> bool {
 }
 
 fn poll_record(name: &str, r: &Record) {
-    if r.mrs.is_empty()
-        || r.agent.is_some()
-        || r.status.as_deref() == Some("done")
-        || r.reaped.is_some()
-        || r.notified.is_some()
-    {
+    if r.mrs.is_empty() || r.agent.is_some() || r.finished() || r.notified.is_some() {
         return;
     }
     let Some(path) = session_dir(name, r) else {
@@ -612,12 +608,8 @@ fn record_died(
     text: &str,
     mut guard: impl FnMut(&mut Record) -> bool,
 ) -> Result<bool, String> {
-    let supervised = r
-        .reports_to
-        .as_deref()
-        .is_some_and(|to| valid_name(to) && to != name);
     let records = Records::open()?;
-    if supervised {
+    if r.supervisor(name).is_some() {
         return Ok(worker::finish(&records, name, ResultKind::Died, text, guard)?.is_some());
     }
     let mut changed = false;
@@ -678,11 +670,7 @@ fn headless_died(name: &str, r: &Record) -> Result<bool, String> {
     })
 }
 
-fn report_died(records: &[(String, Record)]) {
-    let listed = Shpool.list();
-    if let Err(e) = &listed {
-        eprintln!("jw: poll: {e}");
-    }
+fn report_died(records: &[(String, Record)], listed: &Listed) {
     for (name, r) in records.iter().filter(|(_, r)| r.reaped.is_none()) {
         let candidate = if r.headless {
             r.turn_base == Some(r.result_seq)
@@ -709,7 +697,12 @@ fn report_died(records: &[(String, Record)]) {
 
 pub fn cmd_poll() -> Result<(), String> {
     let records = Records::open()?.load_all()?;
-    report_died(&records);
+    let listed = Shpool.list();
+    if let Err(e) = &listed {
+        eprintln!("jw: poll: {e}");
+    }
+    report_died(&records, &listed);
+    report_stalls(&records, &listed);
     let deadline = Instant::now() + POLL_DEADLINE;
     for (i, (name, record)) in records.iter().enumerate() {
         if Instant::now() > deadline {
