@@ -23,7 +23,7 @@ spec:
             claimName: omniverse-pvc
       containers:
         - name: webdav
-          image: rclone/rclone:1.76.0
+          image: rclone/rclone:1.76.1
           args:
             - serve
             - webdav
