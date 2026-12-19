@@ -23,7 +23,7 @@ spec:
             claimName: webdav-books-pvc
       containers:
         - name: rclone
-          image: rclone/rclone:1.76.0
+          image: rclone/rclone:1.76.1
           env:
             - name: DAV_USER
               valueFrom:
