@@ -251,6 +251,7 @@ struct Head<'a> {
 }
 
 struct MemberView<'a> {
+    anchor: Option<String>,
     name: &'a str,
     status: Pill,
     stopped: bool,
@@ -447,7 +448,7 @@ fn card_view<'a>(card: &'a Card, now: u64) -> CardView<'a> {
         members: card
             .members
             .iter()
-            .map(|member| member_view(member, now))
+            .map(|member| member_view(member, &card.id, now))
             .collect(),
         mrs: card.mrs().into_iter().map(mr_view).collect(),
         merged: card
@@ -532,10 +533,11 @@ fn head<'a>(card: &Card<'a>) -> Head<'a> {
     }
 }
 
-fn member_view<'a>(member: &board::Member<'a>, now: u64) -> MemberView<'a> {
+fn member_view<'a>(member: &board::Member<'a>, card_id: &str, now: u64) -> MemberView<'a> {
     let session = member.session;
     let status = session.status.as_deref();
     MemberView {
+        anchor: Some(format!("session-{}", session.name)).filter(|anchor| anchor != card_id),
         name: &session.name,
         status: if member.done {
             pill("ok", "done")

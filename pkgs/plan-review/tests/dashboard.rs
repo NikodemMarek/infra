@@ -1211,8 +1211,16 @@ fn a_review_request_with_its_session_is_one_waiting_card() {
     let id = format!("request-{}", short_hash(&url));
     assert!(waiting.contains(&format!("id=\"{id}\"")), "{waiting}");
     assert!(card_html(waiting, &id).contains("<span class=\"pill why\">review requested</span>"));
-    assert!(
-        !columns(&ev).contains("id=\"session-s-rev\""),
+    assert_eq!(
+        card_html(waiting, &id)
+            .matches("id=\"session-s-rev\"")
+            .count(),
+        1,
+        "{waiting}"
+    );
+    assert_eq!(
+        columns(&ev).matches("id=\"session-s-rev\"").count(),
+        1,
         "{}",
         columns(&ev)
     );
