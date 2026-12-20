@@ -1,6 +1,6 @@
 <li class="line">
+<span class="dot {{ mr.dot }}" title="pipeline {{ mr.pipeline }}"></span>
 {% if let Some(href) = mr.href %}<a class="ref" href="{{ href }}">{{ mr.label }}</a>{% else %}<span class="ref">{{ mr.label }}</span>{% endif %}
 <span class="trunc" title="{{ mr.title }}">{{ mr.title }}</span>
-{% if let Some(owner) = mr.owner %}<span class="meta nowrap">{{ owner }}</span>{% endif %}
 {% for p in mr.pills %}<span class="pill {{ p.class }}">{{ p.text }}</span>{% endfor %}
 </li>

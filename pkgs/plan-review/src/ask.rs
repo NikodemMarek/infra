@@ -5,14 +5,13 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::ids::short_hash;
 use crate::store::{oneline, valid_session, write_atomic, Requested, Store};
 
 const TEMPLATE: &str = include_str!("../assets/ask.html");
 const PATH: &str = "ask:questions.html";
 const TITLE: &str = "Open questions";
 const MAX_SESSION: usize = 64;
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0100_0000_01b3;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -89,10 +88,7 @@ pub fn validate(questions: &[Question]) -> Result<(), String> {
 
 impl Question {
     pub fn id(&self) -> String {
-        let hash = self.question.trim().bytes().fold(FNV_OFFSET, |hash, b| {
-            (hash ^ u64::from(b)).wrapping_mul(FNV_PRIME)
-        });
-        let hash = format!("{:08x}", hash >> 32);
+        let hash = short_hash(self.question.trim());
         match &self.session {
             Some(session) => format!("{session}.{hash}"),
             None => hash,
@@ -214,7 +210,6 @@ pub fn keep_open(
     Ok(answered)
 }
 
-/// The caller holds the store lock.
 pub fn close(store: &Store, review: &str, answered: &[String]) -> Result<(), String> {
     let meta = store.read_meta(review).ok_or("the review is gone")?;
     let mut questions = open_questions(store, review)?;

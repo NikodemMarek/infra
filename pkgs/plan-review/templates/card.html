@@ -1,0 +1,41 @@
+<article class="card{% if card.dim %} dim{% endif %}" id="{{ card.id }}">
+<div class="line">
+{% for why in card.whys %}<span class="pill why">{{ why }}</span>{% endfor %}
+{% if let Some(label) = card.head.label %}{% if let Some(href) = card.head.href %}<a class="ref" href="{{ href }}">{{ label }}</a>{% else %}<span class="ref">{{ label }}</span>{% endif %}{% endif %}
+<span class="clamp" title="{{ card.head.title }}">{{ card.head.title }}</span>
+{% for p in card.head.pills %}<span class="pill {{ p.class }}">{{ p.text }}</span>{% endfor %}
+{% if let Some(meta) = card.head.meta %}<span class="meta nowrap">{{ meta }}</span>{% endif %}
+</div>
+{% if !card.members.is_empty() %}
+<ul class="rows members">
+{% for m in card.members %}
+<li class="line{% if m.worker %} worker{% endif %}"><span class="name">{{ m.name }}</span><span class="pill {{ m.status.class }}">{{ m.status.text }}</span>{% if m.stopped %}<span class="pill neutral">stopped</span>{% endif %}{% if let Some(since) = m.since %}<span class="meta nowrap">{{ since }}</span>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if !card.mrs.is_empty() || !card.merged.is_empty() %}
+<ul class="rows">
+{% for mr in card.mrs %}
+{% include "mr.html" %}
+{% endfor %}
+{% for url in card.merged %}
+<li class="line"><a class="ref" href="{{ url }}">merged</a></li>
+{% endfor %}
+</ul>
+{% endif %}
+{% for w in card.plans %}
+<p class="line"><a href="/r/{{ w.id }}?t={{ w.token }}">{{ w.title }}</a><span class="meta nowrap">plan review</span></p>
+{% endfor %}
+{% for a in card.asked %}
+<form class="answer" data-submit="/r/{{ a.waiting.id }}/{{ a.waiting.revision }}/submit?t={{ a.waiting.token }}" data-label="{{ a.question.question }}">
+<p class="question">{{ a.question.question }}</p>
+{% for option in a.question.options %}
+<label class="option"><input type="radio" name="{{ a.id }}" value="{{ option }}"> <span>{{ option }}</span>{% if loop.first %} <em class="rec">recommended</em>{% endif %}</label>
+{% endfor %}
+{% if a.question.free_text %}
+<textarea name="{{ a.id }}.text" rows="2"></textarea>
+{% endif %}
+<div class="line"><button type="submit">Send</button><span class="note"></span></div>
+</form>
+{% endfor %}
+</article>

@@ -6,12 +6,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use askama::Template;
 use serde::{Deserialize, Deserializer};
 
+use crate::ask::Question;
+use crate::board::{self, Card, Subject};
 use crate::store::Meta;
 
 const STALE_SECS: u64 = 600;
 const CLIENT_QUEUE: usize = 16;
-const SHOWN_MRS: usize = 6;
-const SHOWN_TODOS: usize = 10;
+const SHOWN_BACKLOG: usize = 10;
 
 fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -31,6 +32,10 @@ pub struct Snapshot {
     pub unowned_mrs: Vec<Mr>,
     pub review_requests: Vec<ReviewRequest>,
     pub todos: Vec<Todo>,
+    #[serde(deserialize_with = "null_default")]
+    pub done_sessions: Vec<Session>,
+    #[serde(deserialize_with = "null_default")]
+    pub done_todos: Vec<Todo>,
     pub errors: Vec<FeedError>,
 }
 
@@ -63,8 +68,12 @@ pub struct Session {
     #[serde(deserialize_with = "null_default")]
     pub running: bool,
     pub reports_to: Option<String>,
+    pub task: Option<String>,
+    pub status_at: Option<f64>,
     #[serde(deserialize_with = "null_default")]
     pub mrs: Vec<Mr>,
+    #[serde(deserialize_with = "null_default")]
+    pub merged_mrs: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -95,8 +104,16 @@ impl Mr {
                 .is_some_and(|default| !default.is_empty() && default != self.base)
     }
 
-    fn is_actionable(&self) -> bool {
+    pub fn is_actionable(&self) -> bool {
         !self.draft && !self.archived && !self.is_stacked()
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.is_actionable()
+            && self.status.has_passing_pipeline()
+            && self.status.approvals.approved
+            && self.status.unresolved_threads == 0
+            && self.status.mergeable != Some(false)
     }
 }
 
@@ -110,6 +127,12 @@ pub struct MrStatus {
     #[serde(deserialize_with = "null_default")]
     pub unresolved_threads: u64,
     pub mergeable: Option<bool>,
+}
+
+impl MrStatus {
+    fn has_passing_pipeline(&self) -> bool {
+        matches!(self.pipeline.as_str(), "" | "none" | "success")
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -143,6 +166,8 @@ pub struct Todo {
     #[serde(deserialize_with = "null_default")]
     pub text: String,
     pub due: Option<String>,
+    #[serde(deserialize_with = "null_default")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -157,16 +182,18 @@ pub struct Waiting {
     pub token: String,
     pub session: String,
     pub title: String,
-    pub questions: Option<Vec<String>>,
+    pub revision: u64,
+    pub questions: Option<Vec<Question>>,
 }
 
 impl Waiting {
-    pub fn new(id: &str, meta: &Meta, questions: Option<Vec<String>>) -> Waiting {
+    pub fn new(id: &str, meta: &Meta, questions: Option<Vec<Question>>) -> Waiting {
         Waiting {
             id: id.to_string(),
             token: meta.token.clone(),
             session: meta.session.clone(),
             title: meta.title.clone(),
+            revision: meta.revision,
             questions,
         }
     }
@@ -174,9 +201,9 @@ impl Waiting {
 
 pub struct Sections {
     pub waiting: String,
-    pub sessions: String,
-    pub others: String,
-    pub todos: String,
+    pub working: String,
+    pub backlog: String,
+    pub done: String,
     pub usage: String,
     pub status: String,
 }
@@ -185,9 +212,9 @@ impl Sections {
     pub fn events(&self) -> [(&'static str, &str); 6] {
         [
             ("waiting", &self.waiting),
-            ("sessions", &self.sessions),
-            ("others", &self.others),
-            ("todos", &self.todos),
+            ("working", &self.working),
+            ("backlog", &self.backlog),
+            ("done", &self.done),
             ("usage", &self.usage),
             ("status", &self.status),
         ]
@@ -210,42 +237,43 @@ struct MrView<'a> {
     href: Option<&'a str>,
     label: &'a str,
     title: &'a str,
+    pipeline: &'a str,
+    dot: &'static str,
     pills: Vec<Pill>,
-    owner: Option<&'a str>,
 }
 
-struct QuestionView<'a> {
-    waiting: &'a Waiting,
-    texts: &'a [String],
-}
-
-struct IdleView<'a> {
-    name: &'a str,
-    title: Option<&'a str>,
-}
-
-struct RequestView<'a> {
+struct Head<'a> {
     href: Option<&'a str>,
-    label: &'a str,
+    label: Option<&'a str>,
     title: &'a str,
-    author: &'a str,
-    session: Option<(&'a str, Pill)>,
+    meta: Option<String>,
+    pills: Vec<Pill>,
 }
 
-struct SessionView<'a> {
+struct MemberView<'a> {
     name: &'a str,
-    kind: Option<&'a str>,
-    title: Option<&'a str>,
     status: Pill,
     stopped: bool,
-    reports_to: Option<&'a str>,
-    mrs: Vec<MrView<'a>>,
+    worker: bool,
+    since: Option<String>,
 }
 
-struct TodoView<'a> {
-    doing: bool,
-    text: &'a str,
-    due: Option<&'a str>,
+struct AskedView<'a> {
+    waiting: &'a Waiting,
+    question: &'a Question,
+    id: String,
+}
+
+struct CardView<'a> {
+    id: &'a str,
+    dim: bool,
+    whys: Vec<&'static str>,
+    head: Head<'a>,
+    members: Vec<MemberView<'a>>,
+    mrs: Vec<MrView<'a>>,
+    merged: Vec<&'a str>,
+    plans: Vec<&'a Waiting>,
+    asked: Vec<AskedView<'a>>,
 }
 
 struct Tile {
@@ -257,40 +285,14 @@ struct Tile {
 }
 
 #[derive(Template)]
-#[template(path = "waiting.html")]
-struct WaitingTemplate<'a> {
-    questions: Vec<QuestionView<'a>>,
-    plans: Vec<&'a Waiting>,
-    failing: Vec<MrView<'a>>,
-    ready: Vec<MrView<'a>>,
-    requests: Vec<RequestView<'a>>,
-    draft_requests: Vec<RequestView<'a>>,
-}
-
-#[derive(Template)]
-#[template(path = "sessions.html")]
-struct SessionsTemplate<'a> {
-    loaded: bool,
-    summary: String,
-    active: Vec<SessionView<'a>>,
-    idle: Vec<IdleView<'a>>,
-}
-
-#[derive(Template)]
-#[template(path = "others.html")]
-struct OthersTemplate<'a> {
-    loaded: bool,
-    shown: Vec<MrView<'a>>,
-    more: Vec<MrView<'a>>,
-}
-
-#[derive(Template)]
-#[template(path = "todos.html")]
-struct TodosTemplate<'a> {
-    loaded: bool,
-    summary: String,
-    shown: Vec<TodoView<'a>>,
-    more: Vec<TodoView<'a>>,
+#[template(path = "column.html")]
+struct ColumnTemplate<'a> {
+    id: &'static str,
+    title: &'static str,
+    empty: &'static str,
+    count: usize,
+    shown: Vec<CardView<'a>>,
+    more: Vec<CardView<'a>>,
 }
 
 #[derive(Template)]
@@ -337,11 +339,46 @@ fn html(template: impl Template) -> String {
 }
 
 pub fn render(snapshot: Option<&Snapshot>, waiting: &[Waiting], now: u64) -> Sections {
+    let board = board::board(snapshot, waiting);
+    let loaded = |text: &'static str| {
+        if snapshot.is_some() {
+            text
+        } else {
+            "no data yet"
+        }
+    };
+    let column = |id, title, empty, cards: &[Card], limit| {
+        column_section(id, title, empty, cards, limit, now)
+    };
     Sections {
-        waiting: waiting_section(snapshot, waiting),
-        sessions: sessions_section(snapshot),
-        others: others_section(snapshot),
-        todos: todos_section(snapshot),
+        waiting: column(
+            "waiting",
+            "Waiting on you",
+            "nothing needs you",
+            &board.waiting,
+            usize::MAX,
+        ),
+        working: column(
+            "working",
+            "Working",
+            loaded("nothing running"),
+            &board.working,
+            usize::MAX,
+        ),
+        backlog: column(
+            "backlog",
+            "Backlog",
+            loaded("backlog is empty"),
+            &board.backlog,
+            SHOWN_BACKLOG,
+        ),
+        done: column(
+            "done",
+            "Done today",
+            loaded("nothing done yet"),
+            &board.done,
+            usize::MAX,
+        ),
         usage: usage_section(snapshot, now),
         status: status_section(snapshot, now),
     }
@@ -381,34 +418,137 @@ pub fn frame(name: &str, html: &str) -> String {
     frame
 }
 
-fn waiting_section(snapshot: Option<&Snapshot>, waiting: &[Waiting]) -> String {
-    let questions = waiting
-        .iter()
-        .filter_map(|w| {
-            let texts = w.questions.as_deref()?;
-            Some(QuestionView { waiting: w, texts })
-        })
-        .collect();
-    let plans = waiting.iter().filter(|w| w.questions.is_none()).collect();
-    let (failing, ready) = snapshot.map(act_mrs).unwrap_or_default();
-    let (draft_requests, requests) = snapshot
-        .map(|s| {
-            let (drafts, requests): (Vec<_>, Vec<_>) =
-                s.review_requests.iter().partition(|r| r.draft);
-            (
-                drafts.into_iter().map(request_view).collect(),
-                requests.into_iter().map(request_view).collect(),
-            )
-        })
-        .unwrap_or_default();
-    html(WaitingTemplate {
-        questions,
-        plans,
-        failing,
-        ready,
-        requests,
-        draft_requests,
+fn column_section(
+    id: &'static str,
+    title: &'static str,
+    empty: &'static str,
+    cards: &[Card],
+    limit: usize,
+    now: u64,
+) -> String {
+    let views = cards.iter().map(|card| card_view(card, now)).collect();
+    let (shown, more) = split_rest(views, limit);
+    html(ColumnTemplate {
+        id,
+        title,
+        empty,
+        count: cards.len(),
+        shown,
+        more,
     })
+}
+
+fn card_view<'a>(card: &'a Card, now: u64) -> CardView<'a> {
+    CardView {
+        id: &card.id,
+        dim: card.idle,
+        whys: card.why.iter().map(|why| why.label()).collect(),
+        head: head(card),
+        members: card
+            .members
+            .iter()
+            .map(|member| member_view(member, now))
+            .collect(),
+        mrs: card.mrs().into_iter().map(mr_view).collect(),
+        merged: card
+            .members
+            .iter()
+            .flat_map(|member| member.session.merged_mrs.iter())
+            .filter_map(|url| link(url))
+            .collect(),
+        plans: card.plans.clone(),
+        asked: card
+            .asked
+            .iter()
+            .map(|asked| AskedView {
+                waiting: asked.waiting,
+                question: asked.question,
+                id: asked.question.id(),
+            })
+            .collect(),
+    }
+}
+
+fn plain_head(title: &str) -> Head<'_> {
+    Head {
+        href: None,
+        label: None,
+        title,
+        meta: None,
+        pills: vec![],
+    }
+}
+
+fn review_session_pill(session: &Session) -> Pill {
+    match (session.status.as_deref(), session.running) {
+        (Some("done"), _) => pill("ok", "drafts ready"),
+        (Some("died"), _) => pill("bad", "died"),
+        (_, false) => pill("neutral", "not running"),
+        (status, true) => session_status(status),
+    }
+}
+
+fn head<'a>(card: &Card<'a>) -> Head<'a> {
+    match card.subject {
+        Subject::Todo(todo) => Head {
+            meta: todo.due.as_deref().map(|due| format!("due {due}")),
+            pills: (todo.status == "doing")
+                .then(|| pill("info", "doing"))
+                .into_iter()
+                .collect(),
+            ..plain_head(&todo.text)
+        },
+        Subject::Session(session) => plain_head(
+            session
+                .title
+                .as_deref()
+                .filter(|title| !title.is_empty())
+                .unwrap_or(&session.name),
+        ),
+        Subject::Mr(mr) => Head {
+            href: link(&mr.url),
+            label: Some(&mr.reference),
+            ..plain_head(&mr.title)
+        },
+        Subject::Request(request) => Head {
+            href: link(&request.url),
+            label: Some(&request.reference),
+            meta: Some(format!("by {}", request.author)),
+            pills: request
+                .draft
+                .then(|| pill("neutral", "draft"))
+                .into_iter()
+                .chain(
+                    request
+                        .session
+                        .as_ref()
+                        .filter(|_| card.members.is_empty())
+                        .map(review_session_pill),
+                )
+                .collect(),
+            ..plain_head(&request.title)
+        },
+        Subject::Orphan(owner) => plain_head(owner),
+    }
+}
+
+fn member_view<'a>(member: &board::Member<'a>, now: u64) -> MemberView<'a> {
+    let session = member.session;
+    let status = session.status.as_deref();
+    MemberView {
+        name: &session.name,
+        status: if member.done {
+            pill("ok", "done")
+        } else {
+            session_status(status)
+        },
+        stopped: !member.done && !session.running && status == Some("busy"),
+        worker: member.worker,
+        since: session
+            .status_at
+            .filter(|_| !member.done)
+            .map(|at| format!("for {}", span((now as f64 - at).max(0.0) as u64))),
+    }
 }
 
 fn link(url: &str) -> Option<&str> {
@@ -432,7 +572,7 @@ fn problems(mr: &Mr) -> Vec<Pill> {
     let status = &mr.status;
     let mut pills = vec![];
     match status.pipeline.as_str() {
-        "" | "none" | "success" => {}
+        _ if status.has_passing_pipeline() => {}
         "failed" => pills.push(pill("bad", "pipeline failed")),
         p @ ("pending" | "running") => pills.push(pill("warn", format!("pipeline {p}"))),
         p => pills.push(pill("neutral", format!("pipeline {p}"))),
@@ -462,61 +602,12 @@ fn problems(mr: &Mr) -> Vec<Pill> {
     pills
 }
 
-fn is_ready(mr: &Mr) -> bool {
-    problems(mr).is_empty()
-}
-
-fn mr_rank(mr: &Mr) -> u8 {
-    match (mr.status.pipeline == "failed", is_ready(mr)) {
-        (true, _) => 0,
-        (false, false) => 1,
-        (false, true) => 2,
-    }
-}
-
-fn act_mrs(snapshot: &Snapshot) -> (Vec<MrView<'_>>, Vec<MrView<'_>>) {
-    let owned = snapshot
-        .sessions
-        .iter()
-        .flat_map(|s| s.mrs.iter().map(move |mr| (mr, Some(s.name.as_str()))));
-    let unowned = snapshot.unowned_mrs.iter().map(|mr| (mr, None));
-    let (mut failing, mut ready) = (vec![], vec![]);
-    for (mr, owner) in owned.chain(unowned) {
-        if mr.status.pipeline == "failed" && mr.is_actionable() {
-            failing.push(MrView {
-                owner,
-                ..mr_view(mr)
-            });
-        } else if is_ready(mr) {
-            ready.push(MrView {
-                owner,
-                ..mr_view(mr)
-            });
-        }
-    }
-    (failing, ready)
-}
-
-fn request_view(request: &ReviewRequest) -> RequestView<'_> {
-    RequestView {
-        href: link(&request.url),
-        label: &request.reference,
-        title: &request.title,
-        author: &request.author,
-        session: request
-            .session
-            .as_ref()
-            .filter(|s| !s.name.is_empty())
-            .map(|s| (s.name.as_str(), review_session_pill(s))),
-    }
-}
-
-fn review_session_pill(session: &Session) -> Pill {
-    match session.status.as_deref() {
-        Some("done") => pill("ok", "drafts ready"),
-        Some("died") => pill("bad", "died"),
-        _ if !session.running => pill("neutral", "not running"),
-        status => session_status(status),
+fn pipeline_dot(pipeline: &str) -> &'static str {
+    match pipeline {
+        "success" => "ok",
+        "failed" => "bad",
+        "pending" | "running" => "warn",
+        _ => "neutral",
     }
 }
 
@@ -529,8 +620,9 @@ fn mr_view(mr: &Mr) -> MrView<'_> {
         href: link(&mr.url),
         label: &mr.reference,
         title: &mr.title,
+        pipeline: &mr.status.pipeline,
+        dot: pipeline_dot(&mr.status.pipeline),
         pills,
-        owner: None,
     }
 }
 
@@ -543,112 +635,6 @@ fn session_status(status: Option<&str>) -> Pill {
         Some(other) => pill("neutral", other),
         None => pill("neutral", "no status"),
     }
-}
-
-fn session_view<'a>(session: &'a Session, mate: Option<&str>) -> SessionView<'a> {
-    let status = session.status.as_deref();
-    SessionView {
-        name: &session.name,
-        kind: Some(session.kind.as_str()).filter(|k| !k.is_empty() && *k != "task"),
-        title: session.title.as_deref().filter(|t| !t.is_empty()),
-        status: session_status(status),
-        stopped: !session.running && status == Some("busy"),
-        reports_to: session.reports_to.as_deref().filter(|p| Some(*p) != mate),
-        mrs: session.mrs.iter().map(mr_view).collect(),
-    }
-}
-
-fn is_active(session: &Session) -> bool {
-    session.running
-        || !session.mrs.is_empty()
-        || matches!(session.status.as_deref(), Some("busy" | "waiting" | "died"))
-}
-
-fn session_rank(session: &Session) -> u8 {
-    match session.status.as_deref() {
-        Some("died") => 0,
-        Some("waiting") => 1,
-        Some("busy") => 2,
-        _ => 3,
-    }
-}
-
-fn session_summary(sessions: &[Session]) -> String {
-    let mut parts = vec![sessions.len().to_string()];
-    for status in ["busy", "waiting", "died"] {
-        let n = sessions
-            .iter()
-            .filter(|s| s.status.as_deref() == Some(status))
-            .count();
-        if n > 0 {
-            parts.push(format!("{n} {status}"));
-        }
-    }
-    parts.join(" · ")
-}
-
-fn sessions_section(snapshot: Option<&Snapshot>) -> String {
-    let sessions = snapshot.map(|s| s.sessions.as_slice()).unwrap_or_default();
-    let mate = sessions
-        .iter()
-        .find(|s| s.kind == "mate")
-        .map(|s| s.name.as_str());
-    let (mut active, idle): (Vec<&Session>, Vec<&Session>) =
-        sessions.iter().partition(|s| is_active(s));
-    active.sort_by_key(|s| session_rank(s));
-    html(SessionsTemplate {
-        loaded: snapshot.is_some(),
-        summary: session_summary(sessions),
-        active: active.into_iter().map(|s| session_view(s, mate)).collect(),
-        idle: idle
-            .into_iter()
-            .map(|s| IdleView {
-                name: &s.name,
-                title: s.title.as_deref().filter(|t| !t.is_empty()),
-            })
-            .collect(),
-    })
-}
-
-fn others_section(snapshot: Option<&Snapshot>) -> String {
-    let mut unowned: Vec<&Mr> = snapshot
-        .map(|s| s.unowned_mrs.iter().collect())
-        .unwrap_or_default();
-    unowned.sort_by_key(|mr| mr_rank(mr));
-    let views = unowned.into_iter().map(mr_view).collect();
-    let (shown, more) = split_rest(views, SHOWN_MRS);
-    html(OthersTemplate {
-        loaded: snapshot.is_some(),
-        shown,
-        more,
-    })
-}
-
-fn todos_section(snapshot: Option<&Snapshot>) -> String {
-    let mut todos: Vec<&Todo> = snapshot
-        .map(|s| s.todos.iter().collect())
-        .unwrap_or_default();
-    todos.sort_by_key(|t| t.status != "doing");
-    let doing = todos.iter().filter(|t| t.status == "doing").count();
-    let summary = match doing {
-        0 => todos.len().to_string(),
-        n => format!("{} · {n} doing", todos.len()),
-    };
-    let views = todos
-        .into_iter()
-        .map(|t| TodoView {
-            doing: t.status == "doing",
-            text: &t.text,
-            due: t.due.as_deref(),
-        })
-        .collect();
-    let (shown, more) = split_rest(views, SHOWN_TODOS);
-    html(TodosTemplate {
-        loaded: snapshot.is_some(),
-        summary,
-        shown,
-        more,
-    })
 }
 
 fn span(secs: u64) -> String {

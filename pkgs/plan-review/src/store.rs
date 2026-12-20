@@ -128,7 +128,6 @@ impl Store {
         self.snapshot_locked(session, path, title, html)
     }
 
-    /// The caller holds `lock()`.
     pub fn snapshot_locked(
         &self,
         session: &str,

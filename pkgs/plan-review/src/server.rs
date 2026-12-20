@@ -419,8 +419,7 @@ fn waiting(store: &Store) -> Vec<Waiting> {
                 .map_err(|e| eprintln!("plan-review: warning: {e}"))
                 .ok()
                 .filter(|questions| !questions.is_empty())?;
-            let texts = questions.into_iter().map(|q| q.question).collect();
-            Some(Waiting::new(id, meta, Some(texts)))
+            Some(Waiting::new(id, meta, Some(questions)))
         })
         .collect()
 }
@@ -661,7 +660,6 @@ fn stream(store: &Store, review: &str, mut out: impl Write) -> io::Result<()> {
     let mut failing = false;
     let mut generation = store.generation();
     loop {
-        // tiny_http cannot close the socket from into_writer, so ending the stream would leave the client hanging
         match ask::events_payload(store, review) {
             Some((revision, data)) => {
                 failing = false;
