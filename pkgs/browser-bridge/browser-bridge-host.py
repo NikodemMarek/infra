@@ -3,7 +3,10 @@ import re
 import struct
 import subprocess
 import sys
+import urllib.request
 
+DASHBOARD = "http://127.0.0.1:4388"
+DASHBOARD_API = f"{DASHBOARD}/api/dashboard"
 SEGMENT = r"[A-Za-z0-9._~-]+"
 URL = re.compile(
     rf"(https://{SEGMENT}(?:/{SEGMENT})+/-/merge_requests/[0-9]+"
@@ -33,11 +36,20 @@ def reply(message):
     sys.stdout.buffer.flush()
 
 
-def review(message):
+def mr_url(message):
     url = message.get("url")
     match = URL.fullmatch(url) if isinstance(url, str) else None
-    if not match:
-        return {"error": f"not an MR/PR URL: {url}"}
+    return match.group(1) if match else None
+
+
+def not_mr_url(message):
+    return {"error": f"not an MR/PR URL: {message.get('url')}"}
+
+
+def review(message):
+    url = mr_url(message)
+    if not url:
+        return not_mr_url(message)
     try:
         subprocess.Popen(
             [
@@ -51,7 +63,7 @@ def review(message):
                 "-c",
                 SCRIPT,
                 "sh",
-                match.group(1),
+                url,
             ],
             start_new_session=True,
             stdin=subprocess.DEVNULL,
@@ -63,7 +75,69 @@ def review(message):
     return {"ok": True}
 
 
-ACTIONS = {"review": review}
+def fetch_dashboard():
+    with urllib.request.urlopen(DASHBOARD_API, timeout=2) as response:
+        return json.load(response)
+
+
+def entries(snapshot, key):
+    values = snapshot.get(key) if isinstance(snapshot, dict) else None
+    if not isinstance(values, list):
+        return []
+    return [value for value in values if isinstance(value, dict)]
+
+
+def same_url(candidate, url):
+    return (
+        isinstance(candidate, str)
+        and candidate.rstrip("/").casefold() == url.casefold()
+    )
+
+
+def works_on(session, url):
+    mrs = session.get("mrs")
+    return isinstance(mrs, list) and any(
+        isinstance(mr, dict) and same_url(mr.get("url"), url) for mr in mrs
+    )
+
+
+def sessions_on(snapshot, url):
+    own = [s for s in entries(snapshot, "sessions") if works_on(s, url)]
+    reviewing = [
+        request["session"]
+        for request in entries(snapshot, "review_requests")
+        if same_url(request.get("url"), url)
+        and isinstance(request.get("session"), dict)
+    ]
+    named = {}
+    for session in own + reviewing:
+        if isinstance(session.get("name"), str):
+            named.setdefault(session["name"], session)
+    return list(named.values())
+
+
+def session_entry(session):
+    name = session["name"]
+    return {
+        "name": name,
+        "status": session.get("status"),
+        "title": session.get("title"),
+        "dashboard": f"{DASHBOARD}/#session-{name}",
+    }
+
+
+def status(message):
+    url = mr_url(message)
+    if not url:
+        return not_mr_url(message)
+    try:
+        sessions = sessions_on(fetch_dashboard(), url)
+        return {"sessions": [session_entry(s) for s in sessions]}
+    except (OSError, ValueError) as e:
+        return {"error": f"cannot read jw dashboard: {e}"}
+
+
+ACTIONS = {"review": review, "status": status}
 
 
 def main():

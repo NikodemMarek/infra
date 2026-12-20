@@ -7,7 +7,7 @@
 in
   stdenvNoCC.mkDerivation {
     pname = "browser-bridge";
-    version = "1.0";
+    version = "1.1";
     src = ./extension;
     nativeBuildInputs = [zip];
     dontConfigure = true;
