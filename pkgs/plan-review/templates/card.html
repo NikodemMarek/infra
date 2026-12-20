@@ -9,7 +9,7 @@
 {% if !card.members.is_empty() %}
 <ul class="rows members">
 {% for m in card.members %}
-<li class="line{% if m.worker %} worker{% endif %}"><span class="name">{{ m.name }}</span><span class="pill {{ m.status.class }}">{{ m.status.text }}</span>{% if m.stopped %}<span class="pill neutral">stopped</span>{% endif %}{% if let Some(since) = m.since %}<span class="meta nowrap">{{ since }}</span>{% endif %}</li>
+<li{% if let Some(anchor) = m.anchor %} id="{{ anchor }}"{% endif %} class="line{% if m.worker %} worker{% endif %}"><span class="name">{{ m.name }}</span><span class="pill {{ m.status.class }}">{{ m.status.text }}</span>{% if m.stopped %}<span class="pill neutral">stopped</span>{% endif %}{% if let Some(since) = m.since %}<span class="meta nowrap">{{ since }}</span>{% endif %}</li>
 {% endfor %}
 </ul>
 {% endif %}

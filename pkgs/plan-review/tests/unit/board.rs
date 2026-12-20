@@ -167,6 +167,58 @@ fn in_backlog(board: &Board, id: &str) -> bool {
     board.backlog.iter().any(|c| c.id == id)
 }
 
+fn rendered(parts: Value) -> String {
+    let sections = crate::dashboard::render(Some(&snapshot(parts)), &[], 0);
+    [
+        sections.waiting,
+        sections.working,
+        sections.backlog,
+        sections.done,
+    ]
+    .concat()
+}
+
+fn anchors(html: &str, name: &str) -> usize {
+    html.matches(&format!("id=\"session-{name}\"")).count()
+}
+
+#[test]
+fn worker_member_row_carries_its_session_anchor() {
+    let html = rendered(json!({"sessions": [
+        busy("s-root"),
+        reporting(busy("s-worker"), "s-root"),
+    ]}));
+    assert_eq!(anchors(&html, "s-worker"), 1);
+    assert_eq!(anchors(&html, "s-root"), 1);
+}
+
+#[test]
+fn root_of_a_todo_card_carries_its_session_anchor() {
+    let html = rendered(json!({
+        "todos": [todo("write docs", "doing")],
+        "sessions": [tasked(busy("s-root"), "write docs")],
+    }));
+    assert_eq!(anchors(&html, "s-root"), 1);
+    assert!(html.contains(&format!("id=\"todo-{}\"", short_hash("write docs"))));
+}
+
+#[test]
+fn root_of_a_request_card_carries_its_session_anchor() {
+    let url = "https://x.example.com/g/o/-/merge_requests/4";
+    let html = rendered(json!({
+        "review_requests": [request(url, false, busy("s-root"))],
+        "sessions": [busy("s-root")],
+    }));
+    assert_eq!(anchors(&html, "s-root"), 1);
+    assert!(html.contains(&format!("id=\"request-{}\"", short_hash(url))));
+}
+
+#[test]
+fn subject_session_of_a_session_card_has_its_anchor_once() {
+    let html = rendered(json!({"sessions": [busy("s-solo")]}));
+    assert_eq!(anchors(&html, "s-solo"), 1);
+}
+
 #[test]
 fn short_hash_is_eight_hex_digits_of_fnv_1a() {
     assert_eq!(short_hash(""), "cbf29ce4");
