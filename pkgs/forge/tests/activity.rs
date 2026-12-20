@@ -1,6 +1,6 @@
 mod common;
 
-use common::Env;
+use common::{gl_jobs, gl_mr, gl_pipeline, Env};
 use serde_json::{json, Value};
 
 const GL_URL: &str = "https://gitlab.example.com/g/p/-/merge_requests/7";
@@ -40,14 +40,6 @@ fn calls(e: &Env) -> Vec<(String, String, bool)> {
 
 fn call(method: &str, path: &str, paginate: bool) -> (String, String, bool) {
     (method.to_string(), path.to_string(), paginate)
-}
-
-fn gl_mr(pipeline: Value) -> Value {
-    json!({"iid": 7, "state": "opened", "sha": "mrsha1", "web_url": GL_URL, "head_pipeline": pipeline})
-}
-
-fn gl_pipeline(status: &str) -> Value {
-    json!({"id": 55, "sha": "plsha1", "status": status, "web_url": "https://gitlab.example.com/g/p/-/pipelines/55"})
 }
 
 fn gl_checks(pipeline: Value) -> (Env, Value) {
@@ -124,14 +116,7 @@ fn gitlab_checks_other_statuses_are_pending() {
 fn gitlab_checks_failed_lists_jobs_with_exact_request() {
     let mut e = gl();
     e.route(&get(GL_MR), gl_mr(gl_pipeline("failed")));
-    e.route(
-        &get(GL_JOBS),
-        json!([
-            {"id": 101, "name": "lint", "web_url": "https://gitlab.example.com/j/1", "allow_failure": false},
-            {"id": 102, "name": "flaky", "web_url": "https://gitlab.example.com/j/2", "allow_failure": true},
-            {"id": 103, "name": "test", "web_url": "https://gitlab.example.com/j/3", "allow_failure": false}
-        ]),
-    );
+    e.route(&get(GL_JOBS), gl_jobs());
     let v = e.forge(&["pr", "checks", GL_URL]).json();
     assert_eq!(
         v,
@@ -194,6 +179,7 @@ fn gh_checks(runs: Value) -> (Env, Value) {
         &get(&gh_checks_path()),
         json!({"total_count": runs.as_array().unwrap().len(), "check_runs": runs}),
     );
+    e.route_no_workflow_runs(SHA);
     let v = e.forge(&["pr", "checks", GH_URL]).json();
     (e, v)
 }
@@ -224,13 +210,43 @@ fn github_checks_no_runs_is_none_with_sha_and_url() {
         v,
         json!({"sha": SHA, "state": "none", "url": format!("{GH_URL}/checks"), "failed": []})
     );
-    assert_eq!(
-        calls(&e),
-        vec![
-            call("GET", GH_PULL, false),
-            call("GET", &gh_checks_path(), false)
-        ]
-    );
+    let got = calls(&e);
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(got[0], call("GET", GH_PULL, false));
+    assert!(got.contains(&call("GET", &gh_checks_path(), false)));
+    assert!(got.contains(&call("GET", &common::gh_workflow_runs_path(SHA), false)));
+}
+
+#[test]
+fn github_checks_workflow_run_states_combine_with_check_runs() {
+    let wf = |status: &str, conclusion: Value| {
+        json!({"id": 700, "name": "ci", "status": status, "conclusion": conclusion,
+               "html_url": "https://github.com/o/r/actions/runs/700"})
+    };
+    let cases = [
+        (vec![wf("in_progress", Value::Null)], "pending"),
+        (vec![wf("completed", json!("cancelled"))], "canceled"),
+        (vec![wf("completed", json!("startup_failure"))], "failed"),
+        (
+            vec![
+                wf("in_progress", Value::Null),
+                wf("completed", json!("failure")),
+            ],
+            "failed",
+        ),
+    ];
+    for (workflow_runs, state) in cases {
+        let mut e = gh();
+        e.route(&get(GH_PULL), gh_pull(json!(SHA)));
+        e.route(
+            &get(&gh_checks_path()),
+            json!({"total_count": 1, "check_runs": [run("a", "completed", json!("success"))]}),
+        );
+        e.route_workflow_runs(SHA, workflow_runs);
+        let v = e.forge(&["pr", "checks", GH_URL]).json();
+        assert_eq!(v["state"], state);
+        assert_eq!(v["failed"], json!([]), "{state}");
+    }
 }
 
 #[test]
@@ -276,6 +292,34 @@ fn github_checks_failed_wins_over_pending() {
 }
 
 #[test]
+fn github_checks_cancelled_state_is_canceled() {
+    let (_, v) = gh_checks(json!([
+        run("a", "completed", json!("success")),
+        run("b", "completed", json!("cancelled"))
+    ]));
+    assert_eq!(v["state"], "canceled");
+    assert_eq!(v["failed"], json!([]));
+}
+
+#[test]
+fn github_checks_failed_wins_over_canceled() {
+    let (_, v) = gh_checks(json!([
+        run("a", "completed", json!("failure")),
+        run("b", "completed", json!("cancelled"))
+    ]));
+    assert_eq!(v["state"], "failed");
+}
+
+#[test]
+fn github_checks_pending_wins_over_canceled() {
+    let (_, v) = gh_checks(json!([
+        run("a", "in_progress", Value::Null),
+        run("b", "completed", json!("cancelled"))
+    ]));
+    assert_eq!(v["state"], "pending");
+}
+
+#[test]
 fn github_checks_incomplete_is_pending() {
     for status in ["queued", "in_progress", "waiting", "pending"] {
         let (_, v) = gh_checks(json!([
@@ -285,16 +329,6 @@ fn github_checks_incomplete_is_pending() {
         assert_eq!(v["state"], "pending", "{status}");
         assert_eq!(v["failed"], json!([]));
     }
-}
-
-#[test]
-fn github_checks_never_canceled() {
-    let (_, v) = gh_checks(json!([
-        run("a", "completed", json!("cancelled")),
-        run("b", "completed", json!("success"))
-    ]));
-    assert_eq!(v["state"], "success");
-    assert_eq!(v["failed"], json!([]));
 }
 
 #[test]
@@ -311,6 +345,7 @@ fn github_checks_check_runs_error_fails() {
     let mut e = gh();
     e.route(&get(GH_PULL), gh_pull(json!(SHA)));
     e.route_error(&get(&gh_checks_path()), "HTTP 500");
+    e.route_no_workflow_runs(SHA);
     e.forge(&["pr", "checks", GH_URL]).fails();
 }
 

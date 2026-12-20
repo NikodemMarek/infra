@@ -86,6 +86,8 @@
     "Bash(forge pr list:*)"
     "Bash(forge pr view:*)"
     "Bash(forge pr checks:*)"
+    "Bash(forge pr wait:*)"
+    "Bash(forge run wait:*)"
     "Bash(forge pr comments:*)"
     "Bash(forge pr drafts:*)"
     "Bash(forge pr review:*)"
