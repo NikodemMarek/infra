@@ -244,6 +244,61 @@ fn edit_dash_leading_values_are_sent_verbatim() {
     );
 }
 
+const FILE_BODY: &str = "- item \"one\"\n\n--flag 'two'\n";
+
+#[test]
+fn edit_body_file_is_sent_as_body() {
+    let mut e = gh_env();
+    e.route(GH_PATCH, gh_raw());
+    let f = e.dir.join("body.md");
+    fs::write(&f, FILE_BODY).unwrap();
+    e.forge(&["pr", "edit", GH_URL, "--body-file", f.to_str().unwrap()])
+        .json();
+    assert_eq!(body(&writes(&e)[0]), json!({"body": FILE_BODY}));
+
+    let mut e = gl_env();
+    e.route(GL_PUT, gl_raw());
+    let f = e.dir.join("body.md");
+    fs::write(&f, FILE_BODY).unwrap();
+    e.forge(&["pr", "edit", GL_URL, "--body-file", f.to_str().unwrap()])
+        .json();
+    assert_eq!(body(&writes(&e)[0]), json!({"description": FILE_BODY}));
+}
+
+#[test]
+fn edit_body_with_body_file_is_a_usage_error() {
+    let e = gh_env();
+    let f = e.dir.join("body.md");
+    fs::write(&f, FILE_BODY).unwrap();
+    e.forge(&[
+        "pr",
+        "edit",
+        GH_URL,
+        "--body",
+        "x",
+        "--body-file",
+        f.to_str().unwrap(),
+    ])
+    .usage_error();
+    assert!(e.api_calls().is_empty());
+}
+
+#[test]
+fn edit_missing_body_file_fails_without_api_call() {
+    let e = gh_env();
+    let missing = e.dir.join("nope.md");
+    let out = e.forge(&[
+        "pr",
+        "edit",
+        GH_URL,
+        "--body-file",
+        missing.to_str().unwrap(),
+    ]);
+    out.fails();
+    assert!(out.stderr.contains("nope.md"), "{}", out.stderr);
+    assert!(e.api_calls().is_empty());
+}
+
 #[test]
 fn create_large_body_is_sent_intact() {
     let big = "0123456789abcdef".repeat(120 * 1024 / 16);

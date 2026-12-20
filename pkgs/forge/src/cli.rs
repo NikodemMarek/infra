@@ -163,6 +163,9 @@ pub enum PrCommand {
         base: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         body: Option<String>,
+        #[arg(help = "Read the body from this file instead of --body")]
+        #[arg(long, value_name = "PATH", conflicts_with = "body")]
+        body_file: Option<PathBuf>,
     },
     #[command(about = "Close a merge/pull request (number or URL)")]
     Close { pr: String },
