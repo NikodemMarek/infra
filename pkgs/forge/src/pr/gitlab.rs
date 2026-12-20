@@ -134,14 +134,46 @@ fn pipeline_state(status: &str) -> &'static str {
 
 pub fn checks(api: &Api, project: &str, number: u64) -> Result<Checks> {
     let mr: MrPipeline = api.get(&view_path(project, number))?;
-    let Some(pipeline) = mr.head_pipeline else {
-        return Ok(Checks {
-            sha: mr.sha.filter(|s| !s.is_empty()),
-            state: "none".into(),
-            url: None,
-            failed: Vec::new(),
-        });
-    };
+    match mr.head_pipeline {
+        Some(pipeline) => pipeline_checks(api, project, pipeline),
+        None => Ok(no_checks(mr.sha)),
+    }
+}
+
+fn no_checks(sha: Option<String>) -> Checks {
+    Checks {
+        sha: sha.filter(|s| !s.is_empty()),
+        state: "none".into(),
+        url: None,
+        failed: Vec::new(),
+    }
+}
+
+pub fn pipeline_checks_by_id(api: &Api, project: &str, id: u64) -> Result<Checks> {
+    let pipeline: HeadPipeline = api.get(&format!("projects/{}/pipelines/{id}", quote(project)))?;
+    pipeline_checks(api, project, pipeline)
+}
+
+pub fn default_branch(api: &Api, project: &str) -> Result<String> {
+    let info: Project = api.get(&format!("projects/{}", quote(project)))?;
+    info.default_branch
+        .ok_or_else(|| format!("project {project} has no default branch"))
+}
+
+pub fn commit_checks(api: &Api, project: &str, sha: &str, branch: &str) -> Result<Checks> {
+    let pipelines: Vec<HeadPipeline> = api.get(&format!(
+        "projects/{}/pipelines?sha={}&ref={}&order_by=id&sort=desc&per_page=1",
+        quote(project),
+        quote(sha),
+        quote(branch)
+    ))?;
+    match pipelines.into_iter().next() {
+        Some(pipeline) => pipeline_checks(api, project, pipeline),
+        None => Ok(no_checks(Some(sha.to_string()))),
+    }
+}
+
+fn pipeline_checks(api: &Api, project: &str, pipeline: HeadPipeline) -> Result<Checks> {
     let state = pipeline_state(&pipeline.status);
     let failed = if state == "failed" {
         let path = format!(

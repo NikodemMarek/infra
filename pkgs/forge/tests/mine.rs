@@ -340,6 +340,7 @@ fn github_maps_item() {
             {"id": 1, "name": "build", "status": "completed", "conclusion": "failure",
              "html_url": "https://github.com/o/r/runs/build"}]}),
     );
+    e.route_no_workflow_runs(SHA);
     assert_eq!(
         mine(&e, &["github.com"]),
         json!([{
@@ -419,6 +420,7 @@ fn github_pipeline_variants() {
             &checks_path(SHA),
             json!({"total_count": runs.len(), "check_runs": runs}),
         );
+        e.route_no_workflow_runs(SHA);
         assert_eq!(mine(&e, &["github.com"])[0]["status"]["pipeline"], want);
     }
 }

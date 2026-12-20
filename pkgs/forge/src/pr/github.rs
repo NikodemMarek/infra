@@ -110,41 +110,138 @@ pub fn checks(api: &Api, project: &str, number: u64) -> Result<Checks> {
             failed: Vec::new(),
         });
     };
-    let runs = latest_runs(api, project, &sha)?;
+    commit_checks(api, project, &sha, format!("{}/checks", pull.html_url))
+}
+
+pub fn commit_checks(api: &Api, project: &str, sha: &str, url: String) -> Result<Checks> {
+    let runs = latest_runs(api, project, sha)?;
+    let workflows = workflow_runs(api, project, sha)?;
+    let conclusions: Vec<Option<Conclusion>> = runs
+        .iter()
+        .map(CheckRun::conclusion)
+        .chain(workflows.iter().map(WorkflowRun::conclusion))
+        .collect();
     Ok(Checks {
-        sha: Some(sha),
-        state: runs_state(&runs).into(),
-        url: Some(format!("{}/checks", pull.html_url)),
-        failed: runs
-            .into_iter()
-            .filter(is_failed)
-            .map(|r| FailedJob {
-                id: r.id,
-                name: r.name,
-                url: r.html_url,
-            })
-            .collect(),
+        sha: Some(sha.to_string()),
+        state: conclusions_state(&conclusions).into(),
+        url: Some(url),
+        failed: failed_jobs(runs),
     })
+}
+
+#[derive(Deserialize)]
+struct WorkflowRuns {
+    workflow_runs: Vec<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowRun {
+    status: String,
+    conclusion: Option<String>,
+    head_sha: Option<String>,
+    html_url: Option<String>,
+}
+
+impl WorkflowRun {
+    fn conclusion(&self) -> Option<Conclusion> {
+        conclusion(&self.status, self.conclusion.as_deref())
+    }
+}
+
+fn workflow_runs(api: &Api, project: &str, sha: &str) -> Result<Vec<WorkflowRun>> {
+    let runs: WorkflowRuns = api.get(&format!(
+        "repos/{project}/actions/runs?head_sha={}&per_page=100",
+        quote(sha)
+    ))?;
+    Ok(runs.workflow_runs)
+}
+
+#[derive(Deserialize)]
+struct WorkflowJobs {
+    jobs: Vec<CheckRun>,
+}
+
+pub fn run_checks(api: &Api, project: &str, id: u64) -> Result<Checks> {
+    let run_path = format!("repos/{project}/actions/runs/{id}");
+    let run: WorkflowRun = api.get(&run_path)?;
+    let state = run_state(&run);
+    let failed = if state == "failed" {
+        let jobs: WorkflowJobs = api.get(&format!("{run_path}/jobs?filter=latest&per_page=100"))?;
+        failed_jobs(jobs.jobs)
+    } else {
+        Vec::new()
+    };
+    Ok(Checks {
+        sha: run.head_sha.filter(|s| !s.is_empty()),
+        state: state.into(),
+        url: run.html_url,
+        failed,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Conclusion {
+    Passed,
+    Failed,
+    Canceled,
+}
+
+fn conclusion(status: &str, conclusion: Option<&str>) -> Option<Conclusion> {
+    (status == "completed").then_some(match conclusion {
+        Some("success" | "neutral" | "skipped") => Conclusion::Passed,
+        Some("cancelled") => Conclusion::Canceled,
+        _ => Conclusion::Failed,
+    })
+}
+
+impl CheckRun {
+    fn conclusion(&self) -> Option<Conclusion> {
+        conclusion(&self.status, self.conclusion.as_deref())
+    }
+}
+
+fn run_state(run: &WorkflowRun) -> &'static str {
+    match conclusion(&run.status, run.conclusion.as_deref()) {
+        None => "pending",
+        Some(Conclusion::Passed) => "success",
+        Some(Conclusion::Failed) => "failed",
+        Some(Conclusion::Canceled) => "canceled",
+    }
+}
+
+fn failed_jobs(runs: Vec<CheckRun>) -> Vec<FailedJob> {
+    runs.into_iter()
+        .filter(|r| r.conclusion() == Some(Conclusion::Failed))
+        .map(|r| FailedJob {
+            id: r.id,
+            name: r.name,
+            url: r.html_url,
+        })
+        .collect()
 }
 
 fn latest_runs(api: &Api, project: &str, sha: &str) -> Result<Vec<CheckRun>> {
     let runs: CheckRuns = api.get(&format!(
-        "repos/{project}/commits/{sha}/check-runs?filter=latest&per_page=100"
+        "repos/{project}/commits/{}/check-runs?filter=latest&per_page=100",
+        quote(sha)
     ))?;
     Ok(runs.check_runs)
 }
 
-fn is_failed(run: &CheckRun) -> bool {
-    matches!(run.conclusion.as_deref(), Some("failure" | "timed_out"))
+fn runs_state(runs: &[CheckRun]) -> &'static str {
+    let conclusions: Vec<Option<Conclusion>> = runs.iter().map(CheckRun::conclusion).collect();
+    conclusions_state(&conclusions)
 }
 
-fn runs_state(runs: &[CheckRun]) -> &'static str {
-    if runs.is_empty() {
+fn conclusions_state(conclusions: &[Option<Conclusion>]) -> &'static str {
+    if conclusions.is_empty() {
         "none"
-    } else if runs.iter().any(is_failed) {
+    } else if conclusions.contains(&Some(Conclusion::Failed)) {
         "failed"
-    } else if runs.iter().any(|r| r.status != "completed") {
+    } else if conclusions.contains(&None) {
         "pending"
+    } else if conclusions.contains(&Some(Conclusion::Canceled)) {
+        "canceled"
     } else {
         "success"
     }

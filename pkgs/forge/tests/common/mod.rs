@@ -5,7 +5,34 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
+
+pub const GL_MR_URL: &str = "https://gitlab.example.com/g/p/-/merge_requests/7";
+pub const GL_PIPELINE_URL: &str = "https://gitlab.example.com/g/p/-/pipelines/55";
+
+pub fn gl_mr(pipeline: Value) -> Value {
+    json!({"iid": 7, "state": "opened", "sha": "mrsha1", "web_url": GL_MR_URL, "head_pipeline": pipeline})
+}
+
+pub fn gl_pipeline(status: &str) -> Value {
+    json!({"id": 55, "sha": "plsha1", "status": status, "web_url": GL_PIPELINE_URL})
+}
+
+pub fn gl_jobs() -> Value {
+    json!([
+        {"id": 101, "name": "lint", "web_url": "https://gitlab.example.com/j/1", "allow_failure": false},
+        {"id": 102, "name": "flaky", "web_url": "https://gitlab.example.com/j/2", "allow_failure": true},
+        {"id": 103, "name": "test", "web_url": "https://gitlab.example.com/j/3", "allow_failure": false}
+    ])
+}
+
+pub fn gh_workflow_runs_path(sha: &str) -> String {
+    format!("repos/o/r/actions/runs?head_sha={sha}&per_page=100")
+}
+
+pub fn gh_workflow_runs(runs: Vec<Value>) -> Value {
+    json!({"total_count": runs.len(), "workflow_runs": runs})
+}
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -149,6 +176,17 @@ impl Env {
     pub fn route(&mut self, key: &str, response: Value) {
         self.routes.insert(key.to_string(), response);
         self.write_routes();
+    }
+
+    pub fn route_workflow_runs(&mut self, sha: &str, runs: Vec<Value>) {
+        self.route(
+            &format!("GET {}", gh_workflow_runs_path(sha)),
+            gh_workflow_runs(runs),
+        );
+    }
+
+    pub fn route_no_workflow_runs(&mut self, sha: &str) {
+        self.route_workflow_runs(sha, vec![]);
     }
 
     pub fn route_error(&mut self, key: &str, message: &str) {

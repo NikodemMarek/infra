@@ -14,15 +14,15 @@ pub struct Pr {
     number: u64,
     #[serde(rename = "ref")]
     reference: String,
-    url: String,
-    state: String,
+    pub(crate) url: String,
+    pub(crate) state: String,
     draft: bool,
     title: String,
     body: String,
     base: String,
     head: String,
-    head_sha: Option<String>,
-    landed: Vec<String>,
+    pub(crate) head_sha: Option<String>,
+    pub(crate) landed: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -35,16 +35,16 @@ pub struct PrView {
 
 #[derive(Serialize)]
 pub struct Checks {
-    sha: Option<String>,
-    state: String,
-    url: Option<String>,
-    failed: Vec<FailedJob>,
+    pub(crate) sha: Option<String>,
+    pub(crate) state: String,
+    pub(crate) url: Option<String>,
+    pub(crate) failed: Vec<FailedJob>,
 }
 
 #[derive(Serialize)]
 pub struct FailedJob {
     id: u64,
-    name: String,
+    pub(crate) name: String,
     url: Option<String>,
 }
 
@@ -138,11 +138,41 @@ pub fn requested(target: &Target) -> Result<Vec<Requested>> {
 }
 
 pub fn checks(target: &Target, number: u64) -> Result<Checks> {
-    let api = Api::connect(target)?;
+    checks_on(&Api::connect(target)?, target, number)
+}
+
+pub(crate) fn checks_on(api: &Api, target: &Target, number: u64) -> Result<Checks> {
     match target.kind {
-        Kind::GitLab => gitlab::checks(&api, &target.project, number),
-        Kind::GitHub => github::checks(&api, &target.project, number),
+        Kind::GitLab => gitlab::checks(api, &target.project, number),
+        Kind::GitHub => github::checks(api, &target.project, number),
     }
+}
+
+pub(crate) fn run_checks(api: &Api, target: &Target, id: u64) -> Result<Checks> {
+    match target.kind {
+        Kind::GitLab => gitlab::pipeline_checks_by_id(api, &target.project, id),
+        Kind::GitHub => github::run_checks(api, &target.project, id),
+    }
+}
+
+pub(crate) fn commit_poller<'a>(
+    api: &'a Api,
+    target: &'a Target,
+    sha: &'a str,
+) -> Result<Box<dyn Fn() -> Result<Checks> + 'a>> {
+    Ok(match target.kind {
+        Kind::GitLab => {
+            let branch = gitlab::default_branch(api, &target.project)?;
+            Box::new(move || gitlab::commit_checks(api, &target.project, sha, &branch))
+        }
+        Kind::GitHub => {
+            let url = format!(
+                "https://{}/{}/commit/{sha}/checks",
+                target.host, target.project
+            );
+            Box::new(move || github::commit_checks(api, &target.project, sha, url.clone()))
+        }
+    })
 }
 
 pub fn comments(target: &Target, number: u64) -> Result<Vec<Comment>> {
@@ -256,10 +286,10 @@ pub fn edit(
     base: Option<&str>,
     body: Option<&str>,
 ) -> Result<Pr> {
-    if title.is_none() && base.is_none() && body.is_none() {
-        return fetch(target, number);
-    }
     let api = Api::connect(target)?;
+    if title.is_none() && base.is_none() && body.is_none() {
+        return fetch(&api, target, number);
+    }
     let project = &target.project;
     Ok(match target.kind {
         Kind::GitLab => {
@@ -326,14 +356,13 @@ fn given(fields: &[(&str, Option<&str>)]) -> Value {
 
 pub fn view(target: &Target, number: u64) -> Result<PrView> {
     Ok(PrView {
-        pr: fetch(target, number)?,
+        pr: fetch(&Api::connect(target)?, target, number)?,
         host: target.host.clone(),
         project: target.project.clone(),
     })
 }
 
-fn fetch(target: &Target, number: u64) -> Result<Pr> {
-    let api = Api::connect(target)?;
+pub(crate) fn fetch(api: &Api, target: &Target, number: u64) -> Result<Pr> {
     let project = &target.project;
     Ok(match target.kind {
         Kind::GitLab => api
