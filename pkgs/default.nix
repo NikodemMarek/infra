@@ -17,6 +17,12 @@
   google-chrome = pkgs.callPackage ./google-chrome {inherit (prev) google-chrome;};
   heroic = pkgs.callPackage ./heroic {inherit (prev) heroic;};
   moonlight-qt = pkgs.callPackage ./moonlight-qt {inherit (prev) moonlight-qt;};
+  lmstudio = pkgs.callPackage ./lmstudio {inherit (prev) lmstudio;};
+  remmina = pkgs.callPackage ./remmina {inherit (prev) remmina;};
+  lutris = pkgs.callPackage ./lutris {inherit (prev) lutris;};
+  libreoffice = pkgs.callPackage ./libreoffice {inherit (prev) libreoffice;};
+  zathura = pkgs.callPackage ./zathura {inherit (prev) zathura;};
+  mpv = pkgs.callPackage ./mpv {inherit (prev) mpv;};
   prismlauncher = pkgs.callPackage ./prismlauncher {inherit (prev) prismlauncher;};
   glab = pkgs.callPackage ./glab {inherit (prev) glab;};
   gh = pkgs.callPackage ./gh {inherit (prev) gh;};

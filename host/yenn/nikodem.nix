@@ -62,7 +62,7 @@ in {
 
       pkgs.outlay
       pkgs.alacritty
-      pkgs.remmina
+      (pkgs.remmina.override {dataDir = "${generated}/remmina";})
       (pkgs.zen-browser.override {
         dataDir = "${generated}/zen";
         nativeMessagingHosts = [pkgs.browser-bridge];
@@ -84,12 +84,12 @@ in {
       pkgs.fd
       pkgs.bat
       pkgs.feh
-      pkgs.mpv
+      (pkgs.mpv.override {dataDir = "${generated}/mpv";})
       pkgs.tldr
       pkgs.ffmpeg
       pkgs.openssl
       pkgs.rnote
-      pkgs.zathura
+      (pkgs.zathura.override {dataDir = "${generated}/zathura";})
       pkgs.kooha
       pkgs.impala
       pkgs.bluetui
@@ -103,14 +103,14 @@ in {
       pkgs.neovim
       pkgs.vscode-extensions.vadimcn.vscode-lldb.adapter
       pkgs.opencode
-      pkgs.libreoffice
-      pkgs.lmstudio
+      (pkgs.libreoffice.override {dataDir = "${generated}/libreoffice";})
+      (pkgs.lmstudio.override {dataDir = "${generated}/lmstudio";})
 
       (pkgs.prismlauncher.override {dataDir = "${generated}/prismlauncher";})
       (pkgs.heroic.override {dataDir = "${generated}/heroic";})
       (pkgs.moonlight-qt.override {dataDir = "${generated}/moonlight-qt";})
       pkgs.steam
-      pkgs.lutris
+      (pkgs.lutris.override {dataDir = "${generated}/lutris";})
       pkgs.wine
       pkgs.winetricks
     ];
