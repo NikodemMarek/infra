@@ -22,9 +22,9 @@ Each source is a subprocess (or the usage file) and is only re-read when its tri
 
 | Part | Source | Trigger |
 |------|--------|---------|
-| `sessions` | `jw session list` | any write to `$KV.sessions.>` (jw's session records) |
+| `sessions`, `done_sessions` | `jw session list` | any write to `$KV.sessions.>` (jw's session records) |
 | `usage` | the usage file | change of its modification time (polled every 2 s) |
-| `todos` | `tm --json list --status open` | change of `TM_FILE`'s modification time (polled every 2 s) |
+| `todos`, `done_todos` | `tm --json list` | change of `TM_FILE`'s modification time (polled every 2 s) |
 | `unowned_mrs`, `review_requests` | `forge pr list --mine --host H` and `forge pr requested --host H`, per host | `events.forge.>`, a sweep every 3 min, and at start |
 
 Subscriptions are core NATS (no JetStream API). Triggers are debounced for 1 s; then the triggered sources are refreshed and the snapshot is posted. When NATS is unreachable the client logs and reconnects, while the forge sweep and the file polls keep running; a reconnect refreshes sessions and forge. The usage file is polled, not triggered by `events.usage.updated`, so a read never races the handler that writes it.
@@ -36,16 +36,21 @@ Subscriptions are core NATS (no JetStream API). Triggers are debounced for 1 s; 
   "generated_at": 1797339217,
   "usage": {"updated_at": 1797339217, "five_hour": {"used_pct": 60, "resets_at": 1797351600}, "limited": false},
   "sessions": [{"name": "s-1215-104657", "kind": "task", "status": "busy", "running": true, "mrs": []}],
+  "done_sessions": [],
   "unowned_mrs": [],
   "review_requests": [],
-  "todos": [{"line": 15, "status": "todo", "text": "...", "due": null}],
+  "todos": [{"line": 15, "status": "todo", "text": "...", "due": null, "tags": ["work"]}],
+  "done_todos": [],
   "errors": [{"source": "forge gitlab.example.com", "message": "..."}]
 }
 ```
 
-- Times are unix seconds. A session's `kind`, `title`, `status` and `reports_to` and the usage windows and `limited_until` are left out when unknown (the server also accepts `null`).
+- Times are unix seconds. A session's `kind`, `title`, `status`, `reports_to`, `task`, `status_at` and `merged_mrs` and the usage windows and `limited_until` are left out when unknown or empty (the server also accepts `null`).
 - `sessions` holds the session records whose `status` is not `done` and which have no `reaped` key, sorted by name. A session's `mrs` are the open MRs (from `forge pr list --mine`) whose `url` its record lists; URLs that are no longer open (merged, closed) are left out.
-- `unowned_mrs` are the open MRs no listed session names. MRs and review requests are passed through as `forge` printed them.
+- A session's `task`, `status_at` (unix seconds) and `merged_mrs` (URLs) come from its record. `running` is false for a reaped session.
+- `done_sessions` holds the sessions whose `status` is `done` with `status_at` since local midnight (reaped or not), sorted by name; older or undated done sessions are left out. Their open MRs count as owned.
+- `todos` are the `tm` items that are not done, in `tm` order, each with its `tags`. `done_todos` are the done items whose `done_on` is today's local date.
+- `unowned_mrs` are the open MRs no listed or done-today session names. MRs and review requests are passed through as `forge` printed them.
 - A review request carries a `session` (`name`, `status`, `running`) when a session record's `url` equals the request's `url`. The most recently active one (`status_at`, a missing one counts as newest, then the greatest name) wins; done and reaped sessions count, and `running` is false for a reaped one.
 - `usage` is the usage file as written by the `usage` event handler, `null` while it does not exist.
 - `errors` has one entry per failed source: `jw session list`, `tm`, `usage file`, `forge <host>`. A failed source keeps its last good value, so a part is stale rather than empty. The entry goes away when the source works again.

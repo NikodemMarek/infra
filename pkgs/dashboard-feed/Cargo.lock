@@ -324,6 +324,7 @@ dependencies = [
  "async-nats",
  "clap",
  "futures",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

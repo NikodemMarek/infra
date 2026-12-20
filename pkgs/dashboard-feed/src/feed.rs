@@ -9,7 +9,7 @@ use tokio::time::{interval, sleep};
 
 use crate::clients::{read_usage, Forge, Jw, Tm};
 use crate::snapshot::{
-    join, Input, ListedSession, Mr, Requested, Snapshot, SourceError, Todo, Usage,
+    join, Day, Input, ListedSession, Mr, Requested, Snapshot, SourceError, TmItem, Usage,
 };
 
 const DEBOUNCE: Duration = Duration::from_secs(1);
@@ -87,7 +87,7 @@ struct Feed {
     config: Config,
     http: ureq::Agent,
     sessions: Vec<ListedSession>,
-    todos: Vec<Todo>,
+    todos: Vec<TmItem>,
     usage: Option<Usage>,
     forge: BTreeMap<String, HostItems>,
     errors: BTreeMap<String, String>,
@@ -144,7 +144,7 @@ impl Feed {
             self.set_error("jw session list", error);
         }
         if pending.todos {
-            let error = keep(&mut self.todos, Tm.open_todos().await);
+            let error = keep(&mut self.todos, Tm.todos().await);
             self.set_error("tm", error);
         }
         if pending.usage {
@@ -182,8 +182,10 @@ impl Feed {
                 .iter()
                 .filter_map(|host| self.forge.get(host))
         };
+        let now = unix_now();
         join(
-            unix_now(),
+            now,
+            &Day::local(now),
             Input {
                 sessions: self.sessions.clone(),
                 mrs: items().flat_map(|i| i.mrs.iter().cloned()).collect(),
