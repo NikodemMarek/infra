@@ -1,6 +1,8 @@
 mod ask;
+mod board;
 mod client;
 mod dashboard;
+mod ids;
 mod notice;
 mod render;
 mod server;

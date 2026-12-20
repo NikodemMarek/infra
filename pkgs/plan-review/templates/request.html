@@ -1,5 +1,0 @@
-<li class="line">{% if let Some(href) = r.href %}<a class="ref" href="{{ href }}">{{ r.label }}</a>{% else %}<span class="ref">{{ r.label }}</span>{% endif %}
-<span class="trunc" title="{{ r.title }}">{{ r.title }}</span>
-<span class="meta nowrap">by {{ r.author }}</span>
-{% if let Some((name, p)) = r.session %}<span class="meta nowrap">{{ name }}</span><span class="pill {{ p.class }}">{{ p.text }}</span>{% endif %}
-</li>

@@ -14,17 +14,26 @@ a{color:var(--info)}
 p{margin:.25rem 0}
 h1{font-size:1.1rem;margin:0}
 h2{display:flex;gap:.5rem;align-items:baseline;font-size:.95rem;margin:0 0 .25rem}
-h3{display:flex;gap:.4rem;align-items:baseline;font-size:.75rem;margin:.5rem 0 .1rem;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 header{display:flex;flex-wrap:wrap;gap:.25rem 1rem;align-items:center;padding:.4rem .75rem;border-bottom:1px solid var(--line)}
-main{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"act" "sessions" "others" "todos";gap:.75rem;padding:.75rem;align-items:start}
-.col{grid-area:act;display:flex;flex-direction:column;gap:.75rem;min-width:0}
-#sessions{grid-area:sessions}
-#others{grid-area:others}
-#todos{grid-area:todos}
-@media(min-width:54rem){main{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"act sessions" "others sessions" "todos sessions";grid-template-rows:auto auto 1fr}}
-@media(min-width:82rem){main{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"act sessions others" "act sessions todos";grid-template-rows:auto 1fr}}
-@media(min-width:110rem){main{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-areas:"act sessions others todos";grid-template-rows:auto}}
+#tell{margin:.75rem .75rem 0}
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:.75rem;padding:.75rem;align-items:start}
+@media(min-width:60rem){main{grid-template-columns:minmax(0,2.2fr) repeat(3,minmax(0,1fr))}}
 section{background:var(--card);border:1px solid var(--line);border-radius:.5rem;padding:.4rem .6rem;min-width:0}
+.column{display:flex;flex-direction:column;gap:.4rem;background:transparent}
+#waiting{background:var(--card);border:2px solid var(--warn)}
+#waiting h2{font-size:1.1rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:.4rem;padding:.4rem .5rem;display:flex;flex-direction:column;gap:.25rem;min-width:0}
+#waiting .card{background:var(--bg)}
+#done .card{opacity:.75}
+.card.dim{color:var(--mut)}
+.why{color:var(--warn);font-weight:600}
+.members{padding-left:.5rem}
+.worker{padding-left:1rem}
+.dot{display:inline-block;width:.6rem;height:.6rem;border-radius:50%;background:currentColor;flex:none}
+.answer{display:flex;flex-direction:column;gap:.25rem;border-top:1px solid var(--line);padding-top:.3rem}
+.question{font-weight:600}
+.option{display:flex;align-items:baseline;gap:.35rem}
+.rec{color:var(--ok);font-size:.75em;font-style:normal}
 .rows{list-style:none;margin:0;padding:0}
 .rows>li{padding:.25rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .rows>li:first-child{border-top:0}
@@ -33,10 +42,6 @@ section{background:var(--card);border:1px solid var(--line);border-radius:.5rem;
 .clamp{flex:1 1 0;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .ref,.nowrap{white-space:nowrap}
 .name{font:600 .8rem ui-monospace,monospace;white-space:nowrap}
-.session{padding:.25rem 0;border-top:1px solid var(--line)}
-h2+.session{border-top:0}
-.session>.rows{padding-left:1rem}
-.dim{color:var(--mut)}
 details>summary{cursor:pointer;color:var(--mut);font-size:.85em;padding:.2rem 0}
 .head{display:flex;flex-wrap:wrap;gap:.35rem .5rem;align-items:center}
 .meta,.empty,.label{color:var(--mut);font-size:.85em}
@@ -46,7 +51,6 @@ details>summary{cursor:pointer;color:var(--mut);font-size:.85em;padding:.2rem 0}
 .tile{display:flex;align-items:center;gap:.4rem;font-size:.85em}
 .bar{width:4.5rem;height:.3rem;background:var(--line);border-radius:99px;overflow:hidden}
 .fill{height:100%;background:currentColor}
-.asked{margin:.1rem 0 0;padding-left:1.1rem;color:var(--mut);font-size:.85em}
 #status{margin-left:auto;position:relative}
 .statusline{display:flex;align-items:center;justify-content:flex-end;gap:.4rem}
 .errors>summary{list-style:none;padding:0}
@@ -65,14 +69,12 @@ button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(
 <div id="usage" sse-swap="usage">{{ sections.usage|safe }}</div>
 <div id="status" sse-swap="status">{{ sections.status|safe }}</div>
 </header>
-<main>
-<div class="col">
-<section id="waiting" sse-swap="waiting">{{ sections.waiting|safe }}</section>
 <section id="tell"><h2>Tell the mate</h2>{{ tell|safe }}</section>
-</div>
-<section id="sessions" sse-swap="sessions">{{ sections.sessions|safe }}</section>
-<section id="others" sse-swap="others">{{ sections.others|safe }}</section>
-<section id="todos" sse-swap="todos">{{ sections.todos|safe }}</section>
+<main class="board">
+<section id="waiting" class="column" sse-swap="waiting">{{ sections.waiting|safe }}</section>
+<section id="working" class="column" sse-swap="working">{{ sections.working|safe }}</section>
+<section id="backlog" class="column" sse-swap="backlog">{{ sections.backlog|safe }}</section>
+<section id="done" class="column" sse-swap="done">{{ sections.done|safe }}</section>
 </main>
 </div>
 <script src="/assets/htmx.min.js"></script>

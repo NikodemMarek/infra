@@ -1,0 +1,15 @@
+<h2>{{ title }}{% if count > 0 %} <span class="meta">{{ count }}</span>{% endif %}</h2>
+{% if shown.is_empty() %}
+<p class="empty">{{ empty }}</p>
+{% endif %}
+{% for card in shown %}
+{% include "card.html" %}
+{% endfor %}
+{% if !more.is_empty() %}
+<details id="{{ id }}-more">
+<summary>{{ more.len() }} more</summary>
+{% for card in more %}
+{% include "card.html" %}
+{% endfor %}
+</details>
+{% endif %}
