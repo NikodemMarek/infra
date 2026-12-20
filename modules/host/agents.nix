@@ -6,9 +6,10 @@
 }: let
   cfg = config.services.agents;
 
+  hostPath = "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+
   units = import ../agents/units.nix {
-    inherit pkgs lib cfg;
-    hostPath = "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
+    inherit pkgs lib cfg hostPath;
   };
 
   common = unit: {
@@ -60,6 +61,8 @@ in {
     };
 
     systemd.user = {
+      settings.Manager.DefaultEnvironment = "PATH=${lib.replaceStrings ["%u"] [cfg.user] hostPath}";
+
       sockets = lib.mapAttrs (_: unit: common unit // {socketConfig = unit.Socket;}) units.sockets;
 
       services = lib.mapAttrs (_: unit: let
