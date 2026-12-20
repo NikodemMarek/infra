@@ -21,6 +21,11 @@
       defaultText = lib.literalExpression "config.services.agents.forgeHosts";
       description = "Arguments of review-requests";
     };
+    githubReadTokenFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "File holding the read-only GitHub token the forge units (jw-reap, review-requests, dashboard-feed) use as GH_TOKEN";
+    };
     sshAuthSock = lib.mkOption {
       type = lib.types.str;
       default = "%t/ssh-agent";

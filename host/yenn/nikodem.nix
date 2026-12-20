@@ -203,6 +203,10 @@ in {
       owner = "nikodem";
       group = "users";
     };
+    github_read_token = {
+      owner = "nikodem";
+      group = "users";
+    };
   };
   systemd = {
     tmpfiles.rules = [
@@ -227,6 +231,7 @@ in {
       reviewRequestsPackage = pkgs.review-requests.override {dataDir = "${generated}/review-requests";};
       jwPackage = jw;
       forgeHosts = ["github.com"];
+      githubReadTokenFile = config.secrets.github_read_token.path;
       natsLeafnode = true;
     };
     hypridle.enable = lib.mkForce false;

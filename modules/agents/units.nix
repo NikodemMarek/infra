@@ -11,6 +11,17 @@
   hasForge = cfg.forgeHosts != [];
 
   pathEnv = bin: "${lib.makeBinPath bin}:${hostPath}";
+
+  withGithubReadToken = pkgs.writeShellScript "with-github-read-token" ''
+    GH_TOKEN=$(< ${lib.escapeShellArg cfg.githubReadTokenFile})
+    export GH_TOKEN
+    exec "$@"
+  '';
+
+  forgeCommand = command:
+    if cfg.githubReadTokenFile == null
+    then command
+    else "${withGithubReadToken} ${command}";
 in {
   imageRef = image: "${image.imageName}:${image.imageTag}";
 
@@ -85,8 +96,8 @@ in {
             SSH_AUTH_SOCK = cfg.sshAuthSock;
           };
           ExecStart = [
-            "-${cfg.jwPackage}/bin/jw poll"
-            "${cfg.jwPackage}/bin/jw reap"
+            "-${forgeCommand "${cfg.jwPackage}/bin/jw poll"}"
+            (forgeCommand "${cfg.jwPackage}/bin/jw reap")
           ];
           TimeoutStartSec = "20min";
         };
@@ -101,7 +112,7 @@ in {
             cfg.ghPackage
             cfg.glabPackage
           ];
-          ExecStart = "${cfg.reviewRequestsPackage}/bin/review-requests ${lib.escapeShellArgs cfg.reviewRequestsArgs}";
+          ExecStart = forgeCommand "${cfg.reviewRequestsPackage}/bin/review-requests ${lib.escapeShellArgs cfg.reviewRequestsArgs}";
           StateDirectory = "review-requests";
         };
       };
@@ -114,7 +125,7 @@ in {
             cfg.ghPackage
             cfg.glabPackage
           ];
-          ExecStart = "${pkgs.dashboard-feed}/bin/dashboard-feed ${lib.escapeShellArgs (lib.concatMap (host: ["--host" host]) cfg.forgeHosts)}";
+          ExecStart = forgeCommand "${pkgs.dashboard-feed}/bin/dashboard-feed ${lib.escapeShellArgs (lib.concatMap (host: ["--host" host]) cfg.forgeHosts)}";
           Restart = "always";
           RestartSec = 5;
         };
