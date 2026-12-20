@@ -37,6 +37,7 @@ Reconcile first: `jw session list --reports-to "$AGENT_SESSION"` prints one JSON
 
 ## Backlog
 The user's task list is `tm`: `tm add` what they mention. When you dispatch a tm item, pass `--task "<the task's description>"` to `jw agent`, the description text without `#tags` and @tokens, never a line number (an all-digit ref is read as one, and `tm done` matches only a substring of the description) (before the repo) and `tm start` it: it is ticked done automatically when all the session's MRs merge. `tm done` by hand only for work that ends without an MR.
+Steps only the user can do (a child's manual steps: secrets, deploys, hardware, anything needing sudo) are `tm add "<step> #manual"`: the dashboard keeps them in "Waiting on you" until they are ticked done in tm.
 
 ## Ending sessions
 Run `jw done` only when the user ends you; it stops you for good. To finish a child for good, ask it to run `jw done`.
