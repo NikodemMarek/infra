@@ -31,6 +31,9 @@
     isCrypted = true;
   };
 
+  systemd.settings.Manager.DefaultTimeoutStopSec = "15s";
+  systemd.user.settings.Manager.DefaultTimeoutStopSec = "15s";
+
   nix.settings = {
     trusted-users = ["root"];
     extra-substituters = ["https://devenv.cachix.org"];
