@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Browser bridge",
-  "version": "1.0",
-  "description": "Desktop actions from the browser: opens the current merge request or pull request in nvim.",
+  "version": "1.1",
+  "description": "Desktop actions from the browser: shows the jw session working on the current merge request or pull request and opens it in nvim.",
   "browser_specific_settings": {
     "gecko": {
       "id": "browser-bridge@nikodemmarek.github.io"
@@ -13,14 +13,12 @@
     "48": "icon.svg"
   },
   "page_action": {
-    "default_title": "Review in nvim",
+    "default_title": "jw session / review",
     "default_icon": "icon.svg",
+    "default_popup": "popup.html",
     "show_matches": [
       "https://*/*/-/merge_requests/*",
       "https://github.com/*/*/pull/*"
     ]
-  },
-  "background": {
-    "scripts": ["background.js"]
   }
 }
