@@ -16,8 +16,6 @@
       directories = [
         ".cache"
 
-        ".config/LM-Studio"
-        ".config/LM Studio"
         ".lmstudio"
 
         ".local/share/zoxide"

@@ -257,7 +257,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 ## Packages
 
 - Add: `pkgs/<name>/default.nix`, register in `pkgs/default.nix` (`<name> = pkgs.callPackage ./<name> {<name> = prev.<name>;};`); build `nix build .#<name>` (handlers: `.#event-handlers.<name>`).
-- `dataDir` for `bitwarden-cli`, `gh`, `glab`, `google-chrome`, `heroic`, `moonlight-qt`, `obsidian`, `prismlauncher`, `review-requests`, `zen-browser`: `.override {dataDir = "/persist/generated/home/<user>/<app>";}`.
+- `dataDir` for `bitwarden-cli`, `gh`, `glab`, `google-chrome`, `heroic`, `libreoffice`, `lmstudio`, `lutris`, `moonlight-qt`, `mpv`, `obsidian`, `prismlauncher`, `remmina`, `review-requests`, `zathura`, `zen-browser`: `.override {dataDir = "/persist/generated/home/<user>/<app>";}`.
 - `claude`: `.extend {...}`, see `pkgs/claude/README.md`.
 
 ### Tools
