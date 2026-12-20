@@ -88,8 +88,8 @@ fn first_snapshot_joins_everything() {
     assert_eq!(
         snap["todos"],
         json!([
-            {"line": 15, "status": "todo", "text": "write tests", "due": null},
-            {"line": 20, "status": "doing", "text": "ship", "due": "2026-12-20"}
+            {"line": 15, "status": "todo", "text": "write tests", "due": null, "tags": []},
+            {"line": 20, "status": "doing", "text": "ship", "due": "2026-12-20", "tags": []}
         ])
     );
 
@@ -100,6 +100,42 @@ fn first_snapshot_joins_everything() {
     assert_eq!(snap["usage"]["limited"], false);
     assert_eq!(snap["usage"]["updated_at"], 1797339217u64);
     assert_eq!(snap["errors"], json!([]));
+}
+
+#[test]
+fn tm_lists_everything_as_json_without_a_status_filter() {
+    let mut feed = Feed::new();
+    seed(&feed);
+    feed.start(UNREACHABLE);
+    feed.first();
+    let log = std::fs::read_to_string(feed.dir.join("tm.calls")).unwrap();
+    assert!(
+        log.lines()
+            .any(|l| l.contains("--json") && l.contains("list")),
+        "{log}"
+    );
+    assert!(!log.contains("--status"), "{log}");
+}
+
+#[test]
+fn done_today_session_and_tagged_todo_are_forwarded() {
+    let mut feed = Feed::new();
+    seed(&feed);
+    let finished = json!({"name": "s-fin", "kind": "task", "title": null, "status": "done", "running": false, "reports_to": null, "mrs": [], "task": "ship it", "merged_mrs": [URL_7], "status_at": now() as f64});
+    feed.set_jw(&jw_lines(&[finished]));
+    feed.set_tm(&[
+        json!({"line": 1, "status": "todo", "description": "tagged", "due": null, "tags": ["a", "b"]}),
+        json!({"line": 2, "status": "done", "description": "old", "due": null, "tags": [], "done_on": "1999-01-01"}),
+    ]);
+    feed.start(UNREACHABLE);
+    let snap = feed.first();
+    assert_eq!(snap["sessions"], json!([]));
+    assert_eq!(snap["done_sessions"][0]["name"], "s-fin");
+    assert_eq!(snap["done_sessions"][0]["task"], "ship it");
+    assert_eq!(snap["done_sessions"][0]["merged_mrs"], json!([URL_7]));
+    assert_eq!(snap["todos"][0]["tags"], json!(["a", "b"]));
+    assert_eq!(snap["todos"].as_array().unwrap().len(), 1);
+    assert_eq!(snap["done_todos"], json!([]));
 }
 
 #[test]
@@ -181,7 +217,7 @@ fn touching_tm_file_posts_a_snapshot_with_new_todos() {
     });
     assert_eq!(
         snap["todos"][0],
-        json!({"line": 1, "status": "doing", "text": "new one", "due": null})
+        json!({"line": 1, "status": "doing", "text": "new one", "due": null, "tags": []})
     );
     assert_eq!(snap["sessions"].as_array().unwrap().len(), 2);
 }

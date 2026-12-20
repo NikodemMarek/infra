@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use crate::snapshot::{ListedSession, Mr, Requested, TmItem, Todo, Usage};
+use crate::snapshot::{ListedSession, Mr, Requested, TmItem, Usage};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -49,10 +49,9 @@ impl Jw {
 pub struct Tm;
 
 impl Tm {
-    pub async fn open_todos(&self) -> Result<Vec<Todo>, String> {
-        let out = run(&["tm", "--json", "list", "--status", "open"]).await?;
-        let items: Vec<TmItem> = parse("tm list", &out)?;
-        Ok(items.into_iter().map(Todo::from).collect())
+    pub async fn todos(&self) -> Result<Vec<TmItem>, String> {
+        let out = run(&["tm", "--json", "list"]).await?;
+        parse("tm list", &out)
     }
 }
 
