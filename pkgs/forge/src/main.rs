@@ -77,8 +77,16 @@ fn run(cli: Cli) -> Result<Reply> {
                     title,
                     base,
                     body,
+                    body_file,
                 },
         } => {
+            let body = match body_file {
+                Some(path) => Some(
+                    std::fs::read_to_string(&path)
+                        .map_err(|e| format!("cannot read {}: {e}", path.display()))?,
+                ),
+                None => body,
+            };
             let (target, number) = target::resolve_pr(remote, &pr)?;
             Reply::json(&pr::edit(
                 &target,
