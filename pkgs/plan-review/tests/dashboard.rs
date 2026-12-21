@@ -378,9 +378,9 @@ fn usage_window_past_resets_at_shows_as_reset() {
         "seven_day": {"used_pct": 37, "resets_at": 4102444800u64},
         "limited": false, "limited_until": null});
     let d = usage_section(&e, past);
-    assert!(!d.contains("73"), "{d}");
+    assert!(!d.contains("73%"), "{d}");
     assert!(d.contains("reset"), "{d}");
-    assert!(d.contains("37"), "{d}");
+    assert!(d.contains("37%"), "{d}");
 }
 
 #[test]
@@ -390,7 +390,7 @@ fn usage_window_before_resets_at_keeps_its_percentage() {
         "five_hour": {"used_pct": 73, "resets_at": 4102444800u64},
         "seven_day": null, "limited": false, "limited_until": null});
     let d = usage_section(&e, future);
-    assert!(d.contains("73"), "{d}");
+    assert!(d.contains("73%"), "{d}");
 }
 
 #[test]
@@ -843,8 +843,8 @@ fn events_stream_fills_the_columns_from_the_snapshot() {
     let backlog = section(&ev, "backlog");
     assert!(backlog.contains("plain todo item"), "{backlog}");
     assert!(backlog.find("active todo item").unwrap() < backlog.find("plain todo item").unwrap());
-    assert!(section(&ev, "usage").contains("61"));
-    assert!(section(&ev, "usage").contains("37"));
+    assert!(section(&ev, "usage").contains("61%"));
+    assert!(section(&ev, "usage").contains("37%"));
     assert!(status_of(&ev).contains("boom happened"));
 }
 
