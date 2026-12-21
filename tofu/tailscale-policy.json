@@ -16,6 +16,11 @@
       "ip": ["tcp:22", "tcp:3902"]
     },
     {
+      "src": ["tag:ci"],
+      "dst": ["tag:manual-deploy"],
+      "ip": ["tcp:22"]
+    },
+    {
       "src": ["tag:ci-cache"],
       "dst": ["tag:server"],
       "ip": ["tcp:3900", "tcp:3902"]
@@ -25,7 +30,8 @@
     "tag:server": [],
     "tag:management": [],
     "tag:ci": [],
-    "tag:ci-cache": []
+    "tag:ci-cache": [],
+    "tag:manual-deploy": []
   },
   "autoApprovers": {
     "routes": {
@@ -43,8 +49,9 @@
     },
     {
       "src": "tag:ci",
-      "accept": ["tag:server:22", "tag:server:3902"],
+      "accept": ["tag:server:22", "tag:server:3902", "tag:manual-deploy:22"],
       "deny": [
+        "tag:manual-deploy:80",
         "tag:server:80",
         "tag:server:443",
         "tag:server:3900",
