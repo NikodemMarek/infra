@@ -1,6 +1,7 @@
 {
   pkgs,
   config,
+  lib,
   ...
 }: {
   imports = [
@@ -17,6 +18,7 @@
     ../features/optional/pipewire.nix
     ../features/optional/libvirt.nix
     ../features/optional/dictate.nix
+    ../features/optional/maintenance.nix
   ];
 
   networking.hostName = "yenn";
@@ -35,7 +37,7 @@
   systemd.user.settings.Manager.DefaultTimeoutStopSec = "15s";
 
   nix.settings = {
-    trusted-users = ["root"];
+    trusted-users = lib.mkForce ["root" "maintenance"];
     extra-substituters = ["https://devenv.cachix.org"];
     extra-trusted-public-keys = ["devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLD6c6/Nu8X+1OQJE="];
   };

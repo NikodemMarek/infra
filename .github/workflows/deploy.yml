@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      host:
+        description: "ci: geralt, regis and triss; yenn: only yenn"
+        type: choice
+        options: [ci, yenn]
+        default: ci
 
 permissions:
   contents: read
@@ -19,12 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {host: geralt, runner: ubuntu-latest}
-          - {host: regis, runner: ubuntu-latest}
-          - {host: triss, runner: ubuntu-24.04-arm}
+        host: ${{ fromJSON(inputs.host == 'yenn' && '["yenn"]' || '["geralt", "regis", "triss"]') }}
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.host == 'triss' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 150
     environment: deploy
     env:

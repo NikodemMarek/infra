@@ -20,6 +20,7 @@ flowchart LR
     triss["triss: k3s server, Oracle Cloud"]
   end
   gh -->|"CI deploy-rs"| geralt & regis & triss
+  gh -.->|"manual dispatch"| yenn
   yenn -->|"host-deploy"| roach
   yenn -->|"host-switch"| yenn
   yenn -.->|"mkiso, writeiso"| alp
@@ -105,7 +106,7 @@ tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud
 
 | Host | Arch | Role | Deploy |
 |------|------|------|--------|
-| `yenn` | x86_64 | laptop (Hyprland), LUKS + btrfs | `host-switch` (not a deploy node) |
+| `yenn` | x86_64 | laptop (Hyprland), LUKS + btrfs, Tailscale tag `tag:manual-deploy` | `host-switch` or `gh workflow run deploy -f host=yenn` |
 | `geralt` | x86_64 | headless game streaming (Wolf + Moonlight), docker, libvirt, k3s agent (taint `dedicated=geralt:NoSchedule`, AMD GPU as `devic.es/dri`); usually off | CI |
 | `roach` | x86_64 | k3s agent | `host-deploy` |
 | `regis` | x86_64 | k3s agent, encrypted ZFS (`rpool`, data pool `tank`), NFS server, Garage (S3: Velero, nix cache) | CI |
@@ -208,6 +209,7 @@ Secret scripts need `BWS_ACCESS_TOKEN` (machine account `ci-hosts`, or a local t
 host-switch            # the machine you are on (yenn)
 host-switch test       # any nixos-rebuild action
 host-deploy roach
+gh workflow run deploy -f host=yenn   # yenn from main through CI
 ```
 
 - CI deploys `geralt`, `regis`, `triss` on merge (`deploy.yml`) and builds every host on PRs (`hosts.yml`); re-running an old run redeploys that commit.
