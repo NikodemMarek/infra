@@ -54,9 +54,13 @@
 
       trap 'stop; exit 0' TERM INT
 
+      if awk '$1 ~ /^events\./ {found = 1} END {exit !found}' ${handlers}; then
+        event-stream-ensure
+      fi
+
       while read -r -a args; do
         event-subscribe "''${args[@]}" &
-      done < <(awk '!/^[[:space:]]*(#|$)/ {s[$2] = s[$2] " " $1} END {for (h in s) print h s[h]}' ${handlers})
+      done < <(awk '!/^[[:space:]]*(#|$)/ && !seen[$1 FS $2]++ {s[$2] = s[$2] " " $1} END {for (h in s) print h s[h]}' ${handlers})
 
       wait -n || true
       echo "event-handlers: a subscriber exited, restarting all" >&2

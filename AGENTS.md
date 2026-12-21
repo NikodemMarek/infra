@@ -136,6 +136,7 @@ Sessions:
 - Claude `/resume` filters by cwd and sees only the one clone's own sessions: use `jw resume [repo]` to find a session.
 - SendMessage cannot reach a just-started session: use `jw msg` or an event.
 - An event's `type` is its NATS subject: route an event to a new consumer with a line in `pkgs/event-handlers/handlers` (exactly `<subject> <handler>`, no arguments), never by republishing it on another subject.
+- `event-subscribe`'s durable consumer is named after the handler's basename and its `events.` subjects must not overlap within one handler (JetStream rejects overlapping filters and the runner then crash-loops); two handlers with the same basename would share one consumer.
 - jw's `Record` keeps only the keys it declares: an older jw that writes a record drops newer keys.
 - `jw msg` and reap's kill guard read Claude Code's undocumented `sessions/<pid>.json` (`messagingSocketPath`, `procStart`, `status`): if they break after a Claude Code bump, check that format first.
 - In a jj repo without a remote `trunk()` resolves to `root()`, and `jj stack status` calls an empty stack merged. The mate is the one session without a remote: it lives in `<sessionsRoot>/mate`, a local `jj git init` repo whose `trunk()` `ensure_main` aliases to `main`, and prune/reap only consider directories jw names itself (`s-*` sessions, `r-<repo>-<n>` reviews), so it is never removed as merged.
