@@ -39,7 +39,7 @@ impl Fx {
         let dir = root.join(ID);
         fs::create_dir_all(&dir).unwrap();
         let fx = Fx {
-            store: Store::new(root.clone()),
+            store: Store::new(root.clone()).unwrap(),
             root,
         };
         let meta = Meta {
@@ -64,7 +64,7 @@ impl Fx {
             COUNTER.fetch_add(1, Ordering::SeqCst)
         ));
         Fx {
-            store: Store::new(root.clone()),
+            store: Store::new(root.clone()).unwrap(),
             root,
         }
     }
@@ -153,7 +153,7 @@ fn run_with(fx: &Fx, r: &Request, fail: bool) -> (Response, Calls) {
         let mut publish = |kind: &str, payload: &Value| -> Result<(), String> {
             calls.push((kind.to_string(), payload.clone()));
             if fail {
-                Err("event-pub failed".to_string())
+                Err("cannot write the outbox: failed".to_string())
             } else {
                 Ok(())
             }
@@ -1485,7 +1485,7 @@ fn publish_event_failure_is_502_and_keeps_the_snapshot() {
     assert_common_headers(&resp);
     assert_eq!(
         error_of(&resp),
-        "event-pub failed (the snapshot r1 is kept, publish again for the next revision)"
+        "cannot write the outbox: failed (the snapshot r1 is kept, publish again for the next revision)"
     );
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "review.requested");
@@ -1513,7 +1513,7 @@ fn publish_event_failure_is_502_and_keeps_the_snapshot() {
     assert_eq!(resp.status, 502);
     assert_eq!(
         error_of(&resp),
-        "event-pub failed (the snapshot r3 is kept, publish again for the next revision)"
+        "cannot write the outbox: failed (the snapshot r3 is kept, publish again for the next revision)"
     );
     assert!(fx.root.join(id).join("r3.html").exists());
 }

@@ -50,7 +50,6 @@ in {
         Unit = {
           Description = "Shpool session daemon";
           Requires = ["shpool.socket"];
-          # A restart kills every pooled session
           X-SwitchMethod = "keep-old";
         };
         Service = {
@@ -76,6 +75,16 @@ in {
           Restart = "always";
           RestartSec = 2;
           KillMode = "process";
+        };
+        Install.WantedBy = ["default.target"];
+      };
+
+      plan-review-follow = {
+        Unit.Description = "Publish the events queued by the plan-review server on the local event bus";
+        Service = {
+          ExecStart = "${pkgs.plan-review}/bin/plan-review follow";
+          Restart = "always";
+          RestartSec = 5;
         };
         Install.WantedBy = ["default.target"];
       };

@@ -73,6 +73,10 @@ in {
             After = ["podman-nats.service"];
             Wants = ["podman-nats.service"];
           };
+          plan-review-follow.Unit = {
+            After = ["podman-nats.service"];
+            Wants = ["podman-nats.service"];
+          };
         }
       ];
     };
