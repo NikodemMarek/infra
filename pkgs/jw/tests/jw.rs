@@ -500,6 +500,102 @@ fn s2_status_and_done() {
     assert_eq!(e.record("s1")["status"], "done");
 }
 
+fn set_status(e: &Env, args: &[&str]) -> Out {
+    let argv: Vec<&str> = ["session", "status"]
+        .into_iter()
+        .chain(args.iter().copied())
+        .collect();
+    e.jw_env(&e.home, &[("AGENT_SESSION", "s1")], &argv)
+}
+
+#[test]
+fn s2l_limited_replaces_busy_and_stamps_the_time() {
+    let e = Env::new();
+    e.write_record(
+        "s1",
+        r#"{"kind":"task","status":"busy","status_at":1700000000.5}"#,
+    );
+    set_status(&e, &["limited"]).ok();
+    let r = e.record("s1");
+    assert_eq!(r["status"], "limited");
+    assert!(num(&r["status_at"]) > 1.6e9 + 1.0e8, "{r}");
+    assert!(num(&r["status_at"]) != 1700000000.5, "{r}");
+    assert!(r.get("waiting_for").is_none());
+}
+
+#[test]
+fn s2l_limited_clears_waiting_for() {
+    let e = Env::new();
+    e.write_record(
+        "s1",
+        r#"{"kind":"task","status":"waiting","waiting_for":"need input","status_at":1700000000.5}"#,
+    );
+    set_status(&e, &["limited"]).ok();
+    let r = e.record("s1");
+    assert_eq!(r["status"], "limited");
+    assert!(r.get("waiting_for").is_none(), "{r}");
+}
+
+#[test]
+fn s2l_idle_leaves_limited_untouched() {
+    let e = Env::new();
+    e.write_record(
+        "s1",
+        r#"{"kind":"task","status":"limited","status_at":1700000000.5}"#,
+    );
+    set_status(&e, &["idle"]).ok();
+    let r = e.record("s1");
+    assert_eq!(r["status"], "limited");
+    assert_eq!(num(&r["status_at"]), 1700000000.5);
+}
+
+#[test]
+fn s2l_busy_replaces_limited() {
+    let e = Env::new();
+    e.write_record(
+        "s1",
+        r#"{"kind":"task","status":"limited","status_at":1700000000.5}"#,
+    );
+    set_status(&e, &["busy"]).ok();
+    let r = e.record("s1");
+    assert_eq!(r["status"], "busy");
+    assert!(num(&r["status_at"]) != 1700000000.5, "{r}");
+}
+
+#[test]
+fn s2l_waiting_replaces_limited() {
+    let e = Env::new();
+    e.write_record(
+        "s1",
+        r#"{"kind":"task","status":"limited","status_at":1700000000.5}"#,
+    );
+    set_status(&e, &["waiting", "--waiting-for", "need input"]).ok();
+    let r = e.record("s1");
+    assert_eq!(r["status"], "waiting");
+    assert_eq!(r["waiting_for"], "need input");
+}
+
+#[test]
+fn s2l_done_stays_done_when_limited_is_set() {
+    let e = Env::new();
+    e.write_record(
+        "s1",
+        r#"{"kind":"task","status":"done","status_at":1700000000.5}"#,
+    );
+    set_status(&e, &["limited"]).ok();
+    let r = e.record("s1");
+    assert_eq!(r["status"], "done");
+    assert_eq!(num(&r["status_at"]), 1700000000.5);
+}
+
+#[test]
+fn s2l_limited_rejects_waiting_for() {
+    let e = Env::new();
+    e.write_record("s1", r#"{"kind":"task","status":"busy"}"#);
+    set_status(&e, &["limited", "--waiting-for", "x"]).fail("jw: --waiting-for needs waiting");
+    assert_eq!(e.record("s1")["status"], "busy");
+}
+
 #[test]
 fn i1_info() {
     let e = Env::new();
@@ -2827,6 +2923,54 @@ fn wt12_opening_a_turn_keeps_done() {
     assert_eq!(read_result(&e, "C", 1)["text"], "ok");
 }
 
+const LIMIT_THEN_SNAPSHOT: &str =
+    "$JW_BIN session status limited && $JW_BIN session get -s C > $FAKE_LOG_DIR/limited.json && sleep 1";
+
+#[test]
+fn wt12l_a_turn_limited_midway_stays_limited_and_writes_the_result() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle"}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    fs::write(e.logs.join("claude.cmd"), LIMIT_THEN_SNAPSHOT).unwrap();
+    turn(&e).ok();
+    let snapshot: Value = serde_json::from_str(&e.log("limited.json")).unwrap();
+    assert_eq!(snapshot["status"], "limited", "{snapshot}");
+    let rec = e.record("C");
+    assert_eq!(rec["status"], "limited", "{rec}");
+    assert_eq!(num(&rec["status_at"]), num(&snapshot["status_at"]), "{rec}");
+    assert!(rec.get("turn_base").is_none(), "{rec}");
+    assert_eq!(rec["result_seq"], 1);
+    assert_eq!(read_result(&e, "C", 1)["text"], "ok");
+}
+
+#[test]
+fn wt12l_the_next_turn_opens_busy_after_a_limited_one() {
+    let e = Env::new();
+    headless(&e, json!({"status": "limited", "status_at": 1700000000.5}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    fs::write(
+        e.logs.join("claude.cmd"),
+        "$JW_BIN session get -s C > $FAKE_LOG_DIR/during.json",
+    )
+    .unwrap();
+    turn(&e).ok();
+    let during: Value = serde_json::from_str(&e.log("during.json")).unwrap();
+    assert_eq!(during["status"], "busy", "{during}");
+    assert_eq!(e.record("C")["status"], "idle");
+}
+
+#[test]
+fn wt12l_a_turn_never_limited_still_ends_idle() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle"}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    turn(&e).ok();
+    assert_eq!(e.record("C")["status"], "idle");
+}
+
 #[test]
 fn wt13_error_after_open_is_a_died_result() {
     let e = Env::new();
@@ -3444,6 +3588,41 @@ fn l2_7_headless_open_turn_garbage_unit_state_is_left_alone() {
 fn l2_8_headless_without_open_turn_is_left_alone() {
     let e = l2_env(json!({"headless": true, "status": "idle"}), None, true);
     l2_nothing(&e, "idle");
+}
+
+#[test]
+fn l2_limited_interactive_gone_is_not_died() {
+    let e = l2_env(
+        json!({"status": "limited", "status_at": minutes_ago(120.0)}),
+        None,
+        true,
+    );
+    l2_nothing(&e, "limited");
+    assert!(stalled_events(&e).is_empty());
+}
+
+#[test]
+fn l2_limited_headless_open_turn_unit_inactive_is_not_died() {
+    let e = l2_env(
+        json!({"headless": true, "status": "limited", "status_at": minutes_ago(120.0), "turn_base": 0}),
+        None,
+        true,
+    );
+    l2_nothing(&e, "limited");
+    assert!(stalled_events(&e).is_empty());
+}
+
+#[test]
+fn st_poll_limited_interactive_is_not_stalled() {
+    let e = l2_env(
+        json!({"status": "limited", "status_at": minutes_ago(120.0)}),
+        Some("C disconnected\n"),
+        true,
+    );
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    assert!(!out.stdout.contains("stalled C"), "{}", out.stdout);
+    assert!(stalled_events(&e).is_empty());
 }
 
 #[test]

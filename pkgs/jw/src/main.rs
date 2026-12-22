@@ -331,7 +331,7 @@ struct SessionSetArgs {
 
 #[derive(Args)]
 struct SessionStatusArgs {
-    #[arg(value_parser = ["busy", "idle", "waiting"])]
+    #[arg(value_parser = ["busy", "idle", "waiting", "limited"])]
     state: String,
     #[arg(help = "what the session waits for (with waiting)")]
     #[arg(long)]

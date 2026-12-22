@@ -103,6 +103,7 @@ fn jw_requests_forwarded_with_expected_argv() {
         ("session status busy", "session status busy"),
         ("session status idle", "session status idle"),
         ("session status waiting", "session status waiting"),
+        ("session status limited", "session status limited"),
         (
             "session status waiting --waiting-for s-x --cache-expires-at 99",
             "session status waiting --waiting-for s-x --cache-expires-at 99",

@@ -108,7 +108,7 @@ in
     ];
 
     meta = {
-      description = "Claude Code hook commands: write/bash guards, the Stop hook (status idle and claude.waiting event), the status hook (session record status), project MCP servers seeded as disabled";
+      description = "Claude Code hook commands: write/bash guards, the Stop hook (status idle and claude.waiting event), the status hook (session record status: busy, idle, waiting, limited), project MCP servers seeded as disabled";
       platforms = lib.platforms.unix;
     };
   }
