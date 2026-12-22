@@ -65,12 +65,12 @@ in {
         }
       ${lib.optionalString (host == "yenn") (lib.replaceStrings ["\n"] ["\n  "] ''
 
-        rule {
-          action        = "drop"
-          source_labels = ["__journal__systemd_user_unit"]
-          regex         = ".+"
-        }''
-      + "\n")}}
+          rule {
+            action        = "drop"
+            source_labels = ["__journal__systemd_user_unit"]
+            regex         = ".+"
+          }''
+        + "\n")}}
 
       loki.source.journal "journal" {
         max_age       = "12h"

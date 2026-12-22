@@ -19,16 +19,17 @@
       ${podman} image exists ${units.imageRef image} || ${image} | ${podman} load
     '';
 
-  services = lib.mapAttrs (_: unit:
-    unit
-    // {
-      Service =
-        unit.Service
-        // lib.optionalAttrs (unit.Service ? Environment) {
-          Environment = lib.mapAttrsToList (k: v: "${k}=${v}") unit.Service.Environment;
-        };
-    })
-  units.services;
+  services =
+    lib.mapAttrs (_: unit:
+      unit
+      // {
+        Service =
+          unit.Service
+          // lib.optionalAttrs (unit.Service ? Environment) {
+            Environment = lib.mapAttrsToList (k: v: "${k}=${v}") unit.Service.Environment;
+          };
+      })
+    units.services;
 
   podmanPath = "${lib.makeBinPath [config.services.podman.package]}:${hostPath}";
 in {

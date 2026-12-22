@@ -65,15 +65,16 @@ in {
 
       sockets = lib.mapAttrs (_: unit: common unit // {socketConfig = unit.Socket;}) units.sockets;
 
-      services = lib.mapAttrs (_: unit: let
-        env = unit.Service.Environment or {};
-      in
-        common unit
-        // {
-          environment = env // lib.optionalAttrs (env ? PATH) {PATH = lib.mkForce env.PATH;};
-          serviceConfig = removeAttrs unit.Service ["Environment"];
-        })
-      units.services;
+      services =
+        lib.mapAttrs (_: unit: let
+          env = unit.Service.Environment or {};
+        in
+          common unit
+          // {
+            environment = env // lib.optionalAttrs (env ? PATH) {PATH = lib.mkForce env.PATH;};
+            serviceConfig = removeAttrs unit.Service ["Environment"];
+          })
+        units.services;
 
       timers = lib.mapAttrs (_: unit: common unit // {timerConfig = unit.Timer;}) units.timers;
     };
