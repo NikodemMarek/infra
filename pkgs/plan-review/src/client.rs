@@ -1,19 +1,26 @@
 use std::env;
-use std::fs::OpenOptions;
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
+use std::iter;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::ask::{self, Open, Question};
-use crate::store::{addr, oneline, origin, valid_id, valid_token, Requested, MAX_HTML};
+use crate::store::{
+    addr, oneline, origin, state_dir, valid_id, valid_token, write_atomic, OutboxEvent, OutboxPage,
+    Requested, MAX_HTML,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const FOLLOW_EVERY: Duration = Duration::from_secs(2);
+const FOLLOWED_EVENTS: [&str; 3] = ["review.requested", "review.submitted", "mate.task"];
 
 pub fn request(method: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
     let addr = addr();
@@ -131,6 +138,181 @@ pub fn list() -> Result<(), String> {
         .map_err(|e| format!("writing stdout: {e}"))
 }
 
+fn fetch_outbox(after: Option<u64>) -> Result<OutboxPage, String> {
+    let path = match after {
+        Some(after) => format!("/api/outbox?after={after}"),
+        None => "/api/outbox".to_string(),
+    };
+    let (status, body) = request("GET", &path, b"")?;
+    if status != 200 {
+        return Err(api_error(status, &body));
+    }
+    serde_json::from_slice(&body)
+        .map_err(|_| "the plan-review server sent a malformed answer".to_string())
+}
+
+fn deliver(
+    event: &OutboxEvent,
+    publish: &mut impl FnMut(&str, &Value) -> Result<(), String>,
+) -> Result<(), String> {
+    if FOLLOWED_EVENTS.contains(&event.kind.as_str()) {
+        publish(&event.kind, &event.payload)
+    } else {
+        eprintln!(
+            "plan-review: skipping event {} of unknown type {}",
+            event.seq, event.kind
+        );
+        Ok(())
+    }
+}
+
+pub fn follow_step(
+    cursor: Option<u64>,
+    fetch: impl FnOnce(Option<u64>) -> Result<OutboxPage, String>,
+    mut publish: impl FnMut(&str, &Value) -> Result<(), String>,
+) -> Result<u64, String> {
+    let outbox = fetch(cursor)?;
+    let Some(cursor) = cursor else {
+        return Ok(outbox.last);
+    };
+    if outbox.events.is_empty() && outbox.last < cursor {
+        return Ok(0);
+    }
+    let delivered = outbox.events.iter().try_fold(cursor, |reached, event| {
+        deliver(event, &mut publish)
+            .map(|()| event.seq)
+            .map_err(|e| (reached, e))
+    });
+    match delivered {
+        Ok(reached) => Ok(reached),
+        Err((reached, e)) if reached == cursor => Err(e),
+        Err((reached, e)) => {
+            eprintln!("plan-review: warning: {e}");
+            Ok(reached)
+        }
+    }
+}
+
+fn event_pub(kind: &str, payload: &Value) -> Result<(), String> {
+    let mut child = Command::new("event-pub")
+        .arg(kind)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => "event-pub not found".to_string(),
+            _ => format!("event-pub: {e}"),
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(payload.to_string().as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("event-pub: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    Err(
+        match stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
+            Some(line) => line.to_string(),
+            None => format!("event-pub failed: {}", out.status),
+        },
+    )
+}
+
+fn cursor_file() -> Result<PathBuf, String> {
+    Ok(state_dir()?.join("plan-review-follow").join("cursor"))
+}
+
+fn read_cursor(file: &Path) -> Result<Option<u64>, String> {
+    match fs::read_to_string(file) {
+        Ok(text) => text
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| format!("{} does not hold a number", file.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", file.display())),
+    }
+}
+
+fn write_cursor(file: &Path, cursor: u64) -> Result<(), String> {
+    if let Some(dir) = file.parent() {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    write_atomic(file, cursor.to_string().as_bytes())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Follower {
+    cursor: Option<u64>,
+    failing: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct Transition {
+    follower: Follower,
+    report: Option<String>,
+    store: Option<u64>,
+}
+
+fn transition(follower: Follower, step: Result<u64, String>) -> Transition {
+    match step {
+        Ok(next) => Transition {
+            follower: Follower {
+                cursor: Some(next),
+                failing: false,
+            },
+            report: None,
+            store: (follower.cursor != Some(next)).then_some(next),
+        },
+        Err(e) => Transition {
+            follower: Follower {
+                failing: true,
+                ..follower
+            },
+            report: (!follower.failing).then_some(e),
+            store: None,
+        },
+    }
+}
+
+fn follow_once(file: &Path, follower: Follower) -> Follower {
+    let done = transition(
+        follower,
+        follow_step(follower.cursor, fetch_outbox, event_pub),
+    );
+    done.report
+        .iter()
+        .for_each(|e| eprintln!("plan-review: {e}"));
+    done.store
+        .and_then(|cursor| write_cursor(file, cursor).err())
+        .iter()
+        .for_each(|e| eprintln!("plan-review: warning: {e}"));
+    done.follower
+}
+
+pub fn follow() -> Result<(), String> {
+    let file = cursor_file()?;
+    let start = Follower {
+        cursor: read_cursor(&file)?,
+        failing: false,
+    };
+    iter::repeat(())
+        .try_fold(start, |follower, ()| {
+            let next = follow_once(&file, follower);
+            thread::sleep(FOLLOW_EVERY);
+            Ok::<_, String>(next)
+        })
+        .map(|_| ())
+}
+
 pub fn intake(event: &str) -> Result<(), String> {
     let fields: Map<String, Value> =
         serde_json::from_str(event).map_err(|_| "the event is not a JSON object")?;
@@ -223,3 +405,7 @@ fn escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/client.rs"]
+mod tests;

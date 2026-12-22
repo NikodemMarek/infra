@@ -16,8 +16,8 @@ use crate::ask::{self, AskRequest, Open, Question};
 use crate::dashboard::{self, Event, Snapshot, Waiting};
 use crate::render::render;
 use crate::store::{
-    addr, clean_title, event_pub, now, origin, valid_id, valid_session, write_private, Meta,
-    Requested, Store, MAX_HTML,
+    addr, clean_title, now, origin, valid_id, valid_session, write_private, Meta, Requested, Store,
+    MAX_HTML,
 };
 
 const PANEL: &str = include_str!("../assets/panel.html");
@@ -205,7 +205,7 @@ pub fn handle(
     }
     let (path, query) = req.url.split_once('?').unwrap_or((&req.url, ""));
     if let Some(api) = path.strip_prefix("/api/") {
-        return handle_api(store, req, api, publish).into();
+        return handle_api(store, req, api, query, publish).into();
     }
     if req.method == "POST" && path == "/action" {
         return action(req, publish).into();
@@ -259,6 +259,7 @@ fn handle_api(
     store: &Store,
     req: &Request,
     api: &str,
+    query: &str,
     publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
 ) -> Response {
     if req.origin.is_some() {
@@ -271,6 +272,7 @@ fn handle_api(
         ("POST", &["dashboard"]) => post_dashboard(store, &req.body),
         ("GET", &["dashboard"]) => get_dashboard(store),
         ("GET", &["reviews"]) => reviews(store),
+        ("GET", &["outbox"]) => outbox(store, query),
         ("GET", &["feedback", id, n]) => feedback(store, id, n),
         _ => not_found(),
     }
@@ -498,6 +500,23 @@ fn script(source: &'static str) -> Response {
 fn reviews(store: &Store) -> Response {
     match store.list(&origin()) {
         Ok(lines) => Response::new(200, "text/plain; charset=utf-8", lines),
+        Err(e) => error(500, &e),
+    }
+}
+
+fn outbox(store: &Store, query: &str) -> Response {
+    let after = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("after="))
+        .map(|after| after.parse::<u64>());
+    let Ok(after) = after.transpose() else {
+        return error(400, "after must be a number");
+    };
+    match store
+        .outbox_page(after)
+        .and_then(|page| serde_json::to_string(&page).map_err(|e| e.to_string()))
+    {
+        Ok(body) => Response::new(200, "application/json", body),
         Err(e) => error(500, &e),
     }
 }
@@ -758,7 +777,9 @@ fn answer<'scope, 'env>(
         .take(MAX_PUBLISH_BODY as u64 + 1)
         .read_to_end(&mut req.body);
     let outcome = match read {
-        Ok(_) => handle(store, &req, &mut event_pub),
+        Ok(_) => handle(store, &req, &mut |kind, payload| {
+            store.append_outbox(kind, payload)
+        }),
         Err(_) => error(400, "the request body could not be read").into(),
     };
     let response = match outcome {

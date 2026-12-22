@@ -77,6 +77,11 @@ question is required; session (optional) is the session the question is about; o
     )]
     #[command(hide = true)]
     Serve,
+    #[command(
+        about = "publish the events the server queued on the local event bus (run by the plan-review-follow unit)"
+    )]
+    #[command(hide = true)]
+    Follow,
 }
 
 fn main() {
@@ -110,5 +115,6 @@ fn run(command: Command) -> Result<(), String> {
         }
         Command::List => client::list(),
         Command::Serve => server::serve(&Store::from_env()?),
+        Command::Follow => client::follow(),
     }
 }

@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -76,6 +76,13 @@ impl Env {
         e.addr = server.addr.clone();
         e.server = Some(server);
         e
+    }
+
+    pub fn restart(&mut self) {
+        self.server.take();
+        let server = self.start_server(&[], &[]);
+        self.addr = server.addr.clone();
+        self.server = Some(server);
     }
 
     pub fn origin(&self) -> String {
@@ -281,6 +288,24 @@ impl Env {
         }
         calls
     }
+}
+
+pub fn outbox(e: &Env, query: &str) -> Value {
+    let mut stream = TcpStream::connect(&e.addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /api/outbox{query} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        e.addr
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{answer}");
+    serde_json::from_str(body).unwrap_or_else(|err| panic!("{err}: {body}"))
 }
 
 pub fn now() -> u64 {

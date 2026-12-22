@@ -469,17 +469,17 @@ fn action(e: &Env, fields: &[(&str, &str)]) -> Resp {
 }
 
 fn published(e: &Env) -> Vec<(String, Value)> {
-    let log = e.log("event-pub.log");
-    let mut out = vec![];
-    let mut kind = String::new();
-    for line in log.lines() {
-        if let Some(t) = line.strip_prefix("type=") {
-            kind = t.to_string();
-        } else if let Some(s) = line.strip_prefix("stdin=") {
-            out.push((kind.clone(), serde_json::from_str(s).unwrap()));
-        }
-    }
-    out
+    common::outbox(e, "?after=0")["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| {
+            (
+                event["type"].as_str().unwrap().to_string(),
+                event["payload"].clone(),
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -538,7 +538,7 @@ fn action_tell_empty_or_blank_or_missing_text_is_400() {
         assert!(r.header("content-type").unwrap().starts_with("text/html"));
         assert!(!r.body.is_empty());
     }
-    assert_eq!(e.log("event-pub.log"), "");
+    assert!(published(&e).is_empty());
 }
 
 #[test]
@@ -555,7 +555,7 @@ fn action_bad_or_missing_kind_is_400() {
         let r = action(&e, &fields);
         assert_eq!(r.status, 400, "{fields:?}: {}", r.body);
     }
-    assert_eq!(e.log("event-pub.log"), "");
+    assert!(published(&e).is_empty());
 }
 
 #[test]
@@ -564,7 +564,7 @@ fn action_without_origin_is_403() {
     let body = form(&[("kind", "tell"), ("text", "hi")]);
     let r = request(&e.addr, "POST", "/action", &[FORM], &body);
     assert_eq!(r.status, 403, "{}", r.body);
-    assert_eq!(e.log("event-pub.log"), "");
+    assert!(published(&e).is_empty());
 }
 
 #[test]
@@ -587,7 +587,7 @@ fn action_with_foreign_origin_is_403() {
         );
         assert_eq!(r.status, 403, "origin {origin}: {}", r.body);
     }
-    assert_eq!(e.log("event-pub.log"), "");
+    assert!(published(&e).is_empty());
 }
 
 #[test]
@@ -605,18 +605,21 @@ fn action_with_wrong_host_is_403_even_with_matching_origin() {
         &form(&[("kind", "tell"), ("text", "hi")]),
     );
     assert_eq!(r.status, 403, "{}", r.body);
-    assert_eq!(e.log("event-pub.log"), "");
+    assert!(published(&e).is_empty());
 }
 
 #[test]
-fn action_event_pub_failure_is_502_with_error_fragment() {
+fn action_outbox_failure_is_502_with_error_fragment() {
     let e = Env::new();
-    e.set_flag("event-pub.fail", "");
+    std::fs::create_dir_all(e.root().join("outbox.jsonl")).unwrap();
     let r = action(&e, &[("kind", "tell"), ("text", "hi")]);
     assert_eq!(r.status, 502, "{}", r.body);
     assert!(r.header("content-type").unwrap().starts_with("text/html"));
-    assert!(r.body.contains("could not send"), "{}", r.body);
-    assert!(r.body.contains("event-pub failed"), "{}", r.body);
+    assert!(
+        r.body.contains("could not send: cannot write the outbox: "),
+        "{}",
+        r.body
+    );
 }
 
 #[test]

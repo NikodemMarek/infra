@@ -52,7 +52,7 @@ fn publish_one(e: &Env) -> String {
 
 fn assert_no_side_effects(e: &Env) {
     assert!(e.ids().is_empty(), "no review dir expected: {:?}", e.ids());
-    assert_eq!(e.log("event-pub.log"), "");
+    assert!(outbox(e).is_empty());
 }
 
 #[test]
@@ -243,36 +243,35 @@ fn publish_of_an_old_review_itself_makes_next_revision() {
 fn publish_sends_review_requested_event() {
     let e = Env::new();
     let id = publish_one(&e);
-    let log = e.log("event-pub.log");
-    let mut lines = log.lines();
-    assert_eq!(lines.next(), Some("type=review.requested"));
-    let stdin = lines.next().unwrap().strip_prefix("stdin=").unwrap();
-    assert_eq!(lines.next(), None);
-    let v: Value = serde_json::from_str(stdin).unwrap();
     let token = e.meta(&id)["token"].clone();
     assert_eq!(
-        v,
-        json!({"review": id, "revision": 1, "session": "sess-1", "title": "My plan", "token": token})
+        outbox(&e),
+        vec![
+            json!({"seq": 1, "type": "review.requested", "payload": {"review": id, "revision": 1, "session": "sess-1", "title": "My plan", "token": token}})
+        ]
     );
 
     e.write_plan("plan.html", "v2");
     assert_eq!(e.publish("plan.html", "Second").code, 0);
-    let log = e.log("event-pub.log");
-    let last = log.lines().last().unwrap().strip_prefix("stdin=").unwrap();
     assert_eq!(
-        serde_json::from_str::<Value>(last).unwrap(),
-        json!({"review": id, "revision": 2, "session": "sess-1", "title": "Second", "token": token})
+        outbox(&e).last().unwrap(),
+        &json!({"seq": 2, "type": "review.requested", "payload": {"review": id, "revision": 2, "session": "sess-1", "title": "Second", "token": token}})
     );
 }
 
 #[test]
-fn publish_event_pub_failure_exits_1_and_keeps_snapshot() {
+fn publish_outbox_failure_exits_1_and_keeps_snapshot() {
     let e = Env::new();
-    e.set_flag("event-pub.fail", "");
+    fs::create_dir_all(e.root().join("outbox.jsonl")).unwrap();
     e.write_plan("plan.html", "v1");
     let o = e.publish("plan.html", "t");
     assert_eq!(o.code, 1);
-    assert!(o.stderr.starts_with("plan-review: "), "{}", o.stderr);
+    assert!(
+        o.stderr
+            .starts_with("plan-review: cannot write the outbox: "),
+        "{}",
+        o.stderr
+    );
     assert!(
         o.stderr
             .contains("(the snapshot r1 is kept, publish again for the next revision)"),
@@ -280,7 +279,11 @@ fn publish_event_pub_failure_exits_1_and_keeps_snapshot() {
         o.stderr
     );
     assert_eq!(o.stdout, "");
-    let ids = e.ids();
+    let ids: Vec<String> = e
+        .ids()
+        .into_iter()
+        .filter(|id| id != "outbox.jsonl")
+        .collect();
     assert_eq!(ids.len(), 1);
     let id = &ids[0];
     assert_eq!(e.meta(id)["revision"], 1);
@@ -289,7 +292,7 @@ fn publish_event_pub_failure_exits_1_and_keeps_snapshot() {
         "v1"
     );
 
-    e.clear_flag("event-pub.fail");
+    fs::remove_dir(e.root().join("outbox.jsonl")).unwrap();
     e.write_plan("plan.html", "v2");
     assert_eq!(e.publish("plan.html", "t").code, 0);
     assert_eq!(e.ids(), vec![id.clone()]);
@@ -853,7 +856,7 @@ fn list_does_not_modify_the_store() {
         .unwrap()
         .mtime();
     assert_eq!(before, after);
-    assert_eq!(e.log("event-pub.log").lines().count(), 2);
+    assert_eq!(outbox(&e).len(), 1);
 }
 
 #[test]
@@ -1452,6 +1455,13 @@ fn notice_multibyte_cut_counts_chars_and_does_not_panic() {
     }
 }
 
+fn outbox(e: &Env) -> Vec<Value> {
+    common::outbox(e, "?after=0")["events"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
 fn http_get(addr: &str, path: &str) -> String {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(addr).unwrap();
@@ -1524,7 +1534,10 @@ fn ask_html(e: &Env) -> String {
 }
 
 fn requested_count(e: &Env) -> usize {
-    e.log("event-pub.log").matches("review.requested").count()
+    outbox(e)
+        .iter()
+        .filter(|event| event["type"] == "review.requested")
+        .count()
 }
 
 fn http_post_submit(e: &Env, path: &str, body: &str) -> String {
@@ -1752,7 +1765,9 @@ fn ask_answers_over_http_leave_the_page_and_stay_accepted_on_old_revisions() {
     assert!(r.starts_with("HTTP/1.1 200"), "{r}");
     assert!(e.root().join(&id).join("feedback-r1.json").exists());
     assert_eq!(e.meta(&id)["revision"], 2);
-    assert!(e.log("event-pub.log").contains("review.submitted"));
+    assert!(outbox(&e)
+        .iter()
+        .any(|event| event["type"] == "review.submitted"));
     assert_eq!(requested_count(&e), 1);
     let html = ask_html(&e);
     assert!(!html.contains(&format!("id=\"{a}\"")), "{html}");

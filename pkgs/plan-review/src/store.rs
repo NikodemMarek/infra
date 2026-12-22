@@ -3,7 +3,6 @@ use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,6 +17,8 @@ const MAX_TITLE_CHARS: usize = 200;
 const KEEP_SECS: u64 = 604_800;
 const DEFAULT_ADDR: &str = "127.0.0.1:4388";
 const DASHBOARD_FILE: &str = "dashboard.json";
+const OUTBOX_FILE: &str = "outbox.jsonl";
+const OUTBOX_PAGE: usize = 100;
 
 pub fn addr() -> String {
     env::var("PLAN_REVIEW_ADDR")
@@ -34,7 +35,29 @@ pub struct Store {
     pub root: PathBuf,
     generation: Mutex<u64>,
     changed: Condvar,
+    outbox_last: Mutex<u64>,
     pub dashboard: Dashboard,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct OutboxEvent {
+    pub seq: u64,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub payload: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    #[serde(flatten)]
+    event: OutboxEvent,
+    at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct OutboxPage {
+    pub events: Vec<OutboxEvent>,
+    pub last: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,14 +92,71 @@ pub struct Requested {
 }
 
 impl Store {
-    pub fn new(root: PathBuf) -> Store {
+    pub fn new(root: PathBuf) -> Result<Store, String> {
         let dashboard = Dashboard::load(&root.join(DASHBOARD_FILE));
-        Store {
+        let outbox_last = read_outbox(&root)?
+            .iter()
+            .map(|e| e.event.seq)
+            .max()
+            .unwrap_or(0);
+        Ok(Store {
             root,
             generation: Mutex::new(0),
             changed: Condvar::new(),
+            outbox_last: Mutex::new(outbox_last),
             dashboard,
-        }
+        })
+    }
+
+    pub fn append_outbox(&self, kind: &str, payload: &Value) -> Result<(), String> {
+        let fail = |e: String| format!("cannot write the outbox: {e}");
+        let mut last = self
+            .outbox_last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let at = now();
+        let seq = *last + 1;
+        let added = Stored {
+            event: OutboxEvent {
+                seq,
+                kind: kind.to_string(),
+                payload: payload.clone(),
+            },
+            at,
+        };
+        let data = read_outbox(&self.root)
+            .map_err(fail)?
+            .iter()
+            .filter(|e| e.at >= at.saturating_sub(KEEP_SECS))
+            .chain([&added])
+            .map(|e| serde_json::to_string(e).map(|line| line + "\n"))
+            .collect::<Result<String, _>>()
+            .map_err(|e| fail(e.to_string()))?;
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.root)
+            .map_err(|e| fail(format!("cannot create {}: {e}", self.root.display())))?;
+        write_atomic(&self.root.join(OUTBOX_FILE), data.as_bytes()).map_err(fail)?;
+        *last = seq;
+        Ok(())
+    }
+
+    pub fn outbox_page(&self, after: Option<u64>) -> Result<OutboxPage, String> {
+        let last = *self
+            .outbox_last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let events = match after {
+            Some(after) => read_outbox(&self.root)?
+                .into_iter()
+                .map(|e| e.event)
+                .filter(|e| e.seq > after)
+                .take(OUTBOX_PAGE)
+                .collect(),
+            None => vec![],
+        };
+        Ok(OutboxPage { events, last })
     }
 
     pub fn generation(&self) -> u64 {
@@ -107,14 +187,7 @@ impl Store {
     }
 
     pub fn from_env() -> Result<Store, String> {
-        let state = match env::var("XDG_STATE_HOME") {
-            Ok(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
-            _ => {
-                let home = env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
-                PathBuf::from(home).join(".local/state")
-            }
-        };
-        Ok(Store::new(state.join("plan-review")))
+        Store::new(state_dir()?.join("plan-review"))
     }
 
     pub fn snapshot(
@@ -274,6 +347,28 @@ impl Store {
     }
 }
 
+pub fn state_dir() -> Result<PathBuf, String> {
+    match env::var("XDG_STATE_HOME") {
+        Ok(dir) if Path::new(&dir).is_absolute() => Ok(PathBuf::from(dir)),
+        _ => {
+            let home = env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
+            Ok(PathBuf::from(home).join(".local/state"))
+        }
+    }
+}
+
+fn read_outbox(root: &Path) -> Result<Vec<Stored>, String> {
+    let path = root.join(OUTBOX_FILE);
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
 pub fn review_ref(event: &str) -> Result<Option<ReviewRef>, String> {
     let event: Map<String, Value> =
         serde_json::from_str(event).map_err(|_| "the event is not a JSON object")?;
@@ -345,34 +440,4 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let tmp = PathBuf::from(tmp);
     write_private(&tmp, data)?;
     fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
-}
-
-pub fn event_pub<T: Serialize>(kind: &str, payload: &T) -> Result<(), String> {
-    let payload = serde_json::to_string(payload).map_err(|e| e.to_string())?;
-    let mut child = Command::new("event-pub")
-        .arg(kind)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => "event-pub not found".to_string(),
-            _ => format!("event-pub: {e}"),
-        })?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(payload.as_bytes());
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("event-pub: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    Err(
-        match stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
-            Some(line) => line.to_string(),
-            None => format!("event-pub failed: {}", out.status),
-        },
-    )
 }

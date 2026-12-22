@@ -320,7 +320,7 @@ flowchart LR
   gw -->|"post"| syn
 ```
 
-- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`).
+- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed, plan-review-follow) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`).
 - Events are durable in the JetStream stream `EVENTS` (`events.>`, interest retention, 24 hours, 256 MB), created by `event-handlers` at start (`event-stream-ensure`): `event-pub` fails unless the event is stored, and each handler is a durable pull consumer named after it, so events published while `event-handlers` is down are delivered on restart. A message is acked when it is pulled, before its handler runs. Subjects outside `events.` (`matrix-inbox`) stay core NATS.
 - Leaf link (`pkgs/nats-server/leafnodes.conf`, only with `services.agents.natsLeafnode`, on in `yenn`) denies `events.>`, `$SYS.>`, `$JS.>`, `$KV.>`, `$O.>`, `_INBOX.>`: events stay on `yenn`.
 - `matrix-inbox` is a second `event-handlers` instance (`matrix.command.yenn`), verifies `pkgs/matrix-inbox/gateway.pub`.
@@ -350,15 +350,16 @@ flowchart LR
   eh["event-handlers"]
   u(["user: browser"])
   s -->|"publish, ask, list: HTTP"| srv
-  srv -->|"review.requested"| nats --> eh
+  fol["plan-review-follow"]
+  fol -->|"GET /api/outbox"| srv
+  fol -->|"event-pub"| nats --> eh
   eh -->|"notification, Open"| u
   u -->|"annotations, message"| srv
-  srv -->|"review.submitted"| nats
   eh -->|"notice: GET feedback, jw msg"| s
 ```
 
 - `plan-review publish <file> "<title>"` (session `$AGENT_SESSION`); `plan-review list` shows reviews. `plan-review ask` adds questions (JSON on stdin: `questions` with `question`, `session`, `options`, `free_text`) to the session's one standing questions page and prints its URL (the same every time) and every open question with its id and options; the answers come back as the page's feedback and answered questions leave the page. `plan-review ask --remove <id>...` withdraws questions, `plan-review ask --list` prints the open ones.
-- Server: `podman-plan-review.service`, `127.0.0.1:4388`, volume `plan-review`; API `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`; the questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events). It must run, else `cannot reach the plan-review server`.
+- Server: `podman-plan-review.service`, `127.0.0.1:4388`, volume `plan-review`; API `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`, `GET /api/outbox?after=<seq>`; the server never publishes events itself: it appends them to `outbox.jsonl` in its state (kept 7 days) and the user service `plan-review-follow` (`plan-review follow`, cursor in `~/.local/state/plan-review-follow/cursor`) pulls them and publishes them with `event-pub`, at least once; the questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events). It must run, else `cannot reach the plan-review server`.
 - Full feedback: `curl -s http://127.0.0.1:4388/api/feedback/<review>/<revision> | jq -r .text`.
 
 ## External infrastructure
