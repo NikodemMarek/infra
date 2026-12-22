@@ -23,14 +23,15 @@
 
   used = lib.unique (lib.concatMap (b: lib.attrNames (b.keys or {})) (lib.attrValues buckets));
 
-  invalid = lib.concatMap (b:
-    lib.subtractLists ["website" "quota" "keys"] (lib.attrNames b)
-    ++ lib.subtractLists ["read" "write" "owner"] (lib.concatLists (lib.attrValues (b.keys or {}))))
-  (lib.attrValues buckets);
+  invalid =
+    lib.concatMap (b:
+      lib.subtractLists ["website" "quota" "keys"] (lib.attrNames b)
+      ++ lib.subtractLists ["read" "write" "owner"] (lib.concatLists (lib.attrValues (b.keys or {}))))
+    (lib.attrValues buckets);
 
   grants = lib.concatLists (lib.mapAttrsToList (bucket: b:
-    lib.mapAttrsToList (key: perms: "[${lib.escapeShellArg "${bucket}/${key}"}]=${lib.escapeShellArg (lib.concatStringsSep " " perms)}") (b.keys or {}))
-  buckets);
+      lib.mapAttrsToList (key: perms: "[${lib.escapeShellArg "${bucket}/${key}"}]=${lib.escapeShellArg (lib.concatStringsSep " " perms)}") (b.keys or {}))
+    buckets);
 
   bucketCall = name: b: let
     bucket = lib.escapeShellArg name;
