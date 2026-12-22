@@ -244,6 +244,20 @@ fn old_queue_entry_with_an_open_turn_is_not_queued() {
     assert_eq!(stall(&headless_open(1.0), &mate(), &observed, NOW), None);
 }
 
+fn limited(record: Record, minutes: f64) -> Record {
+    Record {
+        status: text("limited"),
+        status_at: Some(ago(minutes)),
+        ..record
+    }
+}
+
+#[test]
+fn interactive_limited_is_never_stalled() {
+    let child = limited(interactive("busy", None), 50.0);
+    assert_eq!(stall(&child, &mate(), &seen(true), NOW), None);
+}
+
 fn unacked(queued_minutes: Option<f64>) -> Observed {
     Observed {
         oldest_queued: queued_minutes.map(ago),

@@ -4,7 +4,7 @@ use serde_json::Value;
 
 pub const STDIN_MARKER: &str = "-";
 
-const REPORTABLE_STATES: [&str; 3] = ["busy", "idle", "waiting"];
+const REPORTABLE_STATES: [&str; 4] = ["busy", "idle", "waiting", "limited"];
 const STATUS_FLAGS: [&str; 2] = ["--waiting-for", "--cache-expires-at"];
 const SET_FLAGS: [&str; 2] = ["--title", "--mr"];
 const WAITING_EVENT: &str = "claude.waiting";
@@ -161,7 +161,7 @@ fn jw(session: &str, words: &[&str], stdin: &str, lookup: Lookup) -> Result<Forw
             Ok(pass(owned(words)))
         }
         ["session", "status", ..] => Err(Denied::Command(
-            "jw session status takes busy, idle or waiting with --waiting-for and --cache-expires-at"
+            "jw session status takes busy, idle, waiting or limited with --waiting-for and --cache-expires-at"
                 .to_string(),
         )),
         ["session", "get"] => Ok(pass(owned(&["session", "get", "-s", session]))),

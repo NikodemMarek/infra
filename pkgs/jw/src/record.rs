@@ -18,6 +18,7 @@ const RESULT_TEXT_MAX: usize = 262144;
 const TRUNCATED: &str = "\n[truncated]";
 const TRUNCATED_JSON_LEN: usize = TRUNCATED.len() + 1;
 pub const MATE_KIND: &str = "mate";
+pub const LIMITED: &str = "limited";
 
 #[derive(Default, Serialize, Clone, Debug, PartialEq)]
 pub struct MrMark {
@@ -473,8 +474,10 @@ impl Records {
     ) -> Result<(), String> {
         self.update(name, |r| {
             let mut changed = false;
-            let unchanged = r.status.as_deref() == Some(state) && r.waiting_for == waiting_for;
-            if r.status.as_deref() != Some("done") && !unchanged {
+            let current = r.status.as_deref();
+            let unchanged = current == Some(state) && r.waiting_for == waiting_for;
+            let keeps_limit = current == Some(LIMITED) && state == "idle";
+            if current != Some("done") && !unchanged && !keeps_limit {
                 r.status = Some(state.to_string());
                 r.status_at = Some(now());
                 r.waiting_for = waiting_for.clone();

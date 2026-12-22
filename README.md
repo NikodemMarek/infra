@@ -271,6 +271,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | `review-requests` | `review-requests [--exclude PROJECT]... HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`), skipping the excluded projects (e.g. ones a bot approves); timer wherever `services.agents.forgeHosts` is set (`yenn`, and the work laptop through `homeModules.agents`) |
 | `jw` | agent sessions, one clone each (`jw --help`); `jw review <MR url>` makes a clone at the MR head, `r-<repo>-<number>` in the sessions root |
 | `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS JetStream, `event-stream-ensure` |
+| `limit-resume` | timer (every minute, `modules/agents/units.nix`): publishes `session.message` "continue" once for each session `jw` marks `limited`, after the usage limit has reset (`~/.local/state/claude-usage.json`: the latest exhausted reset, else the earliest upcoming reset, else 5 hours after the mark); sent marks in `~/.local/state/limit-resume/sent` |
 | `event-handlers` | user service (defined in `modules/agents/units.nix`) running `pkgs/event-handlers/handlers` |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | `plan-review` | HTML plan reviews in the browser |
@@ -319,7 +320,7 @@ flowchart LR
   gw -->|"post"| syn
 ```
 
-- The agent units (shpool, event-handlers, jw-reap, review-requests, dashboard-feed) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`).
+- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`).
 - Events are durable in the JetStream stream `EVENTS` (`events.>`, interest retention, 24 hours, 256 MB), created by `event-handlers` at start (`event-stream-ensure`): `event-pub` fails unless the event is stored, and each handler is a durable pull consumer named after it, so events published while `event-handlers` is down are delivered on restart. A message is acked when it is pulled, before its handler runs. Subjects outside `events.` (`matrix-inbox`) stay core NATS.
 - Leaf link (`pkgs/nats-server/leafnodes.conf`, only with `services.agents.natsLeafnode`, on in `yenn`) denies `events.>`, `$SYS.>`, `$JS.>`, `$KV.>`, `$O.>`, `_INBOX.>`: events stay on `yenn`.
 - `matrix-inbox` is a second `event-handlers` instance (`matrix.command.yenn`), verifies `pkgs/matrix-inbox/gateway.pub`.
@@ -333,6 +334,7 @@ flowchart LR
 | `events.claude.waiting`, `events.session.result` | `report` | message to the supervisor session |
 | `events.forge.pipeline_failed`, `events.forge.comment`, `events.forge.merged` | `forge` | message to the MR's session |
 | `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
+| `events.session.message` | `session-message` | `text` as a message to session `to`, resuming it when stopped (published by `limit-resume`) |
 | `events.review.requested` | `review-intake` | notification that opens the review |
 | `events.forge.review_requested` | `mr-review` | `task.new` for the clone URL at the head commit (`forge pr view`) of a merge/pull request whose review is requested, passing the MR url as `url` (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), with a review prompt, on `model` `sonnet` |
 | `events.review.submitted` | `review` | feedback message to the session |

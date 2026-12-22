@@ -17,7 +17,7 @@ use crate::agent::{launch_argv, session_workspace, Role, Sandboxed};
 use crate::cmd::event_pub;
 use crate::jj::{is_commit_id, Jj};
 use crate::kv::nats_url;
-use crate::record::{now, Queued, Record, Records, ResultKind};
+use crate::record::{now, Queued, Record, Records, ResultKind, LIMITED};
 use crate::repos::state_dir;
 use crate::systemd::Systemd;
 
@@ -560,6 +560,7 @@ fn idle_at(record: &Record, seq: u64, nothing_queued: bool) -> bool {
     record.result_seq == seq
         && record.turn_base != Some(record.result_seq)
         && record.status.as_deref() != Some("done")
+        && record.status.as_deref() != Some(LIMITED)
         && nothing_queued
 }
 
@@ -661,10 +662,14 @@ fn run_turn(
         if let Some(head) = &head {
             r.head = head.clone();
         }
-        if r.status.as_deref() != Some("done") {
-            r.status = Some("idle".to_string());
+        match r.status.as_deref() {
+            Some(LIMITED) => {}
+            Some("done") => r.status_at = Some(now()),
+            _ => {
+                r.status = Some("idle".to_string());
+                r.status_at = Some(now());
+            }
         }
-        r.status_at = Some(now());
         true
     })?;
     match written {

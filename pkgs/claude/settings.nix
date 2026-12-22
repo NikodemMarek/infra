@@ -105,6 +105,18 @@
         ];
       }
     ];
+    StopFailure = [
+      {
+        matcher = "rate_limit|billing_error";
+        hooks = [
+          {
+            type = "command";
+            command = "claude-status-hook limited || true";
+            timeout = 10;
+          }
+        ];
+      }
+    ];
     UserPromptSubmit = [
       {
         hooks = [

@@ -102,6 +102,15 @@ in {
           TimeoutStartSec = "20min";
         };
       };
+
+      limit-resume = {
+        Unit.Description = "Send continue to sessions whose turn ended on the usage limit once it has reset";
+        Service = {
+          Type = "oneshot";
+          Environment.PATH = pathEnv [cfg.jwPackage];
+          ExecStart = lib.getExe pkgs.limit-resume;
+        };
+      };
     }
     // lib.optionalAttrs hasForge {
       review-requests = {
@@ -138,6 +147,14 @@ in {
       jw-reap = {
         Timer = {
           OnCalendar = "*:0/3";
+          Persistent = true;
+        };
+        Install.WantedBy = ["timers.target"];
+      };
+
+      limit-resume = {
+        Timer = {
+          OnCalendar = "*:*";
           Persistent = true;
         };
         Install.WantedBy = ["timers.target"];
