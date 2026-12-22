@@ -36,6 +36,13 @@ in {
   imports = [../agents/options.nix];
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.ntfyUrl == null || cfg.ntfyTokenFile != null;
+        message = "services.agents.ntfyUrl needs services.agents.ntfyTokenFile to publish to the ntfy server.";
+      }
+    ];
+
     home.packages = units.packages;
 
     services.podman = {

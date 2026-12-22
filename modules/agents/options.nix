@@ -26,6 +26,16 @@
       default = null;
       description = "File holding the read-only GitHub token the forge units (jw-reap, review-requests, dashboard-feed) use as GH_TOKEN";
     };
+    ntfyUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Base URL of the ntfy server the event handlers push phone notifications to; null disables them";
+    };
+    ntfyTokenFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "File holding the ntfy access token used to publish to ntfyUrl";
+    };
     sshAuthSock = lib.mkOption {
       type = lib.types.str;
       default = "%t/ssh-agent";

@@ -148,6 +148,7 @@ Deploy nodes: ssh as `maintenance` (passwordless sudo only for deploy-rs). `tris
 - `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`) is the login of headless claude runs, i.e. jw workers (`claude setup-token`, about a year): renew the item, then `host-switch` (see `pkgs/claude/README.md`, "Headless runs").
 - `yenn/GITHUB_COORDINATOR_TOKEN` (project `hosts`) is the GitHub token of sandboxed coordinators (`jw agent --sandbox`): renew the item, then `host-switch`.
 - `yenn/GITHUB_READ_TOKEN` (project `hosts`) is the read-only GitHub token of the forge units (`jw-reap`, `review-requests`, `dashboard-feed`): renew the item, then `host-switch`.
+- `yenn/NTFY_TOKEN` (project `hosts`) is the ntfy token of the phone pushes (`services.agents.ntfyTokenFile`); it must be in `ntfy/auth_tokens` (project `cluster`).
 
 ### regis
 
@@ -272,7 +273,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | `jw` | agent sessions, one clone each (`jw --help`); `jw review <MR url>` makes a clone at the MR head, `r-<repo>-<number>` in the sessions root |
 | `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS JetStream, `event-stream-ensure` |
 | `limit-resume` | timer (every minute, `modules/agents/units.nix`): publishes `session.message` "continue" once for each session `jw` marks `limited`, after the usage limit has reset (`~/.local/state/claude-usage.json`: the latest exhausted reset, else the earliest upcoming reset, else 5 hours after the mark); sent marks in `~/.local/state/limit-resume/sent` |
-| `event-handlers` | user service (defined in `modules/agents/units.nix`) running `pkgs/event-handlers/handlers` |
+| `event-handlers` | user service (defined in `modules/agents/units.nix`) running `pkgs/event-handlers/handlers`; `phone-push` (stdin JSON `{title, message, priority?}`) publishes to ntfy when `NTFY_URL` is set |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | `plan-review` | HTML plan reviews in the browser |
 | `dashboard-feed` | user service wherever `services.agents.forgeHosts` is set (`yenn`, and the work laptop through `homeModules.agents`) posting snapshots of sessions, MRs, to-dos and Claude usage to the plan-review dashboard, see `pkgs/dashboard-feed/README.md` |
@@ -320,7 +321,7 @@ flowchart LR
   gw -->|"post"| syn
 ```
 
-- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`).
+- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`, `ntfyUrl`, `ntfyTokenFile`).
 - Events are durable in the JetStream stream `EVENTS` (`events.>`, interest retention, 24 hours, 256 MB), created by `event-handlers` at start (`event-stream-ensure`): `event-pub` fails unless the event is stored, and each handler is a durable pull consumer named after it, so events published while `event-handlers` is down are delivered on restart. A message is acked when it is pulled, before its handler runs. Subjects outside `events.` (`matrix-inbox`) stay core NATS.
 - Leaf link (`pkgs/nats-server/leafnodes.conf`, only with `services.agents.natsLeafnode`, on in `yenn`) denies `events.>`, `$SYS.>`, `$JS.>`, `$KV.>`, `$O.>`, `_INBOX.>`: events stay on `yenn`.
 - `matrix-inbox` is a second `event-handlers` instance (`matrix.command.yenn`), verifies `pkgs/matrix-inbox/gateway.pub`.
@@ -331,14 +332,15 @@ flowchart LR
 | `events.mate.task` | `mate-task` | message to the first mate with the task text and image paths (published by `agent-task`, the Super+C popup); a desktop notification when there is no or more than one mate |
 | `events.task.failed` | `notify-normal` | desktop notification |
 | `events.backup.>` | `notify-critical` | critical notification |
-| `events.claude.waiting`, `events.session.result` | `report` | message to the supervisor session |
+| `events.task.failed`, `events.backup.>`, `events.review.requested`, `events.session.stalled` | `phone` | push to the `agents` topic of ntfy (`phone-push`, only with `services.agents.ntfyUrl`); `review.requested` priority 4, `session.stalled` and `task.failed` 3, `backup.*` 4 |
+| `events.claude.waiting`, `events.session.result`, `events.session.stalled` | `report` | message to the supervisor session |
 | `events.forge.pipeline_failed`, `events.forge.comment`, `events.forge.merged` | `forge` | message to the MR's session |
 | `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
 | `events.session.message` | `session-message` | `text` as a message to session `to`, resuming it when stopped (published by `limit-resume`) |
 | `events.review.requested` | `review-intake` | notification that opens the review |
 | `events.forge.review_requested` | `mr-review` | `task.new` for the clone URL at the head commit (`forge pr view`) of a merge/pull request whose review is requested, passing the MR url as `url` (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), with a review prompt, on `model` `sonnet` |
 | `events.review.submitted` | `review` | feedback message to the session |
-| `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |
+| `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification (and a phone push) on a limit hit and at 80% / 95% |
 
 ### Plan reviews
 
@@ -392,6 +394,7 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 | `matrix` | Synapse, mautrix `whatsapp`/`meta`, `gateway` | DB `matrix-postgres` |
 | `monitoring` | VictoriaMetrics, kube-state-metrics, Loki, Grafana | |
 | `nats` | hub on `triss`, no JetStream | new client namespace: add to NetworkPolicy |
+| `ntfy` | ntfy server, push notifications of the agent events to the phone; topic `agents`, `deny-all` with users and tokens from the Secret | `ntfy.nkmrk.com`, see App notes |
 | `omniverse` | git-sync, WebDAV, radicale | |
 | `wireguard` | VPN on `triss`, Mullvad egress | |
 
@@ -404,6 +407,7 @@ Internal service (`<name>.nkmrk.com`, listener `internal`): HTTPRoute with `sect
 - wireguard: Mullvad items `wireguard/mullvad_*`; peers `10.13.13.2-127` limited, `10.13.13.128-254` full; new peer: next free `10.13.13.N/32` in `wg0.conf`, client `DNS = 10.43.0.53`, `MTU = 1200`, `Endpoint = vpn.nkmrk.com:51820`; `yenn` is a peer: `sudo networkctl down wg0` / `up`.
 - matrix: new user: `kubectl -n matrix exec -it deploy/synapse -- register_new_matrix_user -c /config/homeserver.yaml http://localhost:8008` (`matrix/registration_shared_secret`); bot `@agents`, rooms `#agents`, `#mail`, `#alerts`; never type secrets in `#agents`.
 - mail-hook: `mail-hook/mail_hook_token` (`cluster`) must equal `TF_VAR_mail_hook_token` (`tofu`).
+- ntfy: items `ntfy/auth_users` (comma-separated `<user>:<bcrypt hash>:user` for `yenn` and `phone`, hash from `nix run nixpkgs#ntfy-sh -- user hash`) and `ntfy/auth_tokens` (`yenn:<token>:<label>`, token `tk_...` from `nix run nixpkgs#ntfy-sh -- token generate`); the same token is `yenn/NTFY_TOKEN` (project `hosts`). `yenn` publishes with the token, the phone logs in as `phone` with its password.
 - omniverse: `omniverse/calendar_subscriptions`, lines `<name> <url> [<display name>]` (`<name>` `[a-z0-9][a-z0-9-]*`, `<url>` http(s) or webcal); remove a feed: drop its line, `kubectl -n omniverse exec deploy/radicale -- rm -r /data/collection-root/nikodem/sub-<name>`; refresh: `kubectl -n omniverse create job --from=cronjob/calendar-subscriptions refresh-now`.
 - monitoring: write `http://100.97.10.25:8428/api/v1/write`, Loki push `http://100.97.10.25:3100/loki/api/v1/push`; scrape pods with `prometheus.io/scrape: "true"` (`prometheus.io/port`, `prometheus.io/path`); targets: `kubectl -n monitoring port-forward svc/victoria-metrics-single-server 8428`, `/targets`; Alloy on every host (`host/features/global/monitoring.nix`); Grafana `grafana.${DOMAIN}`, user `admin`, `monitoring/grafana_admin_password`, dashboards in `monitoring/grafana/dashboards`; PVCs `victoria-metrics`, Loki `backup: skip`.
 

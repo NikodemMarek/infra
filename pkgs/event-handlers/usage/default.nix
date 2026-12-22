@@ -4,6 +4,7 @@
   util-linux,
   libnotify,
   jq,
+  phone-push,
 }:
 writeShellApplication {
   name = "event-handler-usage";
@@ -12,6 +13,7 @@ writeShellApplication {
     util-linux
     libnotify
     jq
+    phone-push
   ];
   text = ''
     event=$(cat)
@@ -31,9 +33,13 @@ writeShellApplication {
 
     jq -c .state <<<"$result" >"$usage_file.tmp"
     mv "$usage_file.tmp" "$usage_file"
+    exec 9>&-
 
     while IFS=$'\t' read -r urgency text; do
       notify-send -a usage -u "$urgency" -- "$text" || true
+      jq -cn --arg urgency "$urgency" --arg text "$text" '
+        {title: $text, priority: (if $urgency == "critical" then 4 else 3 end)}
+      ' | phone-push || true
     done < <(jq -r '.notes[] | [.urgency, .text] | @tsv' <<<"$result")
   '';
 }

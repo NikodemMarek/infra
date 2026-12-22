@@ -207,6 +207,10 @@ in {
       owner = "nikodem";
       group = "users";
     };
+    ntfy_token = {
+      owner = "nikodem";
+      group = "users";
+    };
   };
   systemd = {
     tmpfiles.rules = [
@@ -233,6 +237,8 @@ in {
       forgeHosts = ["github.com"];
       githubReadTokenFile = config.secrets.github_read_token.path;
       natsLeafnode = true;
+      ntfyUrl = "https://ntfy.nkmrk.com";
+      ntfyTokenFile = config.secrets.ntfy_token.path;
     };
     hypridle.enable = lib.mkForce false;
     syncthing.user = "nikodem";

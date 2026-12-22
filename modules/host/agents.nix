@@ -26,6 +26,13 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.ntfyUrl == null || cfg.ntfyTokenFile != null;
+        message = "services.agents.ntfyUrl needs services.agents.ntfyTokenFile to publish to the ntfy server.";
+      }
+    ];
+
     environment.systemPackages = units.packages;
 
     networking.nftables.tables.agents-loopback = {

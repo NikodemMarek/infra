@@ -68,10 +68,13 @@ in {
           StartLimitIntervalSec = 0;
         };
         Service = {
-          Environment = {
-            PATH = hostPath;
-            SSH_AUTH_SOCK = cfg.sshAuthSock;
-          };
+          Environment =
+            {
+              PATH = hostPath;
+              SSH_AUTH_SOCK = cfg.sshAuthSock;
+            }
+            // lib.optionalAttrs (cfg.ntfyUrl != null) {NTFY_URL = cfg.ntfyUrl;}
+            // lib.optionalAttrs (cfg.ntfyTokenFile != null) {NTFY_TOKEN_FILE = cfg.ntfyTokenFile;};
           ExecStart = lib.getExe pkgs.event-handlers;
           Restart = "always";
           RestartSec = 2;

@@ -4,6 +4,10 @@
 # any subject outside events. is reachable from the cluster.
 events.task.failed event-handler-notify-normal
 events.backup.> event-handler-notify-critical
+events.task.failed event-handler-phone
+events.backup.> event-handler-phone
+events.review.requested event-handler-phone
+events.session.stalled event-handler-phone
 events.task.new event-handler-task
 events.mate.task event-handler-mate-task
 events.usage.updated event-handler-usage

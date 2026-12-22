@@ -11,6 +11,7 @@
   handlers ? ./handlers,
 }: let
   notify = callPackage ./notify {};
+  phone-push = callPackage ./phone-push {};
   session-message = callPackage ./session-message {inherit notify;};
   forge = callPackage ./notice {
     inherit session-message;
@@ -39,7 +40,8 @@
     mate-task = callPackage ./mate-task {inherit notify session-message;};
     task = callPackage ./task {};
     tm = callPackage ./tm {};
-    usage = callPackage ./usage {};
+    usage = callPackage ./usage {inherit phone-push;};
+    phone = callPackage ./phone {inherit phone-push;};
   };
 
   runner = writeShellApplication {
