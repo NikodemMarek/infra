@@ -10,7 +10,6 @@
   rofi = pkgs.callPackage ./rofi {inherit (prev) rofi;};
   dunst = pkgs.callPackage ./dunst {inherit (prev) dunst;};
   jujutsu = pkgs.callPackage ./jujutsu {inherit (prev) jujutsu;};
-  waybar = pkgs.callPackage ./waybar {inherit (prev) waybar;};
   quickshell = pkgs.callPackage ./quickshell {inherit (prev) quickshell;};
   obsidian = pkgs.callPackage ./obsidian {inherit (prev) obsidian;};
   zen-browser = pkgs.callPackage ./zen-browser {inherit (prev) zen-browser;};
