@@ -235,7 +235,3 @@ async fn open_bucket(js: &jetstream::Context, b: Bucket) -> Result<Store, String
         .await
         .map_err(|e| e.to_string())
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/kv.rs"]
-mod unit_tests;

@@ -1,4 +1,4 @@
-use super::{Bucket, Kv, KvError};
+use crate::kv::{Bucket, Kv, KvError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "../common/nats.rs"]
