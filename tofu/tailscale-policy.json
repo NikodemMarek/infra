@@ -27,11 +27,12 @@
     }
   ],
   "tagOwners": {
-    "tag:server": [],
-    "tag:management": [],
+    "tag:tofu": [],
+    "tag:server": ["tag:tofu"],
+    "tag:management": ["tag:tofu"],
     "tag:ci": [],
     "tag:ci-cache": [],
-    "tag:manual-deploy": []
+    "tag:manual-deploy": ["tag:tofu"]
   },
   "autoApprovers": {
     "routes": {
