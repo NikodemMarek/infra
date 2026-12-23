@@ -136,6 +136,8 @@
 
     "Bash(jj *--config*)"
     "Bash(jj *--tool*)"
+    "Bash(jj * -R*)"
+    "Bash(jj *--repository*)"
     "Bash(jj util*)"
     "Bash(jj fix*)"
 
