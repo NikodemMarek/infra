@@ -2,6 +2,7 @@
   lib,
   writeShellApplication,
   agent-base-image,
+  agent-desktop,
   agent-egress-hook,
   agent-relay,
   podman,
@@ -97,18 +98,37 @@ in
         session=""
         dir=""
         coordinator=0
+        desktop=0
         while [ $# -gt 0 ]; do
           case $1 in
             --session) session=$2; shift 2 ;;
             --dir) dir=$2; shift 2 ;;
             --coordinator) coordinator=1; shift ;;
+            --desktop) desktop=1; shift ;;
             --) shift; break ;;
             *) echo "agent-sandbox: unknown option $1" >&2; exit 2 ;;
           esac
         done
-        if [ -z "$session" ] || [ -z "$dir" ] || [ $# -eq 0 ]; then
-          echo "usage: agent-sandbox --session NAME --dir DIR [--coordinator] -- CMD..." >&2
+        if [ -z "$session" ] || [ -z "$dir" ] || [ $# -eq 0 ] || [ "$coordinator$desktop" = 11 ]; then
+          echo "usage: agent-sandbox --session NAME --dir DIR [--coordinator | --desktop] -- CMD..." >&2
           exit 2
+        fi
+
+        desktop_args=()
+        if [ "$desktop" = 1 ]; then
+          wayland=''${WAYLAND_DISPLAY:-}
+          case $wayland in
+            "" | /*) ;;
+            *) wayland=''${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/$wayland} ;;
+          esac
+          if [ ! -S "$wayland" ]; then
+            echo "agent-sandbox: --desktop needs WAYLAND_DISPLAY to name a Wayland socket" >&2
+            exit 2
+          fi
+          desktop_args=(
+            -v "$wayland:/run/agent/wayland.sock" -e WAYLAND_DISPLAY=/run/agent/wayland.sock
+            -e PATH=/bin:${agent-desktop}/bin -e AGENT_DESKTOP_HOST_NOTIFY=0
+          )
         fi
 
         loader=${secretLoader "agent-sandbox-secrets" secrets}/bin/agent-sandbox-secrets
@@ -155,6 +175,7 @@ in
             -e HOME -e "AGENT_SESSION=$session" -e AGENT_HEADLESS \
             -e CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS \
             -e CLAUDE_CONFIG_DIR=/run/agent/claude -e AGENT_RELAY_SOCKET=/run/agent/relay.sock \
+            "''${desktop_args[@]}" \
             "$ref" "$@" || status=$?
 
         if [ "$coordinator" = 0 ]; then

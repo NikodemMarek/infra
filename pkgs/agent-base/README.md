@@ -14,6 +14,7 @@ Container sandbox for agent sessions.
 |--|--|
 | Mounts | the session's clone, `/nix/store` and the nix-daemon socket (read-only), the knowledge file and the `topics/` directory next to it (read-only), the session's claude config dir, its run dir (`XDG_RUNTIME_DIR`), the `agent-relay` socket of a per-session relay |
 | Env | the login token; a coordinator also the `coordinatorSecrets` (e.g. `GH_TOKEN`) |
+| `--desktop` | the user's Wayland socket and `agent-desktop`; not with `--coordinator` |
 | Memory | 6 GB |
 | Network | outbound through pasta, `agent-egress-hook` rejects private, tailnet, cluster and link-local ranges (only the internet is reachable); DNS only through pasta's forwarder |
 
