@@ -169,6 +169,9 @@ in {
     };
     hyprland = {
       enable = true;
+      package = pkgs.hyprland.override {
+        hypridle = pkgs.hypridle.override {suspend = false;};
+      };
       withUWSM = true;
       portalPackage = pkgs.xdg-desktop-portal-hyprland;
       xwayland.enable = true;

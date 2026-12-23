@@ -1,6 +1,7 @@
 {
   pkgs,
   hyprland,
+  hypridle,
   ...
 }:
 pkgs.symlinkJoin {
@@ -14,7 +15,7 @@ pkgs.symlinkJoin {
   };
   postBuild = let
     extraPkgs = [
-      pkgs.hypridle
+      hypridle
       pkgs.hyprlock
       pkgs.hyprpaper
       pkgs.rofi
