@@ -137,6 +137,7 @@ in {
         description = "Notify when the offsite backup is overdue";
         after = ["event-handlers.service"];
         unitConfig.ConditionUser = "nikodem";
+        restartIfChanged = false;
         serviceConfig = {
           Type = "oneshot";
           ExecStart = lib.getExe stale;

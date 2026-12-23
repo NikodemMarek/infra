@@ -90,7 +90,10 @@ in {
       };
 
       jw-reap = {
-        Unit.Description = "Publish MR activity and stalls of agent sessions, stop finished or long-idle ones and remove the clones whose work is safe";
+        Unit = {
+          Description = "Publish MR activity and stalls of agent sessions, stop finished or long-idle ones and remove the clones whose work is safe";
+          X-SwitchMethod = "keep-old";
+        };
         Service = {
           Type = "oneshot";
           Environment = {
@@ -113,7 +116,10 @@ in {
       };
 
       limit-resume = {
-        Unit.Description = "Send continue to sessions whose turn ended on the usage limit once it has reset";
+        Unit = {
+          Description = "Send continue to sessions whose turn ended on the usage limit once it has reset";
+          X-SwitchMethod = "keep-old";
+        };
         Service = {
           Type = "oneshot";
           Environment.PATH = pathEnv [cfg.jwPackage];
@@ -123,7 +129,10 @@ in {
     }
     // lib.optionalAttrs hasForge {
       review-requests = {
-        Unit.Description = "Publish a review_requested event for merge/pull requests newly waiting for the user's review";
+        Unit = {
+          Description = "Publish a review_requested event for merge/pull requests newly waiting for the user's review";
+          X-SwitchMethod = "keep-old";
+        };
         Service = {
           Type = "oneshot";
           Environment.PATH = pathEnv [

@@ -37,6 +37,7 @@ in {
   systemd.user = {
     services.vault-sync = {
       description = "Sync the vault with the git server";
+      restartIfChanged = false;
       unitConfig = {
         ConditionUser = "nikodem";
         ConditionPathExists = "%h/omniverse/.git/vault-sync-enabled";
