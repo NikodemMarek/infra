@@ -43,10 +43,10 @@
     secrets.CLAUDE_CODE_OAUTH_TOKEN = "/etc/agent-token";
   };
 
-  jw = (pkgs.jw.override {
+  jw = pkgs.jw.override {
     sessionsRoot = "/home/alice/sessions";
     inherit sandbox;
-  }).overrideAttrs {doCheck = false;};
+  };
 in
   pkgs.testers.runNixOSTest {
     name = "agent-sandbox";
