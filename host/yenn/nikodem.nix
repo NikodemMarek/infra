@@ -35,7 +35,6 @@
   };
 in {
   imports = [
-    ../features/optional/syncthing.nix
     ../features/optional/docker.nix
     ./persist.nix
   ];
@@ -239,6 +238,5 @@ in {
       dashboardServer = "dashboard.dashboard.svc.cluster.local:4388";
     };
     hypridle.enable = lib.mkForce false;
-    syncthing.user = "nikodem";
   };
 }
