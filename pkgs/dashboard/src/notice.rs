@@ -4,11 +4,6 @@ use serde_json::{Map, Value};
 use crate::client::{self, api_error};
 use crate::store::{review_ref, ReviewRef};
 
-const MAX_FRAMED: usize = 7900;
-const FRAME: usize = 22;
-const PER_LINE: usize = 2;
-const TRUNCATED: &str = "… truncated, read the full feedback";
-
 #[derive(Serialize, Deserialize)]
 struct SessionMessage {
     to: String,
@@ -36,43 +31,7 @@ pub fn notice(event: &str) -> Result<Option<String>, String> {
     }
     let feedback: SessionMessage = serde_json::from_slice(&body)
         .map_err(|e| format!("the dashboard server sent a malformed answer: {e}"))?;
-    let line = serde_json::to_string(&SessionMessage {
-        to: feedback.to,
-        text: fit(&feedback.text),
-    })
-    .map_err(|e| e.to_string())?;
-    Ok(Some(line))
-}
-
-fn framed(text: &str) -> usize {
-    FRAME + text.chars().count() + PER_LINE * text.split('\n').count()
-}
-
-fn fit(text: &str) -> String {
-    if framed(text) <= MAX_FRAMED {
-        return text.to_string();
-    }
-    let mut room = MAX_FRAMED.saturating_sub(FRAME + 1 + TRUNCATED.chars().count() + PER_LINE);
-    let mut kept = String::new();
-    for (i, line) in text.split('\n').enumerate() {
-        let overhead = usize::from(i > 0) + PER_LINE;
-        let cost = line.chars().count() + overhead;
-        if cost <= room {
-            room -= cost;
-            if i > 0 {
-                kept.push('\n');
-            }
-            kept.push_str(line);
-            continue;
-        }
-        let cut = room.saturating_sub(overhead);
-        if cut > 0 {
-            if i > 0 {
-                kept.push('\n');
-            }
-            kept.extend(line.chars().take(cut));
-        }
-        break;
-    }
-    format!("{kept}\n{TRUNCATED}")
+    serde_json::to_string(&feedback)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }

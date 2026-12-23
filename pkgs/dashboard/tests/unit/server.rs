@@ -1185,7 +1185,7 @@ fn publish_new_review_200_snapshot_and_event() {
         .unwrap()
         .starts_with("application/json"));
     let out = json_body(&resp);
-    assert_eq!(out.as_object().unwrap().len(), 3, "{out}");
+    assert_eq!(out.as_object().unwrap().len(), 4, "{out}");
     let id = out["review"].as_str().unwrap().to_string();
     assert!(is_hex(&id, 16), "{id}");
     assert_eq!(out["revision"], json!(1));
@@ -1198,6 +1198,10 @@ fn publish_new_review_200_snapshot_and_event() {
     assert_eq!(meta.path, "/work/plan.html");
     assert_eq!(meta.title, "My plan");
     assert_eq!(meta.revision, 1);
+    assert_eq!(
+        out["url"],
+        json!(format!("{ORIGIN}/r/{id}?t={}", meta.token))
+    );
     assert!(meta.updated + 60 >= now_secs() && meta.updated <= now_secs() + 60);
     assert_eq!(
         fs::read(fx.root.join(&id).join("r1.html")).unwrap(),
@@ -1261,7 +1265,8 @@ fn publish_of_an_existing_review_continues_it() {
     assert_eq!(resp.status, 200);
     assert_eq!(
         json_body(&resp),
-        json!({"review": ID, "revision": 2, "token": TOKEN})
+        json!({"review": ID, "revision": 2, "token": TOKEN,
+               "url": format!("{ORIGIN}/r/{ID}?t={TOKEN}")})
     );
     assert_eq!(fx.store.read_meta(ID).unwrap().token, TOKEN);
 }
@@ -1532,9 +1537,11 @@ fn publish_event_failure_is_502_and_keeps_the_snapshot() {
 
     let (resp, _) = publish_v(&fx, &good_pub());
     assert_eq!(resp.status, 200);
+    let token = fx.store.read_meta(id).unwrap().token;
     assert_eq!(
         json_body(&resp),
-        json!({"review": id, "revision": 2, "token": fx.store.read_meta(id).unwrap().token})
+        json!({"review": id, "revision": 2, "token": token,
+               "url": format!("{ORIGIN}/r/{id}?t={token}")})
     );
 
     let (resp, _) = run_with(
@@ -1649,7 +1656,6 @@ impl Fx {
 fn feedback_header(n: u64) -> String {
     format!(
         "Feedback from the user on plan review \"My plan\" (r{n} of /work/plan.html), sent from the dashboard page.\n\
-         Full feedback: /api/feedback/{ID}/{n} (the text field)\n\
          Revise, then edit /work/plan.html and run dashboard publish again for the next revision."
     )
 }
@@ -1782,10 +1788,6 @@ fn feedback_older_revisions_are_still_served() {
     assert_eq!(resp.status, 200);
     let text = json_body(&resp)["text"].as_str().unwrap().to_string();
     assert!(text.contains("(r1 of /work/plan.html)"), "{text}");
-    assert!(
-        text.contains(&format!("/api/feedback/{ID}/1 (the text field)")),
-        "{text}"
-    );
     assert!(!text.contains(ORIGIN), "{text}");
     assert!(
         text.trim_end_matches('\n').ends_with("  > old words"),

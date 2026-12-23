@@ -71,7 +71,7 @@ Answers are collected from form controls marked `data-question="<key>"` (key: 1-
 ## Publish
 
 1. Write the file to the session scratchpad directory (the one the system prompt names) or, without one, `$XDG_RUNTIME_DIR`. Never commit it, attach it to an MR/PR, use the Artifact tool or upload it anywhere.
-2. `dashboard publish <file> "<title>"`. It needs `$AGENT_SESSION`, which subagents inherit, so the feedback reaches the session that spawned you; without it, return the file path instead of publishing. The user gets a desktop notification and opens the page.
+2. `dashboard publish <file> "<title>"`. It needs `$AGENT_SESSION`, which subagents inherit, so the feedback reaches the session that spawned you; without it, return the file path instead of publishing. It prints the review URL. The user gets a desktop notification and opens the page.
 3. Return the review title as your result. The caller ends its turn: it does not wait, poll, or ask the same question in chat; the feedback arrives later as a message.
 
 ## Feedback

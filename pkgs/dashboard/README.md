@@ -20,7 +20,7 @@ flowchart LR
 
 | Command | |
 | --- | --- |
-| `dashboard publish <file> "<title>"` | publish a review as session `$AGENT_SESSION` |
+| `dashboard publish <file> "<title>"` | publish a review as session `$AGENT_SESSION`; prints its URL |
 | `dashboard list` | show reviews |
 | `dashboard ask` | add questions (JSON on stdin: `questions` with `question`, `session`, `options`, `free_text`) to the session's one standing questions page; prints its URL (the same every time) and every open question with its id and options. Answers come back as the page's feedback; answered questions leave the page |
 | `dashboard ask --remove <id>...` | withdraw questions |
@@ -34,7 +34,6 @@ flowchart LR
 - API: `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`, `GET /api/outbox?after=<seq>`.
 - The server never publishes events: it appends them to `outbox.jsonl` in its state (kept 7 days) for `dashboard-follow`.
 - The questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events).
-- Full feedback: `curl -s http://127.0.0.1:4388/api/feedback/<review>/<revision> | jq -r .text`.
 
 | Variable | |
 | --- | --- |
