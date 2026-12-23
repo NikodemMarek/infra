@@ -16,8 +16,8 @@ use crate::ask::{self, AskRequest, Open, Question};
 use crate::dashboard::{self, Event, Snapshot, Waiting};
 use crate::render::render;
 use crate::store::{
-    addr, clean_title, now, origin, valid_id, valid_session, write_private, Meta, Requested, Store,
-    MAX_HTML,
+    addr, clean_title, now, origins, valid_id, valid_session, write_private, Meta, Requested,
+    Store, MAX_HTML,
 };
 
 const PANEL: &str = include_str!("../assets/panel.html");
@@ -197,18 +197,19 @@ struct Feedback<'a> {
 
 pub fn handle(
     store: &Store,
+    origins: &[String],
     req: &Request,
     publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
 ) -> Outcome {
-    if !host_ok(req) {
+    let Some(origin) = request_origin(origins, req.host.as_deref()) else {
         return error(403, "forbidden").into();
-    }
+    };
     let (path, query) = req.url.split_once('?').unwrap_or((&req.url, ""));
     if let Some(api) = path.strip_prefix("/api/") {
-        return handle_api(store, req, api, query, publish).into();
+        return handle_api(store, &origins[0], req, api, query, publish).into();
     }
     if req.method == "POST" && path == "/action" {
-        return action(req, publish).into();
+        return action(req, origin, publish).into();
     }
     if req.method == "GET" {
         match path {
@@ -222,7 +223,7 @@ pub fn handle(
     let Some(route) = Route::parse(&req.method, path) else {
         return not_found().into();
     };
-    if matches!(route, Route::Submit(..)) && req.origin.as_deref() != Some(origin().as_str()) {
+    if matches!(route, Route::Submit(..)) && req.origin.as_deref() != Some(origin) {
         return error(403, "forbidden").into();
     }
     let (Route::Panel(id) | Route::Events(id) | Route::Artifact(id, _) | Route::Submit(id, _)) =
@@ -240,9 +241,8 @@ pub fn handle(
         Route::Events(_) if ask::is_ask(&meta.path) => return Outcome::Events(id.to_string()),
         Route::Events(_) => not_found(),
         Route::Artifact(_, n) => match fs::read(dir.join(format!("r{n}.html"))) {
-            Ok(html) => {
-                Response::new(200, "text/html; charset=utf-8", inject(&html)).csp(ARTIFACT_CSP)
-            }
+            Ok(html) => Response::new(200, "text/html; charset=utf-8", inject(&html, origin))
+                .csp(ARTIFACT_CSP),
             Err(_) => not_found(),
         },
         Route::Submit(_, n) => {
@@ -257,6 +257,7 @@ pub fn handle(
 
 fn handle_api(
     store: &Store,
+    link_origin: &str,
     req: &Request,
     api: &str,
     query: &str,
@@ -267,11 +268,11 @@ fn handle_api(
     }
     let parts: Vec<&str> = api.split('/').collect();
     match (req.method.as_str(), parts.as_slice()) {
-        ("POST", &["publish"]) => publish_review(store, &req.body, publish),
-        ("POST", &["ask"]) => ask_questions(store, &req.body, publish),
+        ("POST", &["publish"]) => publish_review(store, link_origin, &req.body, publish),
+        ("POST", &["ask"]) => ask_questions(store, link_origin, &req.body, publish),
         ("POST", &["dashboard"]) => post_dashboard(store, &req.body),
         ("GET", &["dashboard"]) => get_dashboard(store),
-        ("GET", &["reviews"]) => reviews(store),
+        ("GET", &["reviews"]) => reviews(store, link_origin),
         ("GET", &["outbox"]) => outbox(store, query),
         ("GET", &["feedback", id, n]) => feedback(store, id, n),
         _ => not_found(),
@@ -288,6 +289,7 @@ struct PublishRequest {
 
 fn publish_review(
     store: &Store,
+    link_origin: &str,
     body: &[u8],
     publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
 ) -> Response {
@@ -315,7 +317,7 @@ fn publish_review(
         Err(e) => return error(500, &e),
     };
     refresh(store);
-    if let Err(e) = request_review(&requested, publish) {
+    if let Err(e) = request_review(&requested, &review_url(link_origin, &requested), publish) {
         return error(
             502,
             &format!(
@@ -332,16 +334,23 @@ fn publish_review(
     Response::new(200, "application/json", answer.to_string())
 }
 
+fn review_url(origin: &str, requested: &Requested) -> String {
+    format!("{origin}/r/{}?t={}", requested.review, requested.token)
+}
+
 fn request_review(
     requested: &Requested,
+    url: &str,
     publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
 ) -> Result<(), String> {
-    let payload = serde_json::to_value(requested).map_err(|e| e.to_string())?;
+    let mut payload = serde_json::to_value(requested).map_err(|e| e.to_string())?;
+    payload["url"] = json!(url);
     publish("review.requested", &payload)
 }
 
 fn ask_questions(
     store: &Store,
+    link_origin: &str,
     body: &[u8],
     publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
 ) -> Response {
@@ -364,8 +373,9 @@ fn ask_questions(
         Err(e) => return error(500, &e),
     };
     refresh(store);
+    let url = review_url(link_origin, &requested);
     if added {
-        if let Err(e) = request_review(&requested, publish) {
+        if let Err(e) = request_review(&requested, &url, publish) {
             return error(
                 502,
                 &format!(
@@ -378,6 +388,7 @@ fn ask_questions(
         "review": requested.review,
         "revision": requested.revision,
         "token": requested.token,
+        "url": url,
         "ids": ids,
         "questions": open.iter().map(Open::from).collect::<Vec<_>>(),
     });
@@ -457,8 +468,12 @@ fn form_fields(body: &[u8]) -> Option<BTreeMap<String, String>> {
         .collect()
 }
 
-fn action(req: &Request, publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>) -> Response {
-    if req.origin.as_deref() != Some(origin().as_str()) {
+fn action(
+    req: &Request,
+    origin: &str,
+    publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>,
+) -> Response {
+    if req.origin.as_deref() != Some(origin) {
         return error(403, "forbidden");
     }
     if req.body.len() > MAX_ACTION_BODY {
@@ -497,8 +512,8 @@ fn script(source: &'static str) -> Response {
     Response::new(200, "application/javascript", source)
 }
 
-fn reviews(store: &Store) -> Response {
-    match store.list(&origin()) {
+fn reviews(store: &Store, link_origin: &str) -> Response {
+    match store.list(link_origin) {
         Ok(lines) => Response::new(200, "text/plain; charset=utf-8", lines),
         Err(e) => error(500, &e),
     }
@@ -534,7 +549,7 @@ fn feedback(store: &Store, id: &str, n: &str) -> Response {
     else {
         return not_found();
     };
-    let text = render(&origin(), id, n, &meta, &submission);
+    let text = render(id, n, &meta, &submission);
     Response::new(
         200,
         "application/json",
@@ -568,13 +583,13 @@ fn panel(store: &Store, id: &str, meta: &Meta) -> Response {
     Response::new(200, "text/html; charset=utf-8", page).csp(PANEL_CSP)
 }
 
-fn inject(html: &[u8]) -> Vec<u8> {
+fn inject(html: &[u8], origin: &str) -> Vec<u8> {
     let at = html
         .windows(7)
         .rposition(|w| w.eq_ignore_ascii_case(b"</body>"))
         .unwrap_or(html.len());
     let mut out = html[..at].to_vec();
-    let overlay = OVERLAY.replace("{{origin}}", &origin());
+    let overlay = OVERLAY.replace("{{origin}}", origin);
     out.extend_from_slice(format!("<script data-plan-review>{overlay}</script>").as_bytes());
     out.extend_from_slice(&html[at..]);
     out
@@ -717,8 +732,13 @@ impl Drop for StreamSlot<'_> {
     }
 }
 
-fn host_ok(req: &Request) -> bool {
-    req.host.as_deref() == Some(addr().as_str())
+fn request_origin<'a>(origins: &'a [String], host: Option<&str>) -> Option<&'a str> {
+    let host = host?;
+    origins.iter().map(String::as_str).find(|origin| {
+        origin
+            .split_once("://")
+            .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host))
+    })
 }
 
 fn is_events(req: &Request) -> bool {
@@ -749,6 +769,7 @@ fn dashboard_stream(request: tiny_http::Request, events: Receiver<Event>) {
 
 fn answer<'scope, 'env>(
     store: &'env Store,
+    origins: &'env [String],
     mut request: tiny_http::Request,
     scope: &'scope thread::Scope<'scope, 'env>,
     streams: &'env AtomicUsize,
@@ -767,7 +788,7 @@ fn answer<'scope, 'env>(
         origin: header("Origin"),
         body: Vec::new(),
     };
-    if is_events(&req) && host_ok(&req) {
+    if is_events(&req) && request_origin(origins, req.host.as_deref()).is_some() {
         let events = store.dashboard.hub.subscribe();
         thread::spawn(move || dashboard_stream(request, events));
         return;
@@ -777,7 +798,7 @@ fn answer<'scope, 'env>(
         .take(MAX_PUBLISH_BODY as u64 + 1)
         .read_to_end(&mut req.body);
     let outcome = match read {
-        Ok(_) => handle(store, &req, &mut |kind, payload| {
+        Ok(_) => handle(store, origins, &req, &mut |kind, payload| {
             store.append_outbox(kind, payload)
         }),
         Err(_) => error(400, "the request body could not be read").into(),
@@ -808,6 +829,7 @@ fn answer<'scope, 'env>(
 }
 
 pub fn serve(store: &Store) -> Result<(), String> {
+    let origins = origins()?;
     let addr = addr();
     let server = tiny_http::Server::http(&addr).map_err(|e| format!("cannot bind {addr}: {e}"))?;
     eprintln!("plan-review: listening on {addr}");
@@ -820,7 +842,7 @@ pub fn serve(store: &Store) -> Result<(), String> {
             refreshed = Instant::now();
         }
         match server.recv_timeout(TICK) {
-            Ok(Some(request)) => answer(store, request, scope, streams),
+            Ok(Some(request)) => answer(store, &origins, request, scope, streams),
             Ok(None) => {}
             Err(e) => return Err(format!("cannot accept requests: {e}")),
         }

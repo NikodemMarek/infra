@@ -33,6 +33,7 @@ Pick the narrowest check that proves the change:
 - One package: `nix build .#<pkg>` (runs its tests during the build).
 - A host: `nix build --dry-run .#nixosConfigurations.<host>.config.system.build.toplevel --override-input secrets path:<dir>`, where `<dir>` holds an (empty) `<host>.yaml`. `secrets-stub` has no files, so evaluation fails without the override. A full (non-dry) build or deploy needs `key: x` in `<host>.yaml` for every sops secret the host uses, else the manifest build fails; the empty file is enough for the dry run. CI (`hosts.yml`) builds every host on PRs.
 - The `matrix-gateway` image: `nix build .#packages.aarch64-linux.matrix-gateway-image` (aarch64 builds on `yenn` through binfmt). CI (`images.yml`) builds it on PRs.
+- The `plan-review` image: `nix build .#packages.aarch64-linux.plan-review-image` (a stream script: run it to get the tarball). CI (`images.yml`) builds it on PRs.
 - The cluster: `flux build kustomization flux-system --path ./clusters/dijkstra --kustomization-file ./clusters/dijkstra/flux-system/gotk-sync.yaml --dry-run`. `kustomize build clusters/dijkstra` fails: there is no `kustomization.yaml` there, Flux generates one. Against the live API: `kubectl apply --dry-run=server -f <file>`.
 - OpenTofu: `tofu fmt`, `tofu validate` and `tofu init -backend=false` run without a token.
 
@@ -64,6 +65,7 @@ Agents prepare changes and stacked PRs. Deploying and merging is the user's call
 - Only `roach` and `yenn` are deployed by hand (`host-deploy`/`host-switch`, or `yenn` through `gh workflow run deploy -f host=yenn`) by design, not on merge. Everything else is never deployed by hand, neither by sessions nor by the user: every other host, cluster and tofu change goes through the pipeline. When asked to deploy, merge the PR after the checks and have a verifier worker wait for the deploy run with `forge run wait --commit <sha>` (the `sha` printed by `forge pr wait --for merge`).
 - Cluster: Flux applies merged changes (`flux reconcile kustomization flux-system -n flux-system --with-source` to hurry). The Kustomization has no health checks, so check the pods yourself.
 - `matrix-gateway`: `images.yml` pushes `ghcr.io/nikodemmarek/matrix-gateway:main` on merge; the deployment pins its digest, which Renovate bumps (or bump it by hand after the run).
+- `plan-review`: `images.yml` pushes `ghcr.io/nikodemmarek/plan-review:main` on merge.
 - Avoid `rollout restart` on Flux deployments: a second rollout follows about 30 s later.
 - Restart by hand after changing:
   - the NATS hub's leafnodes config: delete pod `nats-0`.

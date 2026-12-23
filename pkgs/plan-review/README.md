@@ -35,6 +35,11 @@ flowchart LR
 - The questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events).
 - Full feedback: `curl -s http://127.0.0.1:4388/api/feedback/<review>/<revision> | jq -r .text`.
 
+| Variable | |
+| --- | --- |
+| `PLAN_REVIEW_ADDR` | listen address, default `127.0.0.1:4388` |
+| `PLAN_REVIEW_ORIGINS` | space-separated origins (`https://host[:port]`, no path) the server answers to, matched against the `Host` header; default `http://<PLAN_REVIEW_ADDR>`. The first one is used for review links. API clients (CLI, `dashboard-feed`) must connect via an address listed here |
+
 ## Dashboard
 
 A live kanban board at `http://127.0.0.1:4388/` with four columns, left to right: Waiting on you, Working, Backlog, Done today. A card is a task (a to-do, a review request, or a session with its workers and MRs) with why badges (question, plan review, CI failing, ready to merge, review requested, manual step) and inline answers to open questions. The header shows Claude usage and the age of the data (feed errors are collapsed behind a pill); the box that tells the mate something is right under it. `dashboard-feed` collects the data and posts it.
@@ -44,7 +49,7 @@ A live kanban board at `http://127.0.0.1:4388/` with four columns, left to right
 | `POST /api/dashboard` | the snapshot (JSON, at most 2 MiB), stored in memory and in `<state>/dashboard.json` (loaded at start). `204`, `400` on invalid JSON. Same rules as `POST /api/publish`: the `Host` check, refused with an `Origin` header. |
 | `GET /api/dashboard` | the stored snapshot, `404` before the first one |
 | `GET /` | the page, rendered on the server from the snapshot and the open reviews; works without a snapshot |
-| `POST /action` | an action of the page, a form (`application/x-www-form-urlencoded`, at most 64 KiB; the opposite of `/api/*`: allowed only with an `Origin` header equal to `http://<the server's Host>`, else `403`). `kind=tell` with `text` (trimmed, 1 to 8000 characters) queues `mate.task` (`{"prompt", "images": []}`). Answers `200` with the HTML fragment htmx swaps in (the empty tell form with "Sent to the mate."), `400` for invalid input, `413` for a larger body, `502` when the outbox cannot be written; the error fragments are swapped too (`responseHandling` in the page's htmx config). No token: the page is same-origin on a fixed address |
+| `POST /action` | an action of the page, a form (`application/x-www-form-urlencoded`, at most 64 KiB; the opposite of `/api/*`: allowed only with an `Origin` header equal to the configured origin whose authority matches `Host`, else `403`). `kind=tell` with `text` (trimmed, 1 to 8000 characters) queues `mate.task` (`{"prompt", "images": []}`). Answers `200` with the HTML fragment htmx swaps in (the empty tell form with "Sent to the mate."), `400` for invalid input, `413` for a larger body, `502` when the outbox cannot be written; the error fragments are swapped too (`responseHandling` in the page's htmx config). No token |
 | `GET /events` | server-sent events, one event per section (`waiting`, `working`, `backlog`, `done`, `usage`, `status`) whose data is the section's HTML. All sections on connect, then only the ones whose HTML changed; a `: keep-alive` comment every 30 s |
 | `GET /assets/htmx.min.js`, `GET /assets/htmx-ext-sse.js` | the vendored scripts |
 | `GET /assets/dashboard.js` | keeps each `<details id>` in a swapped section open or closed across swaps, keeps the checked options, typed text and focus of the answer forms across swaps, and posts an answer form to the review's submit route |

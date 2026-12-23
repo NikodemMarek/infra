@@ -2,7 +2,7 @@ use crate::ask;
 use crate::server::{Cell, Note, Submission};
 use crate::store::{oneline, Meta};
 
-pub fn render(origin: &str, id: &str, revision: u64, meta: &Meta, feedback: &Submission) -> String {
+pub fn render(id: &str, revision: u64, meta: &Meta, feedback: &Submission) -> String {
     let path = oneline(&meta.path);
     let (location, next) = if ask::is_ask(&meta.path) {
         (
@@ -22,7 +22,7 @@ pub fn render(origin: &str, id: &str, revision: u64, meta: &Meta, feedback: &Sub
             "Feedback from the user on plan review \"{}\" ({location}), sent from the plan-review page.",
             oneline(&meta.title)
         ),
-        format!("Full feedback: curl -s {origin}/api/feedback/{id}/{revision} | jq -r .text"),
+        format!("Full feedback: /api/feedback/{id}/{revision} (the text field)"),
         next,
     ];
     if !feedback.notes.is_empty() {
