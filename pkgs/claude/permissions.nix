@@ -63,6 +63,7 @@
     "Bash(glab ci get:*)"
     "Bash(glab ci status:*)"
     "Bash(glab ci trace:*)"
+    "Bash(glab ci retry:*)"
     "Bash(glab ci lint:*)"
     "Bash(glab ci config compile:*)"
     "Bash(glab repo view:*)"
@@ -80,6 +81,7 @@
     "Bash(gh pr diff:*)"
     "Bash(gh run list:*)"
     "Bash(gh run view:*)"
+    "Bash(gh run rerun *--failed*)"
     "Bash(gh api:*)"
 
     "Bash(forge repo:*)"
