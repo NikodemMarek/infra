@@ -7,7 +7,6 @@
     };
 
   inputs-packages = _: prev: {
-    inherit (inputs.hyprland.packages.${prev.stdenv.hostPlatform.system}) hyprland xdg-desktop-portal-hyprland;
     inherit (inputs.zen-browser.packages.${prev.stdenv.hostPlatform.system}) zen-browser;
     inherit (inputs.outlay.packages.${prev.stdenv.hostPlatform.system}) outlay;
   };
