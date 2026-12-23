@@ -29,7 +29,10 @@
         lemminx.enable = true;
         jsonls.enable = true;
 
-        pylsp.enable = true;
+        pylsp = {
+          enable = true;
+          package = pkgs.python3Packages.python-lsp-server;
+        };
 
         dockerls.enable = true;
       };
