@@ -33,7 +33,6 @@ jobs:
     env:
       HOST: ${{ matrix.host }}
     steps:
-      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache >/dev/null 2>&1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -43,8 +42,8 @@ jobs:
             extra-trusted-public-keys = nix-cache-1:WFfV/XlLBXZdMcKtaAEB4MSIQlXf6FYa6rqGxxmUcw0=
             connect-timeout = 5
             fallback = true
-      - name: secrets
-        id: secrets
+      - name: credentials
+        id: credentials
         env:
           BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
         run: |
@@ -60,19 +59,11 @@ jobs:
           secret=$(ci tailscale_oauth_client_secret)
           echo "ts_oauth_client_id=$id" >> "$GITHUB_OUTPUT"
           echo "ts_oauth_secret=$secret" >> "$GITHUB_OUTPUT"
-
-          nix run .#secrets-build -- "$RUNNER_TEMP/secrets" "$HOST" >/dev/null
       - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
-          oauth-client-id: ${{ steps.secrets.outputs.ts_oauth_client_id }}
-          oauth-secret: ${{ steps.secrets.outputs.ts_oauth_secret }}
+          oauth-client-id: ${{ steps.credentials.outputs.ts_oauth_client_id }}
+          oauth-secret: ${{ steps.credentials.outputs.ts_oauth_secret }}
           tags: tag:ci
-      - name: nix cache
-        run: |
-          regis=$(tailscale ip -4 regis 2>/dev/null) && echo "$regis nix-cache" | sudo tee -a /etc/hosts >/dev/null
-          if [ -n "$regis" ] && curl -sf --max-time 5 --retry 5 --retry-all-errors --retry-delay 5 http://nix-cache:3902/nix-cache-info >/dev/null; then
-            echo "NIX_CONFIG=extra-substituters = http://nix-cache:3902?priority=50" >> "$GITHUB_ENV"
-          fi
       - name: reachability
         id: reachable
         run: |
@@ -84,6 +75,24 @@ jobs:
             sleep 5
           done
           echo "::warning::$HOST is offline, not deployed"
+      - name: disk cleanup
+        if: steps.reachable.outputs.online == 'true'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache >/dev/null 2>&1
+      - name: secrets
+        if: steps.reachable.outputs.online == 'true'
+        env:
+          BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+        run: |
+          exec 2>/dev/null
+          umask 077
+          nix run .#secrets-build -- "$RUNNER_TEMP/secrets" "$HOST" >/dev/null
+      - name: nix cache
+        if: steps.reachable.outputs.online == 'true'
+        run: |
+          regis=$(tailscale ip -4 regis 2>/dev/null) && echo "$regis nix-cache" | sudo tee -a /etc/hosts >/dev/null
+          if [ -n "$regis" ] && curl -sf --max-time 5 --retry 5 --retry-all-errors --retry-delay 5 http://nix-cache:3902/nix-cache-info >/dev/null; then
+            echo "NIX_CONFIG=extra-substituters = http://nix-cache:3902?priority=50" >> "$GITHUB_ENV"
+          fi
       - name: deploy
         if: steps.reachable.outputs.online == 'true'
         run: |
