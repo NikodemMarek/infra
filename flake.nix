@@ -118,6 +118,7 @@
           buildPhase = "cargo clippy --offline --all-targets -- -D warnings";
           doCheck = false;
           installPhase = "touch $out";
+          postInstall = "";
           dontFixup = true;
         });
     in
