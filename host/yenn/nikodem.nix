@@ -89,7 +89,6 @@ in {
       pkgs.openssl
       pkgs.rnote
       (pkgs.zathura.override {dataDir = "${generated}/zathura";})
-      pkgs.kooha
       pkgs.impala
       pkgs.bluetui
       pkgs.wiremix
@@ -101,7 +100,6 @@ in {
       pkgs.devenv
       pkgs.neovim
       pkgs.vscode-extensions.vadimcn.vscode-lldb.adapter
-      pkgs.opencode
       (pkgs.libreoffice.override {dataDir = "${generated}/libreoffice";})
       (pkgs.lmstudio.override {dataDir = "${generated}/lmstudio";})
 
