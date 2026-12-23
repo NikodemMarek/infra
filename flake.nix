@@ -151,6 +151,7 @@
         agent-sandbox = import ./pkgs/agent-base/test.nix {inherit pkgs;};
         nftables-reload = import ./tests/nftables.nix {inherit pkgs;};
         vault-sync = import ./tests/vault-sync.nix {inherit pkgs;};
+        user-units-switch = import ./tests/user-units.nix {inherit pkgs;};
       });
 
     nixosConfigurations = let

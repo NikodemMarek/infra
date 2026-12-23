@@ -11,6 +11,7 @@
     ./matrix-inbox.nix
     ./offsite-backup.nix
     ./vault-sync.nix
+    ./kept-user-units.nix
 
     ../features
     ../features/optional/stylix.nix

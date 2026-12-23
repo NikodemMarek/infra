@@ -43,6 +43,7 @@ in {
     };
 
     systemd.user.services.battery-notifier = {
+      restartIfChanged = false;
       serviceConfig = {
         Type = "oneshot";
         ExecStart = lib.getExe (pkgs.writeShellScriptBin "battery-notifier-execstart" ''

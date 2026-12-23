@@ -100,6 +100,7 @@ in {
             // {
               environment = env // lib.optionalAttrs (env ? PATH) {PATH = lib.mkForce env.PATH;};
               serviceConfig = removeAttrs unit.Service ["Environment"];
+              restartIfChanged = unit.Unit.X-SwitchMethod or null != "keep-old";
             })
           units.services;
 

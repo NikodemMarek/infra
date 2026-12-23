@@ -58,11 +58,13 @@
         event-stream-ensure
       fi
 
+      subscribers=()
       while read -r -a args; do
         event-subscribe "''${args[@]}" &
+        subscribers+=("$!")
       done < <(awk '!/^[[:space:]]*(#|$)/ && !seen[$1 FS $2]++ {s[$2] = s[$2] " " $1} END {for (h in s) print h s[h]}' ${handlers})
 
-      wait -n || true
+      wait -n "''${subscribers[@]}" || true
       echo "event-handlers: a subscriber exited, restarting all" >&2
       stop
       exit 1
