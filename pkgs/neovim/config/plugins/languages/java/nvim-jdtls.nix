@@ -53,10 +53,6 @@ in {
               path = pkgs.openjdk17;
             }
             {
-              name = "JavaSE-11";
-              path = pkgs.openjdk11;
-            }
-            {
               name = "JavaSE-8";
               path = pkgs.openjdk8;
             }
