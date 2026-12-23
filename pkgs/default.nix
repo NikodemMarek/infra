@@ -26,6 +26,7 @@
   prismlauncher = pkgs.callPackage ./prismlauncher {inherit (prev) prismlauncher;};
   glab = pkgs.callPackage ./glab {inherit (prev) glab;};
   gh = pkgs.callPackage ./gh {inherit (prev) gh;};
+  claude-code = pkgs.callPackage ./claude-code {inherit (prev) claude-code;};
   claude = pkgs.callPackage ./claude {
     instructions = null;
     agents = null;
