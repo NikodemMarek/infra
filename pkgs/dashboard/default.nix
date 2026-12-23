@@ -25,6 +25,7 @@ rustPlatform.buildRustPackage {
   cargoLock.lockFile = ./Cargo.lock;
 
   nativeBuildInputs = [makeWrapper];
+  doCheck = false;
 
   postInstall = ''
     wrapProgram $out/bin/dashboard \

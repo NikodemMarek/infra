@@ -30,7 +30,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 
 Pick the narrowest check that proves the change:
 
-- One package: `nix build .#<pkg>` (runs its tests during the build).
+- One package: `nix build .#<pkg>`. Python packages run their tests during the build; Rust crates don't (`doCheck = false`, so host builds and deploys stay fast): `nix build -L --no-link .#checks.x86_64-linux.tests.<crate>`, or `.tests` for all. CI (`tests.yml`) runs all on PRs that touch its `paths`.
 - A host: `nix build --dry-run .#nixosConfigurations.<host>.config.system.build.toplevel --override-input secrets path:<dir>`, where `<dir>` holds an (empty) `<host>.yaml`. `secrets-stub` has no files, so evaluation fails without the override. A full (non-dry) build or deploy needs `key: x` in `<host>.yaml` for every sops secret the host uses, else the manifest build fails; the empty file is enough for the dry run. CI (`hosts.yml`) builds every host on PRs that touch a path in its `paths` list. When a host starts reading a new top-level path, add it there, else a PR touching only that path is not built.
 - The `matrix-gateway` image: `nix build .#packages.aarch64-linux.matrix-gateway-image` (aarch64 builds on `yenn` through binfmt). CI (`images.yml`) builds it on PRs.
 - The `dashboard` image: `nix build .#packages.aarch64-linux.dashboard-image` (a stream script: run it to get the tarball). CI (`images.yml`) builds it on PRs.
