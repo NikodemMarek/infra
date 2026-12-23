@@ -25,6 +25,7 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = [makeWrapper];
   nativeCheckInputs = [nats-server];
+  doCheck = false;
 
   postInstall = ''
     wrapProgram $out/bin/dashboard-feed \

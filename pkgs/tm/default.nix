@@ -18,6 +18,8 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ./Cargo.lock;
 
+  doCheck = false;
+
   meta = {
     description = "CLI for a markdown task list";
     mainProgram = "tm";

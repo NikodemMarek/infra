@@ -28,6 +28,7 @@ rustPlatform.buildRustPackage {
     git
     jq
   ];
+  doCheck = false;
 
   postInstall = ''
     wrapProgram $out/bin/forge \

@@ -106,16 +106,21 @@
         (name: type: type == "directory" && builtins.pathExists ./pkgs/${name}/Cargo.toml)
         (builtins.readDir ./pkgs));
 
-      clippyOf = pkg:
-        pkg.overrideAttrs (old: {
-          pname = "${old.pname}-clippy";
-          nativeBuildInputs = old.nativeBuildInputs ++ [pkgs.clippy];
-          buildPhase = "cargo clippy --offline --all-targets -- -D warnings";
-          doCheck = false;
-          installPhase = "touch $out";
-          postInstall = "";
-          dontFixup = true;
-        });
+      checkCrates = checkName: attrsOf: let
+        checkOf = crate: let
+          pkg = pkgs.${crate}.unwrapped or pkgs.${crate};
+        in
+          pkg.overrideAttrs (old:
+            {
+              pname = "${old.pname}-${checkName}";
+              installPhase = "touch $out";
+              postInstall = "";
+              dontFixup = true;
+            }
+            // attrsOf old);
+        perCrate = lib.genAttrs crates checkOf;
+      in
+        pkgs.linkFarmFromDrvs checkName (lib.attrValues perCrate) // perCrate;
     in
       {
         pre-commit = inputs.git-hooks.lib.${system}.run {
@@ -132,7 +137,15 @@
           };
         };
 
-        clippy = pkgs.linkFarmFromDrvs "clippy" (map (name: clippyOf (pkgs.${name}.unwrapped or pkgs.${name})) crates);
+        clippy = checkCrates "clippy" (old: {
+          nativeBuildInputs = old.nativeBuildInputs ++ [pkgs.clippy];
+          buildPhase = "cargo clippy --offline --all-targets -- -D warnings";
+        });
+
+        tests = checkCrates "tests" (_: {
+          dontBuild = true;
+          doCheck = true;
+        });
       }
       // lib.optionalAttrs (system == "x86_64-linux") {
         agent-sandbox = import ./pkgs/agent-base/test.nix {inherit pkgs;};

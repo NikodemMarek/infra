@@ -22,6 +22,7 @@ rustPlatform.buildRustPackage {
   cargoLock.lockFile = ./Cargo.lock;
 
   nativeCheckInputs = [jujutsu git nats-server];
+  doCheck = false;
 
   meta = {
     description = "Claude sessions, each in its own jj clone under one root";
