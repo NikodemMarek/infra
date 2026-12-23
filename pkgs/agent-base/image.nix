@@ -31,11 +31,11 @@
           *) exec agent-relay send jw "$@" ;;
         esac
       '')
-      (relayShim "plan-review" ''
+      (relayShim "dashboard" ''
         if [ "''${1:-}" = publish ] && [ "$#" -eq 3 ] && [ "$2" != - ]; then
-          exec agent-relay send plan-review publish - "$3" < "$2"
+          exec agent-relay send dashboard publish - "$3" < "$2"
         fi
-        exec agent-relay send plan-review "$@"
+        exec agent-relay send dashboard "$@"
       '')
       (relayShim "event-pub" ''
         exec agent-relay send event-pub "$@"

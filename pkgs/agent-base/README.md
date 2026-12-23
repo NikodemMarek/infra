@@ -4,7 +4,7 @@ Container sandbox for agent sessions.
 
 | Package | File | What it is |
 |---------|------|------------|
-| `agent-base-image` | `image.nix` | thin image: nix, `claude`, jj, git, `gh`, `agent-relay`; no toolchains, `/nix/store` and the nix-daemon socket come from the host; `jw`, `plan-review` and `event-pub` are shims that forward to the host through `agent-relay` |
+| `agent-base-image` | `image.nix` | thin image: nix, `claude`, jj, git, `gh`, `agent-relay`; no toolchains, `/nix/store` and the nix-daemon socket come from the host; `jw`, `dashboard` and `event-pub` are shims that forward to the host through `agent-relay` |
 | `agent-egress-hook` | `egress.nix` | OCI hook dir (`hooks.d`) that blocks private and link-local ranges in a container's network namespace, DNS to `169.254.1.1` excepted; `passthru.ranges` lists them |
 | `agent-sandbox` | `sandbox.nix` | launcher jw puts in front of a worker's or (`jw agent --sandbox`, `--coordinator`) a coordinator's `claude` when built with `jw.override {sandbox = ...;}` (`yenn`): runs it in the image through rootless podman |
 

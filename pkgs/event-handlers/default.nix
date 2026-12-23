@@ -7,7 +7,7 @@
   coreutils,
   event-bus,
   jw,
-  plan-review,
+  dashboard,
   handlers ? ./handlers,
 }: let
   notify = callPackage ./notify {};
@@ -28,11 +28,11 @@
     review = callPackage ./notice {
       inherit session-message;
       name = "review";
-      command = "${lib.getExe plan-review} notice";
+      command = "${lib.getExe dashboard} notice";
     };
     review-intake = writeShellApplication {
       name = "event-handler-review-intake";
-      text = "exec ${lib.getExe plan-review} intake";
+      text = "exec ${lib.getExe dashboard} intake";
     };
     notify-critical = notify.override {urgency = "critical";};
     mr-review = callPackage ./mr-review {};

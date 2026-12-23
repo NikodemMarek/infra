@@ -1,0 +1,17 @@
+#!/bin/sh
+# shellcheck source=common.sh
+. "$(dirname "$0")/common.sh"
+
+extra=""
+if [ "$1" = publish ] && [ -n "$2" ]; then
+	if [ -f "$2" ]; then
+		exists=true
+		content=$(cat "$2")
+	else
+		exists=false
+		content=""
+	fi
+	extra=$(printf ',"file":{"path":"%s","exists":%s,"content":"%s"}' "$(esc "$2")" "$exists" "$(esc "$content")")
+fi
+record dashboard "$extra" "$@"
+echo "https://example.com/plan"

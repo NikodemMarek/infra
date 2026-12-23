@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 const BIN: &str = env!("CARGO_BIN_EXE_agent-relay");
 const SESSION: &str = "s-a";
-const FAKES: [&str; 4] = ["jw", "plan-review", "event-pub", "common.sh"];
+const FAKES: [&str; 4] = ["jw", "dashboard", "event-pub", "common.sh"];
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 struct Env {
@@ -307,11 +307,11 @@ fn publish_stages_a_stable_file_per_title_and_keeps_it() {
     let _server = env.serve();
     let title = "My-Title.v2";
     let replies = [
-        env.send("plan-review", &["publish", "-", title], b"<h1>first</h1>"),
-        env.send("plan-review", &["publish", "-", title], b"<h1>second</h1>"),
+        env.send("dashboard", &["publish", "-", title], b"<h1>first</h1>"),
+        env.send("dashboard", &["publish", "-", title], b"<h1>second</h1>"),
     ];
     assert!(replies.iter().all(|reply| reply.code == 0));
-    let calls = env.log("plan-review");
+    let calls = env.log("dashboard");
     assert_eq!(calls.len(), 2);
     assert!(calls.iter().all(|call| {
         let words = argv(call);
@@ -343,11 +343,11 @@ fn publish_with_different_titles_stages_different_files() {
     let env = Env::new();
     let _server = env.serve();
     let replies = [
-        env.send("plan-review", &["publish", "-", "one"], b"a"),
-        env.send("plan-review", &["publish", "-", "two"], b"b"),
+        env.send("dashboard", &["publish", "-", "one"], b"a"),
+        env.send("dashboard", &["publish", "-", "two"], b"b"),
     ];
     assert!(replies.iter().all(|reply| reply.code == 0));
-    let calls = env.log("plan-review");
+    let calls = env.log("dashboard");
     assert_eq!(calls.len(), 2);
     assert_ne!(calls[0]["file"]["path"], calls[1]["file"]["path"]);
 }
@@ -356,23 +356,23 @@ fn publish_with_different_titles_stages_different_files() {
 fn publish_with_explicit_path_is_denied_and_not_run() {
     let env = Env::new();
     let _server = env.serve();
-    let reply = env.send("plan-review", &["publish", "/etc/passwd", "T"], b"");
+    let reply = env.send("dashboard", &["publish", "/etc/passwd", "T"], b"");
     assert_ne!(reply.code, 0);
     assert!(
         reply.stderr.contains("agent-relay: denied:"),
         "{}",
         reply.stderr
     );
-    assert!(env.log("plan-review").is_empty());
+    assert!(env.log("dashboard").is_empty());
 }
 
 #[test]
-fn plan_review_ask_is_forwarded_unchanged() {
+fn dashboard_ask_is_forwarded_unchanged() {
     let env = Env::new();
     let _server = env.serve();
-    let reply = env.send("plan-review", &["ask"], br#"{"question":"q"}"#);
+    let reply = env.send("dashboard", &["ask"], br#"{"question":"q"}"#);
     assert_eq!(reply.code, 0, "{}", reply.stderr);
-    let calls = env.log("plan-review");
+    let calls = env.log("dashboard");
     assert_eq!(calls.len(), 1);
     assert_eq!(argv(&calls[0]), ["ask"]);
     assert_eq!(calls[0]["stdin"], r#"{"question":"q"}"#);

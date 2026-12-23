@@ -27,10 +27,10 @@ in {
 
   images = {
     nats = pkgs.nats-server-image.override {withLeafnode = cfg.natsLeafnode;};
-    plan-review = pkgs.plan-review-image;
+    dashboard = pkgs.dashboard-image;
   };
 
-  packages = [pkgs.shpool pkgs.natscli pkgs.plan-review];
+  packages = [pkgs.shpool pkgs.natscli pkgs.dashboard];
 
   sockets.shpool = {
     Unit = {
@@ -79,10 +79,10 @@ in {
         Install.WantedBy = ["default.target"];
       };
 
-      plan-review-follow = {
-        Unit.Description = "Publish the events queued by the plan-review server on the local event bus";
+      dashboard-follow = {
+        Unit.Description = "Publish the events queued by the dashboard server on the local event bus";
         Service = {
-          ExecStart = "${pkgs.plan-review}/bin/plan-review follow";
+          ExecStart = "${pkgs.dashboard}/bin/dashboard follow";
           Restart = "always";
           RestartSec = 5;
         };
@@ -136,7 +136,7 @@ in {
       };
 
       dashboard-feed = {
-        Unit.Description = "Post snapshots of sessions, merge requests, to-dos and usage to the plan-review dashboard";
+        Unit.Description = "Post snapshots of sessions, merge requests, to-dos and usage to the dashboard";
         Service = {
           Environment.PATH = pathEnv [
             cfg.jwPackage

@@ -8,12 +8,12 @@ use dashboard_feed::feed::{run, Config};
 
 #[derive(Parser)]
 #[command(version)]
-#[command(about = "Post snapshots of sessions, MRs, to-dos and usage to the plan-review dashboard")]
+#[command(about = "Post snapshots of sessions, MRs, to-dos and usage to the dashboard")]
 struct Cli {
     #[arg(help = "Forge host to read merge/pull requests from (repeatable)")]
     #[arg(long = "host", value_name = "HOST")]
     hosts: Vec<String>,
-    #[arg(help = "plan-review server URL")]
+    #[arg(help = "dashboard server URL")]
     #[arg(long, default_value = "http://127.0.0.1:4388")]
     server: String,
 }

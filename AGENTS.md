@@ -33,7 +33,7 @@ Pick the narrowest check that proves the change:
 - One package: `nix build .#<pkg>` (runs its tests during the build).
 - A host: `nix build --dry-run .#nixosConfigurations.<host>.config.system.build.toplevel --override-input secrets path:<dir>`, where `<dir>` holds an (empty) `<host>.yaml`. `secrets-stub` has no files, so evaluation fails without the override. A full (non-dry) build or deploy needs `key: x` in `<host>.yaml` for every sops secret the host uses, else the manifest build fails; the empty file is enough for the dry run. CI (`hosts.yml`) builds every host on PRs.
 - The `matrix-gateway` image: `nix build .#packages.aarch64-linux.matrix-gateway-image` (aarch64 builds on `yenn` through binfmt). CI (`images.yml`) builds it on PRs.
-- The `plan-review` image: `nix build .#packages.aarch64-linux.plan-review-image` (a stream script: run it to get the tarball). CI (`images.yml`) builds it on PRs.
+- The `dashboard` image: `nix build .#packages.aarch64-linux.dashboard-image` (a stream script: run it to get the tarball). CI (`images.yml`) builds it on PRs.
 - The cluster: `flux build kustomization flux-system --path ./clusters/dijkstra --kustomization-file ./clusters/dijkstra/flux-system/gotk-sync.yaml --dry-run`. `kustomize build clusters/dijkstra` fails: there is no `kustomization.yaml` there, Flux generates one. Against the live API: `kubectl apply --dry-run=server -f <file>`.
 - OpenTofu: `tofu fmt`, `tofu validate` and `tofu init -backend=false` run without a token.
 
@@ -65,8 +65,8 @@ Agents prepare changes and stacked PRs. Deploying and merging is the user's call
 - Only `roach` and `yenn` are deployed by hand (`host-deploy`/`host-switch`, or `yenn` through `gh workflow run deploy -f host=yenn`) by design, not on merge. Everything else is never deployed by hand, neither by sessions nor by the user: every other host, cluster and tofu change goes through the pipeline. When asked to deploy, merge the PR after the checks and have a verifier worker wait for the deploy run with `forge run wait --commit <sha>` (the `sha` printed by `forge pr wait --for merge`).
 - Cluster: Flux applies merged changes (`flux reconcile kustomization flux-system -n flux-system --with-source` to hurry). The Kustomization has no health checks, so check the pods yourself.
 - `matrix-gateway`: `images.yml` pushes `ghcr.io/nikodemmarek/matrix-gateway:main` on merge; the deployment pins its digest, which Renovate bumps (or bump it by hand after the run).
-- `plan-review`: `images.yml` pushes `ghcr.io/nikodemmarek/plan-review:main` on merge; the cluster deployment pins its digest.
-- Cluster images are pinned by `tag@digest` and bumped by hand after the `images.yml` run pushes a new one.
+- `dashboard`: `images.yml` pushes `ghcr.io/nikodemmarek/dashboard:main` on merge; the cluster deployment uses that tag with `imagePullPolicy: Always`, so restart the pod to pull a new build.
+- Other cluster images are pinned by `tag@digest` and bumped by hand after the `images.yml` run pushes a new one.
 - Avoid `rollout restart` on Flux deployments: a second rollout follows about 30 s later.
 - Restart by hand after changing:
   - the NATS hub's leafnodes config: delete pod `nats-0`.
@@ -148,5 +148,5 @@ Sessions:
 - Waiting for CI: `jw poll` sends a session `forge.pipeline_failed` and `forge.merged` for its MRs, never a passed pipeline. So after an upload a session ends its turn instead of waiting; it waits only when its next step needs the outcome (a deploy run, a green check to report), with `forge pr wait` / `forge run wait` in the foreground (Bash timeout 600000: the tool caps a command at 10 min, the default `--timeout` is 9 min), never in a background task or with `gh pr checks --watch` / `gh run watch` (the open turn holds queued messages and stalls the session). A coordinator waits one such call at most; longer waits (a deploy run, re-running on `timed_out`) go to a verifier worker.
 - PR/MR title and description: `jj upload` takes them from the change's description only on the first upload and afterwards overwrites a local `jj describe` with the forge's text. To change them later, write the description to a file and run `forge pr edit <pr> --title … --body-file <file>`, then `jj upload sync`. Coordinators may run `forge pr edit` (not with `--base`); `gh pr edit` and `glab mr update` stay denied.
 - Stalled children are reported to their supervisor (jw poll, session.stalled), never poked directly: a headless child gets a message only after its turn ends and one stuck in a tool call never reads it.
-- A sandboxed session reaches jw records, events and plan-review only through `agent-relay`; policy lives in `authorize`.
+- A sandboxed session reaches jw records, events and dashboard only through `agent-relay`; policy lives in `authorize`.
 - `jw agent` passes everything after the repo to the prompt: an option written there is silently prompt text unless `agent.rs` lists it as "options go before the repo".

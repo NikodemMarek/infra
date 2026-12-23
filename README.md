@@ -275,8 +275,8 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | [`limit-resume`](pkgs/limit-resume/README.md) | resumes sessions after a usage limit resets |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | [`claude`](pkgs/claude/README.md) | wrapped Claude Code |
-| [`plan-review`](pkgs/plan-review/README.md) | HTML plan reviews and the dashboard in the browser |
-| [`dashboard-feed`](pkgs/dashboard-feed/README.md) | feeds the plan-review dashboard |
+| [`dashboard`](pkgs/dashboard/README.md) | HTML plan reviews and the dashboard in the browser |
+| [`dashboard-feed`](pkgs/dashboard-feed/README.md) | feeds the dashboard |
 | [`browser-bridge`](pkgs/browser-bridge/README.md) | zen extension for desktop actions (`jw review` from an MR page) |
 | `matrix-gateway`, [`matrix-inbox`](pkgs/matrix-inbox/README.md) | Matrix bridge of the hub; signed `!host` commands on `yenn` |
 | [`nats-server`](pkgs/nats-server/README.md) | local NATS with a leaf link to the hub |
@@ -310,7 +310,7 @@ flowchart LR
   gw -->|"post"| syn
 ```
 
-- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed, plan-review-follow) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`, `planReviewServer`).
+- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed, dashboard-follow) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and dashboard containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`, `dashboardServer`).
 
 ## External infrastructure
 
@@ -344,7 +344,7 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 | `monitoring` | VictoriaMetrics, kube-state-metrics, Loki, Grafana | |
 | `nats` | hub on `triss`, no JetStream | new client namespace: add to NetworkPolicy |
 | `omniverse` | git-sync, WebDAV, radicale | |
-| `plan-review` | dashboard and plan reviews at `dashboard.nkmrk.com` on `triss`, basic auth | item `plan-review/users` |
+| `dashboard` | dashboard and plan reviews at `dashboard.nkmrk.com` on `triss`, basic auth | item `plan-review/users` |
 | `wireguard` | VPN on `triss`, Mullvad egress | |
 
 Others: `cert-manager`, `cron`, `external-secrets`, `generic-device-plugin`, `intel-gpu-plugin`, `jellyfin` (with seerr), `keda`, `ollama`, `openebs`, `proxy` (traefik, gateway), `velero`, `webdav`.

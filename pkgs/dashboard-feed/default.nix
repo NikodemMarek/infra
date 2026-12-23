@@ -32,7 +32,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Post snapshots of agent sessions, merge requests, to-dos and Claude usage to the plan-review dashboard";
+    description = "Post snapshots of agent sessions, merge requests, to-dos and Claude usage to the dashboard";
     mainProgram = "dashboard-feed";
   };
 }

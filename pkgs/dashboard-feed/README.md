@@ -1,6 +1,6 @@
 # dashboard-feed
 
-Host daemon that keeps the plan-review dashboard (`http://127.0.0.1:4388/`) current. It gathers sessions, merge/pull requests, to-dos and Claude usage, joins them into one snapshot and posts it to `POST /api/dashboard`.
+Host daemon that keeps the dashboard (`http://127.0.0.1:4388/`) current. It gathers sessions, merge/pull requests, to-dos and Claude usage, joins them into one snapshot and posts it to `POST /api/dashboard`.
 
 ```
 dashboard-feed [--host HOST]... [--server URL]
@@ -9,7 +9,7 @@ dashboard-feed [--host HOST]... [--server URL]
 | Input | Meaning |
 |-------|---------|
 | `--host HOST` | forge host to read from, repeatable |
-| `--server URL` | plan-review server, default `http://127.0.0.1:4388` |
+| `--server URL` | dashboard server, default `http://127.0.0.1:4388` |
 | `TM_FILE` | task file (required, no default) |
 | `NATS_URL` | default `nats://127.0.0.1:4222` |
 | `XDG_STATE_HOME` | the usage file is `$XDG_STATE_HOME/claude-usage.json` (else `~/.local/state/`) |

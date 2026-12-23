@@ -5,7 +5,7 @@ use clap::{Args, Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "agent-relay")]
 #[command(
-    about = "agent-relay: lets a sandboxed agent session reach jw records, events and plan-review; the session identity comes from the socket a request arrives on"
+    about = "agent-relay: lets a sandboxed agent session reach jw records, events and dashboard; the session identity comes from the socket a request arrives on"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -44,7 +44,7 @@ pub struct RunArgs {
 
 #[derive(Args)]
 pub struct SendArgs {
-    #[arg(help = "program to run on the host (jw, plan-review, event-pub)")]
+    #[arg(help = "program to run on the host (jw, dashboard, event-pub)")]
     pub program: String,
     #[arg(
         trailing_var_arg = true,

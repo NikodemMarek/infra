@@ -14,7 +14,7 @@
   jj-upload,
   agent-skills,
   jw,
-  plan-review,
+  dashboard,
   jujutsu,
   git,
   instructions ? null,
@@ -338,7 +338,7 @@
             ++ extraPackages
           )
         } \
-        --suffix PATH : ${lib.makeBinPath [jw plan-review jujutsu git]}
+        --suffix PATH : ${lib.makeBinPath [jw dashboard jujutsu git]}
       '';
     in
       symlinkJoin {

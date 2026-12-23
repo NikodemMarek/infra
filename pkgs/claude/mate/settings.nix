@@ -21,8 +21,8 @@
 
       "Bash(jw:*)"
       "Bash(tm:*)"
-      "Bash(plan-review list:*)"
-      "Bash(plan-review ask:*)"
+      "Bash(dashboard list:*)"
+      "Bash(dashboard ask:*)"
       "Bash(curl -s http://127.0.0.1:4388/api/dashboard)"
       "Bash(khal list:*)"
       "Bash(khal at:*)"
