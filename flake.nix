@@ -131,7 +131,7 @@
           };
         };
 
-        clippy = pkgs.linkFarmFromDrvs "clippy" (map (name: clippyOf pkgs.${name}) crates);
+        clippy = pkgs.linkFarmFromDrvs "clippy" (map (name: clippyOf (pkgs.${name}.unwrapped or pkgs.${name})) crates);
       }
       // lib.optionalAttrs (system == "x86_64-linux") {
         agent-sandbox = import ./pkgs/agent-base/test.nix {inherit pkgs;};
