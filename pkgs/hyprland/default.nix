@@ -20,7 +20,6 @@ pkgs.symlinkJoin {
       pkgs.hyprpaper
       pkgs.rofi
       pkgs.dunst
-      pkgs.waybar
       pkgs.quickshell
 
       pkgs.yazi

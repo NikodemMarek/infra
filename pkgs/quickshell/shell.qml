@@ -11,12 +11,27 @@ ShellRoot {
     readonly property var c: ({ @colors@ })
     property bool open: false
     property var screen: null
-    property var st: ({ wifi: {}, agents: [], tasks: [] })
+    property var st: ({ wifi: {}, devices: [], agents: [], tasks: [] })
     readonly property int busy: st.agents.filter(a => a.status === "busy").length
+    readonly property bool wifiUp: (st.wifi.state ?? "") === "routable"
+    readonly property string wifiIcon: !st.wifiOn ? "󰤭" : wifiUp ? level(["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"], st.signal) : st.ethernet ? "󰈀" : "󰤩"
+    readonly property string bluetoothIcon: !st.bluetooth ? "󰂲" : st.devices.length > 0 ? "󰂱" : "󰂯"
+    readonly property var battery: st.battery ?? null
+    readonly property string batteryIcon: battery === null ? "" : battery.status === "Charging" ? "󰂄" : battery.status === "Full" || battery.status === "Not charging" ? "󰚥" : battery.level <= 10 ? "󰂃" : level(["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"], battery.level)
+    readonly property color batteryTint: battery === null || battery.status === "Charging" ? c.green : battery.level <= 10 ? c.red : battery.level <= 20 ? c.yellow : c.green
 
     onOpenChanged: if (open) {
         close.interval = 2000;
         close.restart();
+    }
+
+    function level(icons, percent) {
+        return icons[Math.min(icons.length - 1, Math.floor(percent * icons.length / 100))];
+    }
+
+    SystemClock {
+        id: clock
+        precision: SystemClock.Minutes
     }
 
     function run(cmd) {
@@ -275,13 +290,37 @@ ShellRoot {
                 spacing: 8
 
                 RowLayout {
+                    spacing: 8
+                    Label {
+                        text: Qt.formatDateTime(clock.date, "HH:mm")
+                        font.pixelSize: 22
+                        font.bold: true
+                    }
+                    Label {
+                        text: Qt.formatDateTime(clock.date, "ddd d MMM")
+                        color: root.c.subtext0
+                        Layout.fillWidth: true
+                    }
+                    Icon {
+                        visible: root.battery !== null
+                        text: root.batteryIcon
+                        color: root.batteryTint
+                    }
+                    Label {
+                        visible: root.battery !== null
+                        text: root.battery?.level + "%"
+                        color: root.batteryTint
+                    }
+                }
+
+                RowLayout {
                     spacing: 6
                     Pill {
                         icon: root.st.awake ? "󰅶" : "󰾪"
                         tint: root.c.peach
                         active: root.st.awake ?? false
                         toggle: true
-                        onClicked: root.run("stay-awake toggle; pkill -RTMIN+8 waybar")
+                        onClicked: root.run("stay-awake toggle")
                     }
                     Pill {
                         icon: root.st.wg ? "" : ""
@@ -291,14 +330,14 @@ ShellRoot {
                         onClicked: root.run("wireguard-toggle")
                     }
                     Pill {
-                        icon: (root.st.wifi.state ?? "") === "routable" ? "󰤨" : "󰤭"
+                        icon: root.wifiIcon
                         tint: root.c.green
-                        active: (root.st.wifi.state ?? "") === "routable"
+                        active: root.st.wifiOn ?? false
                         toggle: true
                         onClicked: root.run("rfkill toggle wifi")
                     }
                     Pill {
-                        icon: root.st.bluetooth ? "󰂯" : "󰂲"
+                        icon: root.bluetoothIcon
                         tint: root.c.blue
                         active: root.st.bluetooth ?? false
                         toggle: true
@@ -308,19 +347,25 @@ ShellRoot {
 
                 Card {
                     Header {
-                        icon: "󰖩"
+                        icon: root.wifiIcon
                         tint: root.c.green
-                        label: root.st.wifi.ssid || "Disconnected"
-                        detail: root.st.wg ? "wg0" : "VPN off"
+                        label: root.st.wifi.ssid || (root.st.ethernet ? "Ethernet" : "Disconnected")
+                        detail: (root.wifiUp ? root.st.signal + "% · " : "") + (root.st.wg ? "wg0" : "VPN off")
+                    }
+                    Header {
+                        icon: root.bluetoothIcon
+                        tint: root.c.blue
+                        label: root.st.devices.join(", ") || (root.st.bluetooth ? "On" : "Off")
+                        detail: ""
                     }
                     Level {
-                        icon: root.st.muted ? "󰝟" : "󰕾"
+                        icon: root.st.muted ? "󰝟" : root.level(["󰕿", "󰖀", "󰕾"], root.st.volume ?? 0)
                         tint: root.st.muted ? root.c.overlay0 : root.c.sky
                         value: root.st.volume ?? 0
                         cmd: "pactl set-sink-volume @DEFAULT_SINK@ %v%"
                     }
                     Level {
-                        icon: "󰃠"
+                        icon: root.level(["󰃚", "󰃛", "󰃜", "󰃝", "󰃞", "󰃟", "󰃠"], root.st.brightness ?? 0)
                         tint: root.c.yellow
                         value: root.st.brightness ?? 0
                         cmd: "brightnessctl -c backlight set %v%"
