@@ -17,7 +17,7 @@
   hardware = {
     cpu.amd.updateMicrocode = true;
     graphics.enable = true;
-    enableAllFirmware = true;
+    enableRedistributableFirmware = true;
     printers = {
       ensureDefaultPrinter = "Canon_MP280";
       ensurePrinters = [
