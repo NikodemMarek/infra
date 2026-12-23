@@ -1,0 +1,26 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: dashboard
+  namespace: plan-review
+spec:
+  parentRefs:
+    - name: traefik-gateway
+      namespace: default
+      sectionName: internal
+  hostnames:
+    - "dashboard.${DOMAIN}"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: basic-auth
+      backendRefs:
+        - name: plan-review
+          port: 4388

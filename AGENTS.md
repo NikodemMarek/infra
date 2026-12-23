@@ -65,7 +65,8 @@ Agents prepare changes and stacked PRs. Deploying and merging is the user's call
 - Only `roach` and `yenn` are deployed by hand (`host-deploy`/`host-switch`, or `yenn` through `gh workflow run deploy -f host=yenn`) by design, not on merge. Everything else is never deployed by hand, neither by sessions nor by the user: every other host, cluster and tofu change goes through the pipeline. When asked to deploy, merge the PR after the checks and have a verifier worker wait for the deploy run with `forge run wait --commit <sha>` (the `sha` printed by `forge pr wait --for merge`).
 - Cluster: Flux applies merged changes (`flux reconcile kustomization flux-system -n flux-system --with-source` to hurry). The Kustomization has no health checks, so check the pods yourself.
 - `matrix-gateway`: `images.yml` pushes `ghcr.io/nikodemmarek/matrix-gateway:main` on merge; the deployment pins its digest, which Renovate bumps (or bump it by hand after the run).
-- `plan-review`: `images.yml` pushes `ghcr.io/nikodemmarek/plan-review:main` on merge.
+- `plan-review`: `images.yml` pushes `ghcr.io/nikodemmarek/plan-review:main` on merge; the cluster deployment pins its digest.
+- Cluster images are pinned by `tag@digest` and bumped by hand after the `images.yml` run pushes a new one.
 - Avoid `rollout restart` on Flux deployments: a second rollout follows about 30 s later.
 - Restart by hand after changing:
   - the NATS hub's leafnodes config: delete pod `nats-0`.
@@ -109,6 +110,7 @@ NixOS:
 
 Cluster:
 
+- StorageClass `openebs-zfs` only works for pods on `regis` (the ZFS pool): a PVC of a pod pinned to `triss` uses `openebs-hostpath`.
 - OpenEBS zfs-localpv refuses a second pod mount unless the ZFSVolume has `spec.shared: "yes"`. Set it through the StorageClass parameter `shared: "yes"`; StorageClass parameters are immutable, so recreate the StorageClass and patch the existing ZFSVolumes. `thinprovision: "no"` reserves the full PVC size.
 - k3s `--vpn-auth=name=tailscale` runs `tailscale up --reset` on every start: use `joinKey=none` once logged in. To join: stop k3s, `tailscale up --auth-key=<single-use tagged key>`, start k3s.
 - Velero schedules accept `CRON_TZ=`. fs-backup copies only the volumes of running pods.

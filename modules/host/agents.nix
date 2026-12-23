@@ -5,6 +5,7 @@
   ...
 }: let
   cfg = config.services.agents;
+  proxiesPlanReview = cfg.planReviewServer != null;
 
   hostPath = "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
 
@@ -22,7 +23,13 @@ in {
 
   options.services.agents.user = lib.mkOption {
     type = lib.types.str;
-    description = "User whose rootless podman runs the nats-server and plan-review containers";
+    description = "User whose rootless podman runs the nats-server container, and the plan-review container when planReviewServer is unset";
+  };
+
+  options.services.agents.planReviewServer = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = null;
+    description = "host:port of the plan-review server in the cluster; when set, 127.0.0.1:4388 forwards there instead of running the local container";
   };
 
   config = lib.mkIf cfg.enable {
@@ -41,42 +48,63 @@ in {
 
     virtualisation.oci-containers = {
       backend = "podman";
-      containers = {
-        nats = {
-          imageStream = units.images.nats;
-          image = units.imageRef units.images.nats;
-          cmd = ["--name" config.networking.hostName];
-          volumes = ["nats:/data"];
-          networks = ["host"];
-          podman.user = cfg.user;
+      containers =
+        {
+          nats = {
+            imageStream = units.images.nats;
+            image = units.imageRef units.images.nats;
+            cmd = ["--name" config.networking.hostName];
+            volumes = ["nats:/data"];
+            networks = ["host"];
+            podman.user = cfg.user;
+          };
+        }
+        // lib.optionalAttrs (!proxiesPlanReview) {
+          plan-review = {
+            imageStream = units.images.plan-review;
+            image = units.imageRef units.images.plan-review;
+            volumes = ["plan-review:/state"];
+            networks = ["host"];
+            podman.user = cfg.user;
+          };
         };
-        plan-review = {
-          imageStream = units.images.plan-review;
-          image = units.imageRef units.images.plan-review;
-          volumes = ["plan-review:/state"];
-          networks = ["host"];
-          podman.user = cfg.user;
-        };
-      };
     };
 
-    systemd.user = {
-      settings.Manager.DefaultEnvironment = "PATH=${lib.replaceStrings ["%u"] [cfg.user] hostPath}";
+    systemd = {
+      sockets.plan-review-proxy = lib.mkIf proxiesPlanReview {
+        description = "Local address of the cluster plan-review server";
+        listenStreams = ["127.0.0.1:4388"];
+        wantedBy = ["sockets.target"];
+      };
 
-      sockets = lib.mapAttrs (_: unit: common unit // {socketConfig = unit.Socket;}) units.sockets;
+      services.plan-review-proxy = lib.mkIf proxiesPlanReview {
+        description = "Forward the local plan-review address to the cluster";
+        after = ["network-online.target"];
+        wants = ["network-online.target"];
+        serviceConfig = {
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${cfg.planReviewServer}";
+          DynamicUser = true;
+        };
+      };
 
-      services =
-        lib.mapAttrs (_: unit: let
-          env = unit.Service.Environment or {};
-        in
-          common unit
-          // {
-            environment = env // lib.optionalAttrs (env ? PATH) {PATH = lib.mkForce env.PATH;};
-            serviceConfig = removeAttrs unit.Service ["Environment"];
-          })
-        units.services;
+      user = {
+        settings.Manager.DefaultEnvironment = "PATH=${lib.replaceStrings ["%u"] [cfg.user] hostPath}";
 
-      timers = lib.mapAttrs (_: unit: common unit // {timerConfig = unit.Timer;}) units.timers;
+        sockets = lib.mapAttrs (_: unit: common unit // {socketConfig = unit.Socket;}) units.sockets;
+
+        services =
+          lib.mapAttrs (_: unit: let
+            env = unit.Service.Environment or {};
+          in
+            common unit
+            // {
+              environment = env // lib.optionalAttrs (env ? PATH) {PATH = lib.mkForce env.PATH;};
+              serviceConfig = removeAttrs unit.Service ["Environment"];
+            })
+          units.services;
+
+        timers = lib.mapAttrs (_: unit: common unit // {timerConfig = unit.Timer;}) units.timers;
+      };
     };
   };
 }

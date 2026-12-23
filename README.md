@@ -310,7 +310,7 @@ flowchart LR
   gw -->|"post"| syn
 ```
 
-- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed, plan-review-follow) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`).
+- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed, plan-review-follow) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`, `planReviewServer`).
 
 ## External infrastructure
 
@@ -344,6 +344,7 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 | `monitoring` | VictoriaMetrics, kube-state-metrics, Loki, Grafana | |
 | `nats` | hub on `triss`, no JetStream | new client namespace: add to NetworkPolicy |
 | `omniverse` | git-sync, WebDAV, radicale | |
+| `plan-review` | dashboard and plan reviews at `dashboard.nkmrk.com` on `triss`, basic auth | item `plan-review/users` |
 | `wireguard` | VPN on `triss`, Mullvad egress | |
 
 Others: `cert-manager`, `cron`, `external-secrets`, `generic-device-plugin`, `intel-gpu-plugin`, `jellyfin` (with seerr), `keda`, `ollama`, `openebs`, `proxy` (traefik, gateway), `velero`, `webdav`.

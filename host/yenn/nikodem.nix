@@ -236,6 +236,7 @@ in {
       forgeHosts = ["github.com"];
       githubReadTokenFile = config.secrets.github_read_token.path;
       natsLeafnode = true;
+      planReviewServer = "plan-review.plan-review.svc.cluster.local:4388";
     };
     hypridle.enable = lib.mkForce false;
     syncthing.user = "nikodem";
