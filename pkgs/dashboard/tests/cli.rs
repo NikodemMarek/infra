@@ -63,13 +63,14 @@ fn publish_creates_review_revision_1() {
     e.write_plan("plan.html", "<html>v1</html>");
     let o = e.publish("plan.html", "My plan");
     assert_eq!(o.code, 0, "{}", o.stderr);
-    assert_eq!(o.stdout, "");
     let ids = e.ids();
     assert_eq!(ids.len(), 1);
     let id = &ids[0];
     assert!(is_hex(id, 16), "id {id}");
     let m = e.meta(id);
-    assert!(is_hex(m["token"].as_str().unwrap(), 32));
+    let token = m["token"].as_str().unwrap();
+    assert!(is_hex(token, 32));
+    assert_eq!(o.stdout, format!("{}/r/{id}?t={token}\n", e.origin()));
     assert_eq!(m["session"], "sess-1");
     assert_eq!(m["title"], "My plan");
     assert_eq!(m["revision"], 1);
@@ -913,7 +914,6 @@ fn concurrent_publishes_are_serialized() {
 }
 
 const NID: &str = "0123456789abcdef";
-const TRUNC: &str = "… truncated, read the full feedback";
 
 fn notice_meta(e: &Env, id: &str, session: &str, path: &str, title: &str, revision: u64) {
     let d = e.root().join(id);
@@ -978,16 +978,10 @@ fn assert_nothing(e: &Env, stdin: &str) {
     assert_eq!(o.stdout, "", "stdin {stdin}");
 }
 
-fn framed(t: &str) -> usize {
-    22 + t.chars().count() + 2 * (t.matches('\n').count() + 1)
-}
-
 fn header() -> String {
-    format!(
-        "Feedback from the user on plan review \"My plan\" (r1 of /w/plan.html), sent from the dashboard page.\n\
-         Full feedback: /api/feedback/{NID}/1 (the text field)\n\
-         Revise, then edit /w/plan.html and run dashboard publish again for the next revision."
-    )
+    "Feedback from the user on plan review \"My plan\" (r1 of /w/plan.html), sent from the dashboard page.\n\
+     Revise, then edit /w/plan.html and run dashboard publish again for the next revision."
+        .to_string()
 }
 
 #[test]
@@ -1121,7 +1115,7 @@ fn notice_oneline_on_title_and_path() {
     );
     assert!(
         t.lines()
-            .nth(2)
+            .nth(1)
             .unwrap()
             .starts_with("Revise, then edit /w/a b c d ef.html and run"),
         "{t}"
@@ -1162,111 +1156,7 @@ fn notice_oneline_on_answers() {
             .ends_with("(chosen by the user): k ey x=v a l ue"),
         "{t:?}"
     );
-    assert_eq!(t.lines().count(), 4, "{t:?}");
-}
-
-fn assert_cut_fills_budget(t: &str, filler: usize) {
-    let body = t.strip_suffix(&format!("\n{TRUNC}")).expect("marker line");
-    let last = body.lines().last().unwrap();
-    let c = last.chars().last().unwrap();
-    let tail = last.chars().rev().take_while(|x| *x == c).count();
-    if tail < filler {
-        assert_eq!(
-            framed(t),
-            7900,
-            "partial cut must fill the budget: {last:?}"
-        );
-    }
-}
-
-#[test]
-fn notice_budget_exactly_at_limit_is_unchanged() {
-    let e = Env::new();
-    let base = notice_text(&e, json!({"message": "x".repeat(10)}));
-    let pad = 7900 - framed(base.trim_end_matches('\n'));
-    let msg = "x".repeat(10 + pad);
-    let t = notice_text(&e, json!({"message": msg}));
-    let t = t.trim_end_matches('\n');
-    assert_eq!(framed(t), 7900);
-    assert!(!t.contains("truncated"));
-    assert!(t.ends_with(&format!("  > {msg}")));
-}
-
-#[test]
-fn notice_budget_one_over_limit_is_truncated() {
-    let e = Env::new();
-    let base = notice_text(&e, json!({"message": "x".repeat(10)}));
-    let pad = 7900 - framed(base.trim_end_matches('\n')) + 1;
-    let t = notice_text(&e, json!({"message": "x".repeat(10 + pad)}));
-    assert!(t.ends_with(TRUNC), "{t:?}");
-    assert_eq!(framed(&t), 7900, "partial cut must fill the budget exactly");
-}
-
-#[test]
-fn notice_budget_huge_notes_and_message() {
-    let e = Env::new();
-    let notes: Vec<Value> = (0..60)
-        .map(|i| {
-            json!({"selector": format!("#n{i}"), "excerpt": "", "cell": null,
-                        "text": format!("note {i} {}", "w".repeat(400))})
-        })
-        .collect();
-    let msg: String = (0..40)
-        .map(|i| format!("message line {i} {}", "m".repeat(200)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let t = notice_text(
-        &e,
-        json!({"notes": notes, "message": msg, "answers": {"a": "b"}}),
-    );
-    assert!(t.ends_with(TRUNC), "{t:?}");
-    assert!(framed(&t) <= 7900, "framed {}", framed(&t));
-    assert!(
-        framed(&t) >= 7800,
-        "not the longest prefix: framed {}",
-        framed(&t)
-    );
-    assert_cut_fills_budget(&t, 400);
-    assert!(t.starts_with(&header()), "{t:?}");
-    assert!(t.contains("\nNotes:\n- [#n0] note 0 "));
-}
-
-#[test]
-fn notice_budget_huge_message_only() {
-    let e = Env::new();
-    let msg: String = (0..300)
-        .map(|i| format!("line {i} {}", "z".repeat(50)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let t = notice_text(&e, json!({"message": msg}));
-    assert!(t.ends_with(TRUNC), "{t:?}");
-    assert!(framed(&t) <= 7900, "framed {}", framed(&t));
-    assert!(framed(&t) >= 7800, "framed {}", framed(&t));
-    assert_cut_fills_budget(&t, 50);
-    assert!(t.contains("Message typed by the user:\n  > line 0 "));
-}
-
-#[test]
-fn notice_truncated_text_is_prefix_of_full_rendering() {
-    let e = Env::new();
-    let big: Vec<Value> = (0..80)
-        .map(|i| {
-            json!({"selector": format!("#s{i}"), "excerpt": "", "cell": null,
-                        "text": format!("t{i} {}", "q".repeat(300))})
-        })
-        .collect();
-    let t = notice_text(&e, json!({"notes": big.clone()}));
-    let prefix = t
-        .strip_suffix(&format!("\n{TRUNC}"))
-        .expect("marker on its own line");
-    let mut full = format!("{}\nNotes:", header());
-    for (i, n) in big.iter().enumerate() {
-        full.push_str(&format!("\n- [#s{i}] {}", n["text"].as_str().unwrap()));
-    }
-    assert!(
-        full.starts_with(prefix),
-        "not a prefix of the full rendering"
-    );
+    assert_eq!(t.lines().count(), 3, "{t:?}");
 }
 
 #[test]
@@ -1375,10 +1265,6 @@ fn notice_old_revision_is_still_delivered() {
     let (to, t) = notice_ok(&e, &submitted(NID, json!(1)));
     assert_eq!(to, "sess-1");
     assert!(t.contains("(r1 of /w/plan.html)"), "{t:?}");
-    assert!(
-        t.contains(&format!("/api/feedback/{NID}/1 (the text field)")),
-        "{t:?}"
-    );
     assert!(t.ends_with("  > old words"), "{t:?}");
 }
 
@@ -1419,42 +1305,14 @@ fn notice_nothing_to_do_needs_no_server() {
 }
 
 #[test]
-fn notice_text_is_the_servers_untruncated_text_cut_by_the_cli() {
+fn notice_passes_long_text_through_uncut() {
     let e = Env::new();
-    let msg = "w".repeat(20_000);
-    notice_setup(&e, json!({"message": msg}));
-    let (_, t) = notice_ok(&e, &submitted(NID, json!(1)));
-    assert!(t.ends_with(TRUNC), "{t:?}");
-    assert_eq!(framed(&t), 7900);
-}
-
-#[test]
-fn notice_budget_truncation_on_whole_line_boundary() {
-    let e = Env::new();
-    let base = notice_text(&e, json!({"message": "x".repeat(10)}));
-    let marker_cost = 1 + TRUNC.chars().count() + 2;
-    let k = 7900 - framed(base.trim_end_matches('\n')) - marker_cost;
-    let first = "x".repeat(10 + k);
-    let prefix = notice_text(&e, json!({"message": first.clone()}));
-    let prefix = prefix.trim_end_matches('\n').to_string();
-    let t = notice_text(
-        &e,
-        json!({"message": format!("{first}\n{}", "y".repeat(500))}),
+    let msg = "zażółć😀".repeat(3000);
+    let t = notice_text(&e, json!({"message": msg}));
+    assert_eq!(
+        t,
+        format!("{}\nMessage typed by the user:\n  > {msg}", header())
     );
-    assert_eq!(t, format!("{prefix}\n{TRUNC}"));
-    assert_eq!(framed(&t), 7900);
-}
-
-#[test]
-fn notice_multibyte_cut_counts_chars_and_does_not_panic() {
-    for pad in 0..8 {
-        let e = Env::new();
-        let msg = format!("{}{}", "a".repeat(pad), "zażółć😀".repeat(3000));
-        let t = notice_text(&e, json!({"message": msg}));
-        assert!(t.ends_with(TRUNC), "pad {pad}");
-        assert_eq!(framed(&t), 7900, "pad {pad}");
-        assert!(t.contains("zażółć"), "pad {pad}");
-    }
 }
 
 fn outbox(e: &Env) -> Vec<Value> {

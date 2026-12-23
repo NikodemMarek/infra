@@ -317,7 +317,8 @@ fn publish_review(
         Err(e) => return error(500, &e),
     };
     refresh(store);
-    if let Err(e) = request_review(&requested, &review_url(link_origin, &requested), publish) {
+    let url = review_url(link_origin, &requested);
+    if let Err(e) = request_review(&requested, &url, publish) {
         return error(
             502,
             &format!(
@@ -330,6 +331,7 @@ fn publish_review(
         "review": requested.review,
         "revision": requested.revision,
         "token": requested.token,
+        "url": url,
     });
     Response::new(200, "application/json", answer.to_string())
 }
@@ -549,7 +551,7 @@ fn feedback(store: &Store, id: &str, n: &str) -> Response {
     else {
         return not_found();
     };
-    let text = render(id, n, &meta, &submission);
+    let text = render(n, &meta, &submission);
     Response::new(
         200,
         "application/json",

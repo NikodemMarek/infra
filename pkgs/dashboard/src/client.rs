@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -69,6 +70,11 @@ pub fn api_error(status: u16, body: &[u8]) -> String {
         .unwrap_or_else(|| format!("the dashboard server answered {status}"))
 }
 
+#[derive(Deserialize)]
+struct Published {
+    url: String,
+}
+
 pub fn publish(file: &Path, title: &str) -> Result<(), String> {
     let session = env::var("AGENT_SESSION").unwrap_or_default();
     let file = std::path::absolute(file).map_err(|e| e.to_string())?;
@@ -76,12 +82,9 @@ pub fn publish(file: &Path, title: &str) -> Result<(), String> {
     let path = file.to_str().ok_or_else(not_utf8)?;
     let html = String::from_utf8(read_html(&file)?).map_err(|_| not_utf8())?;
     let body = json!({"session": session, "path": path, "title": title, "html": html});
-    let (status, answer) = request("POST", "/api/publish", body.to_string().as_bytes())?;
-    if status == 200 {
-        Ok(())
-    } else {
-        Err(api_error(status, &answer))
-    }
+    let published: Published = post("/api/publish", &body)?;
+    println!("{}", published.url);
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -115,7 +118,11 @@ fn show(asked: &Asked) {
 fn post_ask(questions: &[Question], remove: &[String]) -> Result<Asked, String> {
     let session = env::var("AGENT_SESSION").unwrap_or_default();
     let body = json!({"session": session, "questions": questions, "remove": remove});
-    let (status, answer) = request("POST", "/api/ask", body.to_string().as_bytes())?;
+    post("/api/ask", &body)
+}
+
+fn post<T: DeserializeOwned>(path: &str, body: &Value) -> Result<T, String> {
+    let (status, answer) = request("POST", path, body.to_string().as_bytes())?;
     if status != 200 {
         return Err(api_error(status, &answer));
     }
