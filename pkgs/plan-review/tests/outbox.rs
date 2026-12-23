@@ -335,7 +335,7 @@ fn publish_queues_review_requested_with_the_published_payload() {
     assert_eq!(types(&v), vec!["review.requested"]);
     assert_eq!(
         v["events"][0]["payload"],
-        json!({"review": id, "revision": 1, "session": SESSION, "title": "My plan", "token": token})
+        json!({"review": id, "revision": 1, "session": SESSION, "title": "My plan", "token": token, "url": format!("{}/r/{id}?t={token}", e.origin())})
     );
     assert_eq!(e.log("event-pub.log"), "");
 }
@@ -364,7 +364,7 @@ fn ask_with_new_questions_queues_review_requested() {
     assert_eq!(types(&v), vec!["review.requested"]);
     assert_eq!(
         v["events"][0]["payload"],
-        json!({"review": id, "revision": 1, "session": SESSION, "title": "Open questions", "token": token})
+        json!({"review": id, "revision": 1, "session": SESSION, "title": "Open questions", "token": token, "url": format!("{}/r/{id}?t={token}", e.origin())})
     );
     assert_eq!(e.log("event-pub.log"), "");
 }

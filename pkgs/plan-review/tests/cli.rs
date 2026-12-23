@@ -19,6 +19,7 @@ fn mode(p: &std::path::Path) -> u32 {
 
 const IID: &str = "0123456789abcdef";
 const ITOKEN: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+const IURL: &str = "https://plan.example.com/r/0123456789abcdef?t=a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
 fn event(id: &str, revision: Value) -> String {
     event_with(json!({"review": id, "revision": revision}))
@@ -26,7 +27,8 @@ fn event(id: &str, revision: Value) -> String {
 
 fn event_with(fields: Value) -> String {
     let mut v = json!({"type": "review.requested", "review": IID, "revision": 1,
-                       "session": "sess-1", "title": "My plan", "token": ITOKEN});
+                       "session": "sess-1", "title": "My plan", "token": ITOKEN,
+                       "url": IURL});
     for (k, x) in fields.as_object().unwrap() {
         if x.is_null() {
             v.as_object_mut().unwrap().remove(k);
@@ -244,10 +246,11 @@ fn publish_sends_review_requested_event() {
     let e = Env::new();
     let id = publish_one(&e);
     let token = e.meta(&id)["token"].clone();
+    let url = format!("{}/r/{id}?t={}", e.origin(), token.as_str().unwrap());
     assert_eq!(
         outbox(&e),
         vec![
-            json!({"seq": 1, "type": "review.requested", "payload": {"review": id, "revision": 1, "session": "sess-1", "title": "My plan", "token": token}})
+            json!({"seq": 1, "type": "review.requested", "payload": {"review": id, "revision": 1, "session": "sess-1", "title": "My plan", "token": token, "url": url}})
         ]
     );
 
@@ -255,7 +258,7 @@ fn publish_sends_review_requested_event() {
     assert_eq!(e.publish("plan.html", "Second").code, 0);
     assert_eq!(
         outbox(&e).last().unwrap(),
-        &json!({"seq": 2, "type": "review.requested", "payload": {"review": id, "revision": 2, "session": "sess-1", "title": "Second", "token": token}})
+        &json!({"seq": 2, "type": "review.requested", "payload": {"review": id, "revision": 2, "session": "sess-1", "title": "Second", "token": token, "url": url}})
     );
 }
 
@@ -545,30 +548,28 @@ fn intake_open_action_runs_xdg_open_with_url() {
     let o = e.intake(&event(IID, json!(1)));
     assert_eq!(o.code, 0, "{}", o.stderr);
     let calls = e.calls("xdg-open.log");
-    assert_eq!(
-        calls,
-        vec![vec![format!("{}{IID}?t={ITOKEN}", url_prefix(&e))]]
-    );
+    assert_eq!(calls, vec![vec![IURL.to_string()]]);
     assert!(!o.stdout.contains(ITOKEN));
     assert!(!o.stderr.contains(ITOKEN));
 }
 
 #[test]
-fn intake_url_uses_the_configured_address() {
+fn intake_without_an_http_url_does_nothing() {
     let e = Env::new();
-    let other = dead_addr();
     e.set_flag("notify-send.out", "open\n");
-    let o = e.run(
-        &e.work,
-        &[("PLAN_REVIEW_ADDR", &other)],
-        &event(IID, json!(1)),
-        &["intake"],
-    );
-    assert_eq!(o.code, 0, "{}", o.stderr);
-    assert_eq!(
-        e.calls("xdg-open.log"),
-        vec![vec![format!("http://{other}/r/{IID}?t={ITOKEN}")]]
-    );
+    for url in [
+        json!(null),
+        json!(""),
+        json!("--help"),
+        json!("file:///etc/passwd"),
+        json!(5),
+    ] {
+        assert_intake_nothing(
+            &e,
+            &event_with(json!({ "url": url })),
+            &format!("url {url}"),
+        );
+    }
 }
 
 #[test]
@@ -590,7 +591,7 @@ fn intake_never_prints_the_url() {
     let o = e.intake(&event(IID, json!(1)));
     assert_eq!(o.stdout, "");
     assert!(!o.stderr.contains(ITOKEN));
-    assert!(!o.stderr.contains(&url_prefix(&e)));
+    assert!(!o.stderr.contains(IURL));
 }
 
 #[test]
@@ -982,12 +983,11 @@ fn framed(t: &str) -> usize {
     22 + t.chars().count() + 2 * (t.matches('\n').count() + 1)
 }
 
-fn header(e: &Env) -> String {
+fn header() -> String {
     format!(
         "Feedback from the user on plan review \"My plan\" (r1 of /w/plan.html), sent from the plan-review page.\n\
-         Full feedback: curl -s {}/api/feedback/{NID}/1 | jq -r .text\n\
-         Revise, then edit /w/plan.html and run plan-review publish again for the next revision.",
-        e.origin()
+         Full feedback: /api/feedback/{NID}/1 (the text field)\n\
+         Revise, then edit /w/plan.html and run plan-review publish again for the next revision."
     )
 }
 
@@ -1013,7 +1013,7 @@ fn notice_full_text_exact() {
          - [#b] no excerpt\n\
          Page answers (chosen by the user): alpha=yes, mid=x y, zeta=1\n\
          Message typed by the user:\n  > first\n  >\n  > third",
-        header(&e)
+        header()
     );
     assert_eq!(t.trim_end_matches('\n'), want);
 }
@@ -1052,7 +1052,7 @@ fn notice_message_only() {
     let t = notice_text(&e, json!({"message": "hello"}));
     assert_eq!(
         t.trim_end_matches('\n'),
-        format!("{}\nMessage typed by the user:\n  > hello", header(&e))
+        format!("{}\nMessage typed by the user:\n  > hello", header())
     );
 }
 
@@ -1065,7 +1065,7 @@ fn notice_notes_only_omits_answers_and_message() {
     );
     assert_eq!(
         t.trim_end_matches('\n'),
-        format!("{}\nNotes:\n- [#x] n", header(&e))
+        format!("{}\nNotes:\n- [#x] n", header())
     );
     assert!(!t.contains("Page answers"));
     assert!(!t.contains("Message typed"));
@@ -1079,7 +1079,7 @@ fn notice_answers_only_label_and_sorted() {
         t.trim_end_matches('\n'),
         format!(
             "{}\nPage answers (chosen by the user): a=1, b=2, c=3",
-            header(&e)
+            header()
         )
     );
     assert!(!t.contains("Notes:"));
@@ -1228,7 +1228,7 @@ fn notice_budget_huge_notes_and_message() {
         framed(&t)
     );
     assert_cut_fills_budget(&t, 400);
-    assert!(t.starts_with(&header(&e)), "{t:?}");
+    assert!(t.starts_with(&header()), "{t:?}");
     assert!(t.contains("\nNotes:\n- [#n0] note 0 "));
 }
 
@@ -1260,7 +1260,7 @@ fn notice_truncated_text_is_prefix_of_full_rendering() {
     let prefix = t
         .strip_suffix(&format!("\n{TRUNC}"))
         .expect("marker on its own line");
-    let mut full = format!("{}\nNotes:", header(&e));
+    let mut full = format!("{}\nNotes:", header());
     for (i, n) in big.iter().enumerate() {
         full.push_str(&format!("\n- [#s{i}] {}", n["text"].as_str().unwrap()));
     }
@@ -1376,7 +1376,10 @@ fn notice_old_revision_is_still_delivered() {
     let (to, t) = notice_ok(&e, &submitted(NID, json!(1)));
     assert_eq!(to, "sess-1");
     assert!(t.contains("(r1 of /w/plan.html)"), "{t:?}");
-    assert!(t.contains(&format!("/api/feedback/{NID}/1 | jq")), "{t:?}");
+    assert!(
+        t.contains(&format!("/api/feedback/{NID}/1 (the text field)")),
+        "{t:?}"
+    );
     assert!(t.ends_with("  > old words"), "{t:?}");
 }
 

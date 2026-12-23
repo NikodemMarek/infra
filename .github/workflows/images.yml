@@ -19,12 +19,23 @@ defaults:
     shell: bash
 
 jobs:
-  matrix-gateway:
+  image:
     if: ${{ !github.event.pull_request.draft && github.event.action != 'closed' }}
-    runs-on: ubuntu-26.04-arm
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: matrix-gateway
+            runner: ubuntu-26.04-arm
+            build: nix build --out-link "$RUNNER_TEMP/image" .#matrix-gateway-image
+          - name: plan-review
+            runner: ubuntu-26.04-arm
+            build: nix build --out-link "$RUNNER_TEMP/stream" .#plan-review-image && "$RUNNER_TEMP/stream" > "$RUNNER_TEMP/image"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,12 +46,13 @@ jobs:
             extra-trusted-public-keys = nix-cache-1:WFfV/XlLBXZdMcKtaAEB4MSIQlXf6FYa6rqGxxmUcw0=
             connect-timeout = 5
             fallback = true
-      - run: nix build --out-link "$RUNNER_TEMP/image" .#matrix-gateway-image
+      - run: ${{ matrix.build }}
       - name: push
         if: github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          IMAGE: ${{ matrix.name }}
         run: |
           nix run --inputs-from . nixpkgs#skopeo -- --insecure-policy copy --quiet \
             --dest-creds "$GITHUB_ACTOR:$GITHUB_TOKEN" \
-            "docker-archive:$RUNNER_TEMP/image" docker://ghcr.io/nikodemmarek/matrix-gateway:main
+            "docker-archive:$RUNNER_TEMP/image" "docker://ghcr.io/nikodemmarek/$IMAGE:main"

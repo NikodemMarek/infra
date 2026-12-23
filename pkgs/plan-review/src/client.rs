@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 
 use crate::ask::{self, Open, Question};
 use crate::store::{
-    addr, oneline, origin, state_dir, valid_id, valid_token, write_atomic, OutboxEvent, OutboxPage,
+    addr, oneline, state_dir, valid_id, valid_token, write_atomic, OutboxEvent, OutboxPage,
     Requested, MAX_HTML,
 };
 
@@ -86,8 +86,7 @@ pub fn publish(file: &Path, title: &str) -> Result<(), String> {
 
 #[derive(Deserialize)]
 struct Asked {
-    review: String,
-    token: String,
+    url: String,
     questions: Vec<Open>,
 }
 
@@ -107,7 +106,7 @@ pub fn open() -> Result<(), String> {
 }
 
 fn show(asked: &Asked) {
-    println!("{}", page_url(asked));
+    println!("{}", asked.url);
     for question in &asked.questions {
         println!("{}", question.line());
     }
@@ -122,10 +121,6 @@ fn post_ask(questions: &[Question], remove: &[String]) -> Result<Asked, String> 
     }
     serde_json::from_slice(&answer)
         .map_err(|_| "the plan-review server sent a malformed answer".to_string())
-}
-
-fn page_url(asked: &Asked) -> String {
-    format!("{}/r/{}?t={}", origin(), asked.review, asked.token)
 }
 
 pub fn list() -> Result<(), String> {
@@ -316,13 +311,19 @@ pub fn follow() -> Result<(), String> {
 pub fn intake(event: &str) -> Result<(), String> {
     let fields: Map<String, Value> =
         serde_json::from_str(event).map_err(|_| "the event is not a JSON object")?;
-    let Some(requested) = serde_json::from_value::<Requested>(Value::Object(fields))
+    let url = fields
+        .get("url")
+        .and_then(Value::as_str)
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+        .map(str::to_string);
+    let Some((requested, url)) = serde_json::from_value::<Requested>(Value::Object(fields))
         .ok()
         .filter(|r| valid_id(&r.review) && r.revision >= 1 && valid_token(&r.token))
+        .zip(url)
     else {
         return Ok(());
     };
-    if let Err(e) = open_on_request(&requested) {
+    if let Err(e) = open_on_request(&requested, &url) {
         eprintln!("plan-review: warning: {e}");
     }
     Ok(())
@@ -356,7 +357,7 @@ fn read_html(path: &Path) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-fn open_on_request(requested: &Requested) -> Result<(), String> {
+fn open_on_request(requested: &Requested, url: &str) -> Result<(), String> {
     let out = Command::new("notify-send")
         .args(["-a", "plan-review", "-A", "open=Open", "--"])
         .arg(format!("Plan review: {}", oneline(&requested.title)))
@@ -382,12 +383,7 @@ fn open_on_request(requested: &Requested) -> Result<(), String> {
         return Ok(());
     }
     let status = Command::new("xdg-open")
-        .arg(format!(
-            "{}/r/{}?t={}",
-            origin(),
-            requested.review,
-            requested.token
-        ))
+        .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

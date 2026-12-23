@@ -27,8 +27,36 @@ pub fn addr() -> String {
         .unwrap_or_else(|| DEFAULT_ADDR.to_string())
 }
 
-pub fn origin() -> String {
-    format!("http://{}", addr())
+pub fn origins() -> Result<Vec<String>, String> {
+    let configured = env::var("PLAN_REVIEW_ORIGINS").unwrap_or_default();
+    let entries: Vec<&str> = configured.split_whitespace().collect();
+    if entries.is_empty() {
+        return Ok(vec![format!("http://{}", addr())]);
+    }
+    entries
+        .into_iter()
+        .map(|entry| {
+            let origin = entry.to_lowercase();
+            if valid_origin(&origin) {
+                Ok(origin)
+            } else {
+                Err(format!("invalid origin in PLAN_REVIEW_ORIGINS: {entry}"))
+            }
+        })
+        .collect()
+}
+
+fn valid_origin(origin: &str) -> bool {
+    [("https://", ":443"), ("http://", ":80")]
+        .into_iter()
+        .find_map(|(scheme, default_port)| {
+            origin
+                .strip_prefix(scheme)
+                .map(|authority| (authority, default_port))
+        })
+        .is_some_and(|(authority, default_port)| {
+            !authority.is_empty() && !authority.contains('/') && !authority.ends_with(default_port)
+        })
 }
 
 pub struct Store {

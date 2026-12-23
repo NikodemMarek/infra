@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plan review</title>
 <style>
 :root {
@@ -73,6 +74,11 @@ summary { cursor: pointer; color: var(--muted); }
 .previous-message { white-space: pre-wrap; }
 #status { min-height: 1.4em; }
 #status.error { color: var(--err); }
+@media (max-width: 48rem) {
+  body { height: auto; min-height: 100vh; grid-template-columns: 1fr; }
+  iframe { height: 60vh; }
+  aside { overflow-y: visible; border-left: 0; border-top: 1px solid var(--line); }
+}
 </style>
 </head>
 <body>

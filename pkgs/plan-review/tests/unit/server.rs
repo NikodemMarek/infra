@@ -158,7 +158,7 @@ fn run_with(fx: &Fx, r: &Request, fail: bool) -> (Response, Calls) {
                 Ok(())
             }
         };
-        match handle(&fx.store, r, &mut publish) {
+        match handle(&fx.store, &[ORIGIN.to_string()], r, &mut publish) {
             Outcome::Response(resp) => resp,
             Outcome::Events(review) => panic!("unexpected event stream for {review}"),
         }
@@ -229,6 +229,36 @@ fn review_json(resp: &Response) -> (Value, String) {
     let end = start + body[start..].find("</script>").expect("review script end");
     let raw = body[start..end].to_string();
     (serde_json::from_str(&raw).expect("review JSON"), raw)
+}
+
+#[test]
+fn request_origin_matches_the_host_case_insensitively() {
+    let origins = vec![
+        "https://first.example.com".to_string(),
+        "http://second.example.com:8080".to_string(),
+    ];
+    assert_eq!(
+        request_origin(&origins, Some("FIRST.example.com")),
+        Some("https://first.example.com")
+    );
+    assert_eq!(
+        request_origin(&origins, Some("second.example.com:8080")),
+        Some("http://second.example.com:8080")
+    );
+}
+
+#[test]
+fn request_origin_rejects_other_or_missing_hosts() {
+    let origins = vec!["https://first.example.com".to_string()];
+    [
+        None,
+        Some(""),
+        Some("first.example.com:443"),
+        Some("evil.example.com"),
+        Some("first.example.com.evil.com"),
+    ]
+    .iter()
+    .for_each(|host| assert_eq!(request_origin(&origins, *host), None, "{host:?}"));
 }
 
 #[test]
@@ -1178,7 +1208,8 @@ fn publish_new_review_200_snapshot_and_event() {
         vec![(
             "review.requested".to_string(),
             json!({"review": id, "revision": 1, "session": "sess-1",
-                   "title": "My plan", "token": meta.token})
+                   "title": "My plan", "token": meta.token,
+                   "url": format!("{ORIGIN}/r/{id}?t={}", meta.token)})
         )]
     );
 }
@@ -1217,7 +1248,8 @@ fn publish_again_reuses_id_and_token_for_the_next_revision() {
         calls,
         vec![(
             "review.requested".to_string(),
-            json!({"review": id, "revision": 2, "session": "s-1", "title": "Two", "token": token})
+            json!({"review": id, "revision": 2, "session": "s-1", "title": "Two", "token": token,
+                   "url": format!("{ORIGIN}/r/{id}?t={token}")})
         )]
     );
 }
@@ -1617,7 +1649,7 @@ impl Fx {
 fn feedback_header(n: u64) -> String {
     format!(
         "Feedback from the user on plan review \"My plan\" (r{n} of /work/plan.html), sent from the plan-review page.\n\
-         Full feedback: curl -s {ORIGIN}/api/feedback/{ID}/{n} | jq -r .text\n\
+         Full feedback: /api/feedback/{ID}/{n} (the text field)\n\
          Revise, then edit /work/plan.html and run plan-review publish again for the next revision."
     )
 }
@@ -1751,9 +1783,10 @@ fn feedback_older_revisions_are_still_served() {
     let text = json_body(&resp)["text"].as_str().unwrap().to_string();
     assert!(text.contains("(r1 of /work/plan.html)"), "{text}");
     assert!(
-        text.contains(&format!("{ORIGIN}/api/feedback/{ID}/1 | jq")),
+        text.contains(&format!("/api/feedback/{ID}/1 (the text field)")),
         "{text}"
     );
+    assert!(!text.contains(ORIGIN), "{text}");
     assert!(
         text.trim_end_matches('\n').ends_with("  > old words"),
         "{text}"
@@ -2680,7 +2713,7 @@ fn ask_submit_drops_the_stale_option_but_keeps_other_answers() {
 
 fn events_outcome(fx: &Fx, r: &Request) -> Option<String> {
     let mut publish = |_: &str, _: &Value| -> Result<(), String> { Ok(()) };
-    match handle(&fx.store, r, &mut publish) {
+    match handle(&fx.store, &[ORIGIN.to_string()], r, &mut publish) {
         Outcome::Events(review) => Some(review),
         Outcome::Response(_) => None,
     }
