@@ -273,6 +273,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | [`event-bus`](pkgs/event-bus/README.md) | `event-pub`, `event-subscribe` over NATS JetStream |
 | [`event-handlers`](pkgs/event-handlers/README.md) | user service routing events to handlers |
 | [`limit-resume`](pkgs/limit-resume/README.md) | resumes sessions after a usage limit resets |
+| [`vault-sync`](pkgs/vault-sync/README.md) | git sync of the Obsidian vault on `yenn` and in the git server pod |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | [`claude`](pkgs/claude/README.md) | wrapped Claude Code |
 | [`dashboard`](pkgs/dashboard/README.md) | HTML plan reviews and the dashboard in the browser |
@@ -343,7 +344,7 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 | `matrix` | Synapse, mautrix `whatsapp`/`meta`, `gateway` | DB `matrix-postgres` |
 | `monitoring` | VictoriaMetrics, kube-state-metrics, Loki, Grafana | |
 | `nats` | hub on `triss`, no JetStream | new client namespace: add to NetworkPolicy |
-| `omniverse` | git-sync, WebDAV, radicale | |
+| `omniverse` | git server and SFTP for the vault ([`vault-sync`](pkgs/vault-sync/README.md)), git-sync, WebDAV, radicale | |
 | `dashboard` | dashboard and plan reviews at `dashboard.nkmrk.com` on `triss`, basic auth | item `plan-review/users` |
 | `wireguard` | VPN on `triss`, Mullvad egress | |
 
@@ -406,8 +407,11 @@ flowchart LR
   subgraph yn["yenn: restic-backups-offsite"]
     rclone["rclone sync to staging"]
     restic["restic"]
+    mirror["git mirror"]
   end
-  ssd[("offsite LUKS SSD: /mnt/offsite/restic")]
+  vault["vault git server on triss"] -->|"SSH"| mirror
+  mirror --> ssd
+  ssd[("offsite LUKS SSD: /mnt/offsite")]
   pg --> velero
   vol --> velero
   velero -->|"S3 :3900"| garage
@@ -422,6 +426,7 @@ flowchart LR
 - Alerts to `#alerts`: BackupStale, BackupFailed.
 - Off-pool SSD (partition `offsite`, LUKS2, btrfs) on `yenn`: `restic-backups-offsite` (`host/yenn/offsite-backup.nix`), hourly, at most every 20 h, not 17:00-20:00; keeps 7 daily, 4 weekly, 6 monthly; checks 5%.
 - It aborts if the repo (`restic init` once), bucket `velero` or photos are missing or empty.
+- Each run, also a failed one, ends with a mirror of the vault repo to `/mnt/offsite/vault.git`; restore: `git clone /mnt/offsite/vault.git`.
 - LUKS key = restic password = `yenn/OFFSITE_KEY` (project `hosts`); `yenn/OFFSITE_S3_ENV` = read-only Garage key `offsite`.
 - Status: `journalctl -u restic-backups-offsite`, `sudo restic-offsite snapshots`; notice after 7 days without a run.
 

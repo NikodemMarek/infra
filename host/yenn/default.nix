@@ -10,6 +10,7 @@
     ./nikodem.nix
     ./matrix-inbox.nix
     ./offsite-backup.nix
+    ./vault-sync.nix
 
     ../features
     ../features/optional/stylix.nix

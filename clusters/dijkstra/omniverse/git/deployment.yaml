@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: git
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: git
+  template:
+    metadata:
+      labels:
+        app: git
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: triss
+      automountServiceAccountToken: false
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: git
+        - name: config
+          configMap:
+            name: git-config
+        - name: authorized-keys
+          configMap:
+            name: git-authorized-keys
+        - name: tmp
+          emptyDir: {}
+      initContainers:
+        - name: setup
+          image: alpine/git:2.54.1
+          command: [sh, /etc/vault/setup.sh]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/vault
+              readOnly: true
+      containers:
+        - name: server
+          image: alpine/git:2.54.1
+          command: [sh, /etc/vault/server.sh]
+          ports:
+            - name: ssh
+              containerPort: 22
+          readinessProbe:
+            tcpSocket:
+              port: ssh
+            periodSeconds: 60
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/vault
+              readOnly: true
+            - name: authorized-keys
+              mountPath: /etc/vault-keys/yenn
+              subPath: yenn
+              readOnly: true
+            - name: authorized-keys
+              mountPath: /etc/vault-keys/phone
+              subPath: phone
+              readOnly: true
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "10m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
+        - name: phone
+          image: alpine/git:2.54.1
+          command: [sh, /etc/vault/phone.sh]
+          workingDir: /data/phone/vault
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: GIT_DIR
+              value: /data/phone.git
+            - name: GIT_WORK_TREE
+              value: /data/phone/vault
+            - name: VAULT_DEVICE
+              value: phone
+            - name: VAULT_IGNORE
+              value: /etc/vault/gitignore
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/vault
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "10m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
