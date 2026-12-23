@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::cmd::event_pub;
 use crate::forge::Forge;
 use crate::jj::Jj;
+use crate::locks::{self, TURN_LOCKS};
 use crate::procs::live_claudes;
 use crate::record::{now, write_error, MrMark, Record, Records, ResultKind};
 use crate::shpool::Shpool;
@@ -637,12 +638,18 @@ fn interactive_died(name: &str, r: &Record) -> Result<bool, String> {
     })
 }
 
+fn runner_gone(name: &str) -> bool {
+    Systemd.is_active(&worker::unit(name)) == Some(false)
+        && locks::left_behind(TURN_LOCKS, name).unwrap_or_else(|e| {
+            eprintln!("jw: {name}: {e}");
+            false
+        })
+}
+
 fn headless_died(name: &str, r: &Record) -> Result<bool, String> {
     let (turn_base, result_seq) = (r.turn_base, r.result_seq);
     let gone = |rec: &Record| {
-        rec.turn_base == turn_base
-            && rec.result_seq == result_seq
-            && Systemd.is_active(&worker::unit(name)) == Some(false)
+        rec.turn_base == turn_base && rec.result_seq == result_seq && runner_gone(name)
     };
     if !matches!(r.status.as_deref(), Some("busy" | "done")) {
         Records::open()?.update(name, |rec| {
@@ -673,8 +680,7 @@ fn headless_died(name: &str, r: &Record) -> Result<bool, String> {
 fn report_died(records: &[(String, Record)], listed: &Listed) {
     for (name, r) in records.iter().filter(|(_, r)| r.reaped.is_none()) {
         let candidate = if r.headless {
-            r.turn_base == Some(r.result_seq)
-                && Systemd.is_active(&worker::unit(name)) == Some(false)
+            r.turn_base == Some(r.result_seq) && runner_gone(name)
         } else {
             r.status.as_deref() == Some("busy")
                 && listed.as_ref().is_ok_and(|list| !list.contains_key(name))

@@ -362,6 +362,90 @@ fn tk9_discard_leaves_the_clone_alone() {
     f.assert_taken("C");
 }
 
+fn stop_calls(f: &Fx) -> Vec<String> {
+    fs::read_to_string(f.e.logs.join("systemctl.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.split_whitespace().any(|w| w == "stop"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn tk19_discard_stops_the_worker_unit_after_marking_it_taken() {
+    let f = fx();
+    f.worker("C", &[("g", "x\n")]);
+    let mut rec = f.e.record("C");
+    rec["turn_base"] = json!(0);
+    f.e.write_record("C", &rec.to_string());
+    fs::write(
+        f.e.logs.join("systemctl-stop.cmd"),
+        r#""$JW_BIN" session get -s C > "$FAKE_LOG_DIR/record-at-stop""#,
+    )
+    .unwrap();
+    let out = f.e.jw_env(
+        &f.p,
+        &[("AGENT_SESSION", P), ("JW_BIN", env!("CARGO_BIN_EXE_jw"))],
+        &["session", "take", "--discard", "C"],
+    );
+    out.ok();
+    assert!(out.stdout.contains("discarded"), "{}", out.stdout);
+    assert_eq!(out.stderr, "");
+    assert_eq!(stop_calls(&f), ["--user stop --no-block jw-worker-C"]);
+    f.assert_taken("C");
+    assert!(f.e.record("C").get("turn_base").is_none());
+    let at_stop: serde_json::Value = serde_json::from_str(&f.e.log("record-at-stop")).unwrap();
+    assert_eq!(at_stop["status"], "done", "{at_stop}");
+    assert!(at_stop["taken"].is_number(), "{at_stop}");
+    assert!(at_stop.get("turn_base").is_none(), "{at_stop}");
+}
+
+fn discard_with_failing_stop(exit: &str) -> Out {
+    let f = fx();
+    f.worker("C", &[("g", "x\n")]);
+    fs::write(f.e.logs.join("systemctl-stop.exit"), exit).unwrap();
+    let out = f.take(&["--discard", "C"]);
+    out.ok();
+    assert!(out.stdout.contains("discarded"), "{}", out.stdout);
+    assert_eq!(stop_calls(&f).len(), 1);
+    f.assert_taken("C");
+    out
+}
+
+#[test]
+fn tk20_discard_of_a_unit_that_is_not_loaded_is_silent() {
+    let out = discard_with_failing_stop(
+        "5\nFailed to stop jw-worker-C.service: Unit jw-worker-C.service not loaded.\n",
+    );
+    assert_eq!(out.stderr, "");
+}
+
+#[test]
+fn tk21_discard_warns_when_the_stop_fails() {
+    let out = discard_with_failing_stop("1\n");
+    assert!(!out.stderr.trim().is_empty());
+}
+
+#[test]
+fn tk22_only_a_discard_that_passes_the_checks_stops_a_unit() {
+    let f = fx();
+    f.worker("C", &[("g", "x\n")]);
+    f.worker_again("D");
+    f.take(&["C"]).ok();
+    f.take(&["--discard", "C"]).fail("C is already taken");
+
+    let mut rec = f.e.record("D");
+    rec["reports_to"] = json!("other");
+    f.e.write_record("D", &rec.to_string());
+    f.take(&["--discard", "D"]).fail("D does not report to P");
+    rec["reports_to"] = json!(P);
+    rec.as_object_mut().unwrap().remove("agent");
+    f.e.write_record("D", &rec.to_string());
+    f.take(&["--discard", "D"]).fail("D is not a worker");
+
+    assert_eq!(stop_calls(&f), Vec::<String>::new());
+}
+
 #[test]
 fn tk9b_a_sandboxed_take_serves_the_worker_clone_in_an_offline_container() {
     let f = fx();

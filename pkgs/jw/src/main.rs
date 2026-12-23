@@ -8,6 +8,7 @@ mod kv;
 #[cfg(test)]
 #[path = "../tests/unit/kv.rs"]
 mod kv_tests;
+mod locks;
 mod msg;
 mod poll;
 mod procs;

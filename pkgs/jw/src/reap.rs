@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::agent::runtime_dir;
 use crate::cmd::which;
 use crate::jj::Jj;
+use crate::locks::{self, TURN_LOCKS};
 use crate::poll::all_mrs_merged;
 use crate::procs::{claude_sessions, in_use, live_claudes, session_procs, Claude};
 use crate::record::{now, write_error, Record, Records};
@@ -626,7 +627,13 @@ fn idle_sessions(
 }
 
 fn prune_records(store: &Records) {
-    if let Err(e) = store.prune(now(), |name| println!("pruned {name}")) {
+    let pruned = store.prune(now(), |name| {
+        println!("pruned {name}");
+        if let Err(e) = locks::remove(TURN_LOCKS, name) {
+            eprintln!("jw: {e}");
+        }
+    });
+    if let Err(e) = pruned {
         eprintln!("jw: prune: {e}");
     }
 }

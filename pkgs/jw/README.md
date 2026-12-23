@@ -43,7 +43,7 @@ A session that reports to a supervisor is headless by default; one that does not
 - Any session: `--model MODEL` (e.g. `sonnet`) appends `--model MODEL` to the Claude launch of every role; it is recorded, and `jw resume` and every headless turn pass it again.
 - Headless: there is no long-running process. Each turn is one `claude -p` run, resumed from the Claude session id the previous run reported (`claude_session` in the record; the newest transcript in the workspace may be another session that cd'd there), inside a transient user unit; the unit runs queued messages until the queue is empty and then exits. Not a long-lived stream-json host per session, because that adds a daemon and IPC to buy live permission prompts, and headless sessions deny and report instead.
 
-A turn is open from the moment the runner claims messages until it closes. The record shows that a turn is open; whether it is still running is asked of systemd, and an open turn with no unit means it died.
+A turn is open from the moment the runner claims messages until it closes. The record shows that a turn is open. The runner holds a lock under `<state>/jw/turn-locks` until it exits. An open turn died when its unit is inactive and its lock is free. A turn with no lock file is left alone.
 
 ## Workers
 
@@ -62,7 +62,7 @@ The supervisor integrates the work with `jw session take C`:
 - The head is fetched into a temporary ref of the supervisor's clone, and every commit from `start` to the head must descend from `start` (a worker that rebased its work elsewhere is refused). The change of `start` is resolved before fetching, because importing the head makes the old `start` visible again next to any rewrite of it.
 - The work is squashed into that change, keeping the change's description, and a `start` that was rewritten meanwhile is abandoned. A conflict with the supervisor's later edits is not an error: the conflicted change ids are printed.
 - A head whose tree equals the tree of `start` is nothing to take: the temporary ref is dropped and nothing is imported. A failure before the squash restores the supervisor's operation log to where it was; once the squash is in, the worker is marked taken and later problems (a leftover `start`, a divergent change) are warnings. Takes by one supervisor are serialized by a lock under `<state>/jw/take-locks`, outside the clone.
-- Taking marks the worker done and `taken`. `--discard` does the same without integrating. Either one releases the worker.
+- Taking marks the worker done and `taken`. `--discard` does the same without integrating, and stops a running turn, which writes no result. Either one releases the worker, which starts no further turn.
 
 A worker is one-shot. A fix is a new worker on the current change, not a message to the old one: an incremental take would need a head per take and a worker that can be un-finished.
 
@@ -70,7 +70,7 @@ A worker is one-shot. A fix is a new worker on the current change, not a message
 
 A message is written directly to the Claude session's own messaging socket, so it arrives between tool calls of a busy session or as a new turn of an idle one. Not a mailbox: a mailbox is read only at the next stop or prompt. A sandboxed session gets `<state>/jw/workers/NAME/run` as its `XDG_RUNTIME_DIR`, mounted at the same path, and jw only connects to a socket below it. If an interactive session is not running, sending fails; the caller decides whether to resume it.
 
-A headless session has no socket. Its messages go to a queue and sending makes sure a turn will run them: a turn already open takes the message before it closes, otherwise a new unit starts. A sender that gives up withdraws its message; the queue entry is claimed or cancelled by compare-and-set, so exactly one wins. Messages of a turn that dies stay queued and run again in the next turn.
+A headless session has no socket. Its messages go to a queue and sending makes sure a turn will run them: a turn already open takes the message before it closes, otherwise a new unit starts. A sender that gives up withdraws its message; the queue entry is claimed or cancelled by compare-and-set, so exactly one wins. Messages of a turn that dies stay queued and run again in the next turn. Sending to a reaped or taken one fails.
 
 Message text is quoted under a "Message from" header and stripped of control characters, so the content of a message cannot pass for a header.
 
@@ -96,7 +96,7 @@ A headless session that has open MRs and sits idle with a large context is compa
 
 `jw poll` runs on a timer, just before `jw reap`:
 
-- Died: an interactive session that is `busy` with no shpool session, or a headless turn that is open with no running unit, has died. A supervised session gets a `died` result through the same path as a normal result, so the supervisor needs only one mechanism; an unsupervised one only gets status `died`. A kill by the user looks the same as a crash.
+- Died: an interactive session that is `busy` with no shpool session, or a headless turn that is open with an inactive unit and a free turn lock, has died. A supervised session gets a `died` result through the same path as a normal result, so the supervisor needs only one mechanism; an unsupervised one only gets status `died`. A kill by the user looks the same as a crash.
 - Limited: a turn ended by the usage or billing limit sets `limited`; a new turn, waiting or done replaces it, idle doesn't; poll's died check ignores it.
 - MR activity: for the MRs in each record it publishes forge events (failed pipelines, new comments and reviews, merges); a handler turns them into messages. Forge text is other people's data: it is quoted, defanged and framed as not instructions. Events are published first and the marks stored after, so a failure repeats an event rather than losing it.
 - Stalled: a supervised session that looks stuck wakes its supervisor through the same wake path, at most hourly: a turn with no status change for long, messages queued with no turn to run them, or a result nobody handled for long (only where the supervisor acks results, the mate, or takes them, for workers).

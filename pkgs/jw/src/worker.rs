@@ -17,6 +17,7 @@ use crate::agent::{launch_argv, session_workspace, Role, Sandboxed};
 use crate::cmd::event_pub;
 use crate::jj::{is_commit_id, Jj};
 use crate::kv::nats_url;
+use crate::locks::{self, TURN_LOCKS};
 use crate::record::{now, Queued, Record, Records, ResultKind, LIMITED};
 use crate::repos::state_dir;
 use crate::systemd::Systemd;
@@ -190,19 +191,25 @@ fn claim_queued(records: &Records, name: &str) -> Result<Vec<Queued>, String> {
 
 fn open_turn(records: &Records, name: &str) -> Result<Option<Turn>, String> {
     loop {
+        if records.read(name)?.is_some_and(|r| r.taken.is_some()) {
+            return Ok(None);
+        }
         let claimed = claim_queued(records, name)?;
         if !claimed.is_empty() {
-            let mut base = 0;
+            let mut base = None;
             records.update(name, |r| {
-                base = r.result_seq;
-                r.turn_base = Some(base);
+                base = r.taken.is_none().then_some(r.result_seq);
+                if base.is_none() {
+                    return false;
+                }
+                r.turn_base = base;
                 if r.status.as_deref() != Some("done") {
                     r.status = Some("busy".to_string());
                     r.status_at = Some(now());
                 }
                 true
             })?;
-            return Ok(Some(Turn { base, claimed }));
+            return Ok(base.map(|base| Turn { base, claimed }));
         }
         records.update(name, |r| r.turn_base.take().is_some())?;
         if records.queued(name)?.is_empty() {
@@ -701,6 +708,7 @@ pub fn cmd_worker_turn(name: &str, compact: Option<u64>) -> Result<(), String> {
         return Err(format!("{name} is not a headless worker"));
     }
     unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+    let _turn_lock = locks::acquire(TURN_LOCKS, name)?;
     if let Some(seq) = compact {
         if let Err(e) = compact_session(&records, name, seq) {
             let _ = writeln!(io::stderr(), "jw: {name}: compaction failed: {e}");

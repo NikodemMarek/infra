@@ -7,7 +7,10 @@
         text = ''
           prompt=$(tr '\n' ' ')
           case " $* " in
-            *" --agent "*) echo "$prompt" > worker.txt ;;
+            *" --agent "*)
+              echo "$prompt" > worker.txt
+              [[ "$prompt" != *"stay busy"* ]] || sleep infinity
+              ;;
             *)
               while [ ! -e release ]; do sleep 1; done
               case "$prompt" in
@@ -130,5 +133,14 @@ in
 
       alice(f"jw msg {coordinator} -- again")
       machine.wait_until_succeeds(wrap(f"jw session results -s {coordinator} | grep -q 'token present: .*again'"), timeout=120)
+
+      killed = started("cd ~/sessions/sup && jw agent --agent coder -r @ -- stay busy")
+      machine.wait_until_succeeds(wrap(f"grep -q 'stay busy' ~/sessions/{killed}/worker.txt"))
+      alice(f"systemctl --user is-active jw-worker-{killed}")
+      assert f"died {killed}" not in alice("jw poll")
+      alice(f"systemctl --user kill --signal=SIGKILL jw-worker-{killed}")
+      machine.wait_until_fails(wrap(f"systemctl --user is-active jw-worker-{killed}"))
+      assert f"died {killed}" in alice("jw poll")
+      assert '"kind":"died"' in alice(f"jw session results -s {killed}")
     '';
   }

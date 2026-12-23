@@ -155,6 +155,9 @@ pub fn cmd_msg(a: MsgArgs) -> Result<(), String> {
         if record.reaped.is_some() {
             return Err(format!("session {} is reaped", a.name));
         }
+        if record.taken.is_some() {
+            return Err(format!("session {} is taken", a.name));
+        }
         match worker::deliver(&a.name, &message_content(&text, &origin))? {
             Delivery::Queued => eprintln!("jw: queued for {}", a.name),
             Delivery::Started => eprintln!("jw: started a turn of {}", a.name),

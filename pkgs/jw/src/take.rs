@@ -1,11 +1,10 @@
-use std::fs::{self, OpenOptions};
-
 use crate::clone::{self, Store, SOURCE_GIT_DIR};
 use crate::jj::{is_commit_id, Contained, Jj};
+use crate::locks::{self, TAKE_LOCKS};
 use crate::record::{now, Record, Records};
-use crate::repos::state_dir;
 use crate::session::agent_session_name;
-use crate::worker::sandbox_launcher;
+use crate::systemd::Systemd;
+use crate::worker::{self, sandbox_launcher};
 use crate::workspace::session_dir;
 use crate::SessionTakeArgs;
 
@@ -287,20 +286,6 @@ fn integrate(
     }))
 }
 
-fn lock(caller: &str) -> Result<fs::File, String> {
-    let dir = state_dir().join("jw/take-locks");
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join(caller);
-    let file = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    file.lock()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(file)
-}
-
 pub(crate) fn take(caller: &str, name: &str, discard: bool) -> Result<String, String> {
     let records = Records::open()?;
     let supervisor = records
@@ -308,7 +293,7 @@ pub(crate) fn take(caller: &str, name: &str, discard: bool) -> Result<String, St
         .ok_or_else(|| format!("no session record {caller}"))?;
     let dir =
         session_dir(caller, &supervisor).ok_or_else(|| format!("no clone for session {caller}"))?;
-    let _lock = lock(caller)?;
+    let _lock = locks::acquire(TAKE_LOCKS, caller)?;
     let worker = records
         .read(name)?
         .ok_or_else(|| format!("no session record {name}"))?;
@@ -331,8 +316,16 @@ pub(crate) fn take(caller: &str, name: &str, discard: bool) -> Result<String, St
         r.status_at = Some(now());
         r.waiting_for = None;
         r.taken = Some(now());
+        if discard {
+            r.turn_base = None;
+        }
         true
     })?;
+    if discard {
+        if let Err(e) = Systemd.stop(&worker::unit(name)) {
+            eprintln!("jw: discarded {name}, but couldn't stop its turn: {e}");
+        }
+    }
     Ok(outcome)
 }
 
