@@ -279,10 +279,6 @@ fn launch_argv_model_is_appended_for_every_role() {
         "claude --permission-mode dontAsk --setting-sources user --chrome --model sonnet"
     );
     assert_eq!(
-        crate::agent::launch_argv(&Role::Mate, false, false, None, false, model).join(" "),
-        "claude-mate --model sonnet"
-    );
-    assert_eq!(
         crate::agent::launch_argv(&Role::Worker("coder"), true, false, None, false, model)
             .join(" "),
         "direnv exec . claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --agent coder --permission-mode bypassPermissions --model sonnet"
@@ -299,7 +295,6 @@ fn launch_argv_without_model_has_no_model_flag() {
 fn launch_argv_per_role() {
     use crate::agent::Role;
     let prefix = "direnv exec . claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion";
-    assert_eq!(argv(&Role::Mate, false, false), "claude-mate");
     assert_eq!(
         argv(&Role::Coordinator, false, true),
         "claude --permission-mode dontAsk --setting-sources user"
@@ -330,11 +325,6 @@ fn role_of_a_record() {
         ..Record::default()
     };
     assert!(matches!(Role::of(&worker), Role::Worker("coder")));
-    let mate = Record {
-        kind: Some("mate".into()),
-        ..Record::default()
-    };
-    assert!(matches!(Role::of(&mate), Role::Mate));
     let task = Record {
         kind: Some("task".into()),
         ..Record::default()

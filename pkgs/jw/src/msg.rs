@@ -33,16 +33,20 @@ fn message_sessions(
     claudes: Vec<Claude>,
     name: &str,
 ) -> Vec<(u32, String, String, Option<PathBuf>)> {
-    claudes
+    let (mut matching, others): (Vec<Claude>, Vec<Claude>) = claudes
+        .into_iter()
+        .filter(|c| c.messaging_socket.is_some())
+        .partition(|c| c.agent.as_deref() == Some(name));
+    if matching.is_empty() {
+        matching = others
+            .into_iter()
+            .filter(|c| c.name.as_deref() == Some(name) || basename(&c.cwd) == name)
+            .collect();
+    }
+    matching
         .into_iter()
         .filter_map(|c| {
             let socket = c.messaging_socket?;
-            let matches = c.name.as_deref() == Some(name)
-                || basename(&c.cwd) == name
-                || c.agent.as_deref() == Some(name);
-            if !matches {
-                return None;
-            }
             let label = c
                 .name
                 .filter(|n| !n.is_empty())

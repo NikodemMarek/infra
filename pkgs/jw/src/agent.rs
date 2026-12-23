@@ -17,7 +17,7 @@ use crate::clone::SOURCE_GIT_DIR;
 use crate::cmd::{output_with_input, stdin_is_tty};
 use crate::jj::{Contained, Jj};
 use crate::procs::{claude_dir, live_claudes};
-use crate::record::{now, valid_name, write_error, Record, Records, MATE_KIND};
+use crate::record::{now, valid_name, write_error, Record, Records};
 use crate::repos::{self, Repo};
 use crate::session::session_name;
 use crate::shpool::Shpool;
@@ -452,7 +452,6 @@ fn start_agent(
         task,
         Place::Clone(&plan),
         Naming::New,
-        &Role::Coordinator,
         chrome,
         sandboxed,
         model,
@@ -496,20 +495,16 @@ fn fresh_name(in_use: impl Fn(&str) -> Result<bool, String>) -> Result<String, S
 }
 
 pub(crate) enum Role<'a> {
-    Mate,
     Coordinator,
     Worker(&'a str),
 }
 
 impl<'a> Role<'a> {
     pub(crate) fn of(record: &'a Record) -> Role<'a> {
-        if record.kind.as_deref() == Some(MATE_KIND) {
-            Role::Mate
-        } else if let Some(agent) = &record.agent {
-            Role::Worker(agent)
-        } else {
-            Role::Coordinator
-        }
+        record
+            .agent
+            .as_deref()
+            .map_or(Role::Coordinator, Role::Worker)
     }
 }
 
@@ -558,7 +553,6 @@ pub(crate) fn launch_argv(
         ],
         (Role::Worker(_), None) => vec!["direnv", "exec", ".", "claude"],
         (Role::Coordinator, None) => vec!["claude"],
-        (Role::Mate, _) => vec!["claude-mate"],
     });
     if headless {
         argv.extend([
@@ -582,7 +576,6 @@ pub(crate) fn launch_argv(
         Role::Coordinator => {
             argv.extend(["--permission-mode", "dontAsk", "--setting-sources", "user"]);
         }
-        Role::Mate => {}
     }
     if chrome {
         argv.push("--chrome");
@@ -603,7 +596,6 @@ fn launch(
     task: Option<&str>,
     place_dir: Place,
     naming: Naming,
-    role: &Role,
     chrome: bool,
     sandboxed: bool,
     model: Option<&str>,
@@ -655,17 +647,13 @@ fn launch(
             return Err(format!("session {name} is running"));
         }
         let existing = records.read(&name)?.is_some();
-        let mut fields = match naming {
+        let fields = match naming {
             Naming::Resume(_) if existing => Record {
                 workspace: Some(dir.clone()),
                 ..Record::default()
             },
             _ => task_record(text, made, reports_to, task),
         };
-        let mate = matches!(role, Role::Mate);
-        if mate {
-            fields.kind = Some(MATE_KIND.to_string());
-        }
         let sandbox_dir = worker::sandbox_dir(&name);
         let sandbox = launcher.as_deref().map(|launcher| Sandboxed {
             launcher,
@@ -687,10 +675,17 @@ fn launch(
         if let Err(e) = recorded {
             eprintln!("jw: {}", write_error(&e));
         }
-        let mut argv = launch_argv(role, false, false, sandbox.as_ref(), chrome, model);
+        let mut argv = launch_argv(
+            &Role::Coordinator,
+            false,
+            false,
+            sandbox.as_ref(),
+            chrome,
+            model,
+        );
         argv.extend(args.iter().map(|a| a.to_string()));
         let job = write_job(&rundir, &name, &dir, &argv)?;
-        let started = Shpool.start(&name, &dir, &job, (!mate).then_some("1d"));
+        let started = Shpool.start(&name, &dir, &job);
         if !matches!(started, Ok(true)) {
             let _ = fs::remove_file(&job);
             let e = match started {
@@ -901,24 +896,11 @@ fn newest_transcript(
     Ok(None)
 }
 
-fn mate_path() -> Result<String, String> {
-    Ok(sessions_root()?.join("mate").to_string_lossy().into_owned())
-}
-
-fn existing_dir(name: &str, record: &Record) -> Option<String> {
-    session_dir(name, record).or_else(|| {
-        let mate = mate_path().ok()?;
-        let is_mate = record.kind.as_deref() == Some(MATE_KIND)
-            && record.workspace.as_deref() == Some(mate.as_str());
-        (is_mate && is_dir(&format!("{mate}/.jj"))).then_some(mate)
-    })
-}
-
 pub(crate) fn session_workspace(name: &str) -> Result<String, String> {
     let record = Records::open()?
         .read(name)?
         .ok_or_else(|| format!("no session record {name}"))?;
-    existing_dir(name, &record).ok_or_else(|| format!("no workspace for session {name}"))
+    session_dir(name, &record).ok_or_else(|| format!("no workspace for session {name}"))
 }
 
 fn not_headless(name: &str) -> Result<(), String> {
@@ -940,7 +922,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         let record = Records::open()?
             .read(&name)?
             .ok_or_else(|| format!("no session record {name}"))?;
-        let dir = existing_dir(&name, &record)
+        let dir = session_dir(&name, &record)
             .or_else(|| session_path(&name, &record))
             .ok_or_else(|| format!("no workspace for session {name}"))?;
         if Shpool.list()?.contains_key(&name) {
@@ -973,7 +955,7 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
             if running.contains_key(&name) || !wanted {
                 continue;
             }
-            let Some(dir) = existing_dir(&name, &record) else {
+            let Some(dir) = session_dir(&name, &record) else {
                 continue;
             };
             if let Some(row) = newest_transcript(&name, &dir, record.sandboxed, true)? {
@@ -994,7 +976,6 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         name, id, title, ..
     } = row;
     let record = Records::open()?.read(&name)?;
-    let role = record.as_ref().map_or(Role::Coordinator, Role::of);
     let chrome = record.as_ref().is_some_and(|r| r.chrome);
     let sandboxed = record.as_ref().is_some_and(|r| r.sandboxed);
     let model = record.as_ref().and_then(|r| r.model.clone());
@@ -1018,52 +999,9 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         None,
         place_dir,
         Naming::Resume(&name),
-        &role,
         chrome,
         sandboxed,
         model.as_deref(),
-    )
-}
-
-pub fn cmd_mate() -> Result<(), String> {
-    let existing = Records::open()?
-        .load_all()?
-        .into_iter()
-        .filter(|(_, r)| {
-            r.kind.as_deref() == Some(MATE_KIND)
-                && r.status.as_deref() != Some("done")
-                && r.reaped.is_none()
-        })
-        .map(|(name, _)| name)
-        .min();
-    if let Some(name) = existing {
-        let hint = if Shpool.list()?.contains_key(&name) {
-            format!("attach to it with `jw attach {name}`")
-        } else {
-            format!("resume it with `jw resume --session {name}`")
-        };
-        return Err(format!("a first mate already exists: {name}; {hint}"));
-    }
-    let dir = mate_path()?;
-    let jj = Jj::in_dir(&dir);
-    if !is_dir(&format!("{dir}/.jj")) {
-        fs::create_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
-        jj.git_init()?;
-    }
-    jj.ensure_main()?;
-    launch(
-        "mate",
-        false,
-        &[],
-        "",
-        None,
-        None,
-        Place::Existing(dir),
-        Naming::New,
-        &Role::Mate,
-        false,
-        false,
-        None,
     )
 }
 

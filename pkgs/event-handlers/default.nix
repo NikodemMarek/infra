@@ -36,7 +36,7 @@
     };
     notify-critical = notify.override {urgency = "critical";};
     mr-review = callPackage ./mr-review {};
-    mate-task = callPackage ./mate-task {inherit notify session-message;};
+    mate-task = callPackage ./mate-task {inherit session-message;};
     task = callPackage ./task {};
     tm = callPackage ./tm {};
     usage = callPackage ./usage {};

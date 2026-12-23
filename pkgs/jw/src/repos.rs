@@ -85,7 +85,7 @@ pub fn resolve_in(registry: &Path, arg: &str, register: bool) -> Result<Repo, St
         ));
     };
     let name = target.1.rsplit('/').next().unwrap_or_default().to_string();
-    if !valid_name(&name) || name == "mate" {
+    if !valid_name(&name) {
         return Err(format!("invalid repo name '{name}' derived from {arg}"));
     }
     if register && !repos.contains_key(&name) {

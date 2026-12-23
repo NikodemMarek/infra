@@ -1,6 +1,19 @@
 {
   disableBypassPermissionsMode = "disable";
 
+  hooks.SessionStart = [
+    {
+      matcher = "startup|resume|clear";
+      hooks = [
+        {
+          type = "command";
+          command = "[ -z \"$AGENT_SESSION\" ] || jw session set --claude-session \"$(jq -r .session_id)\"";
+          timeout = 10;
+        }
+      ];
+    }
+  ];
+
   permissions = {
     defaultMode = "dontAsk";
 

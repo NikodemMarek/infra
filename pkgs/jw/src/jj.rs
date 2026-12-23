@@ -162,25 +162,6 @@ impl Jj {
         Ok(!self.remotes()?.trim().is_empty())
     }
 
-    pub fn git_init(&self) -> Result<(), String> {
-        self.run(&["git", "init"]).map(|_| ())
-    }
-
-    pub fn ensure_main(&self) -> Result<(), String> {
-        let existing = self.query(&["--ignore-working-copy", "bookmark", "list", "main"])?;
-        if existing.trim().is_empty() {
-            self.run(&["bookmark", "create", "main", "-r", "@"])?;
-        }
-        self.run(&[
-            "config",
-            "set",
-            "--repo",
-            r#"revset-aliases."trunk()""#,
-            "main",
-        ])
-        .map(|_| ())
-    }
-
     pub fn git_root(&self) -> Result<String, String> {
         let out = self.query(&["--ignore-working-copy", "git", "root"])?;
         Ok(out.trim().to_string())

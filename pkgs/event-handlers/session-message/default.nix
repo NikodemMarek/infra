@@ -54,7 +54,12 @@ writeShellApplication {
     fi
     [[ $err == *"no running session"* ]] || fail "$(reason "$err")"
 
-    if ! err=$(timeout 5m jw resume -d --session "$to" </dev/null 9>&- 2>&1 >/dev/null); then
+    if [[ $to == mate ]]; then
+      resume=(mate -d)
+    else
+      resume=(jw resume -d --session "$to")
+    fi
+    if ! err=$(timeout 5m "''${resume[@]}" </dev/null 9>&- 2>&1 >/dev/null); then
       [[ $err == *"is running"* ]] || fail "cannot resume: $(reason "$err")"
     fi
     for attempt in 1 2 3; do

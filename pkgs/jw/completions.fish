@@ -15,7 +15,7 @@ function __jw_shpool_sessions
 end
 
 complete -c jw -f
-complete -c jw -n __fish_use_subcommand -a 'cd c prune reap poll info agent a resume r review attach msg session done mate'
+complete -c jw -n __fish_use_subcommand -a 'cd c prune reap poll info agent a resume r review attach msg session done'
 complete -c jw -n '__fish_seen_subcommand_from prune' -l yes -d "don't ask; answer yes to every question"
 complete -c jw -n '__fish_seen_subcommand_from reap' -l dry-run -d "snapshot and fetch, print what would be removed; stop, remove and write nothing"
 complete -c jw -n '__fish_seen_subcommand_from agent a' -s r -l revision -r -d 'revision to start from (default: trunk())'
@@ -43,3 +43,4 @@ complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcomma
 complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from set' -l workspace -r -F
 complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from set' -l url -r -d 'https link to the work item'
 complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from set' -l mr -r -d 'https url of a merge request to add'
+complete -c jw -n '__fish_seen_subcommand_from session; and __fish_seen_subcommand_from set' -l claude-session -x -d 'the Claude session id to resume'

@@ -50,19 +50,19 @@ impl Shpool {
             .success())
     }
 
-    pub fn start(
-        &self,
-        name: &str,
-        dir: &str,
-        job: &str,
-        ttl: Option<&str>,
-    ) -> Result<bool, String> {
+    pub fn start(&self, name: &str, dir: &str, job: &str) -> Result<bool, String> {
         let script = format!("/bin/sh {}", crate::agent::sh_quote(job));
-        let mut args = vec!["attach", "-b"];
-        if let Some(ttl) = ttl {
-            args.extend(["--ttl", ttl]);
-        }
-        args.extend(["-d", dir, "-c", script.as_str(), name]);
+        let args = [
+            "attach",
+            "-b",
+            "--ttl",
+            "1d",
+            "-d",
+            dir,
+            "-c",
+            script.as_str(),
+            name,
+        ];
         Ok(self.run(&mut self.command(&args))?.status.success())
     }
 
