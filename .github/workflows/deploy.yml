@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 
-concurrency: deploy
+concurrency: deploy-${{ inputs.host || 'ci' }}
 
 defaults:
   run:
