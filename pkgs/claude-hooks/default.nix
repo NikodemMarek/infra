@@ -6,8 +6,7 @@
   jw,
   event-bus,
   coreutils,
-  gnugrep,
-  gnused,
+  callPackage,
 }: let
   shellHook = {
     name,
@@ -37,21 +36,7 @@
     ];
   };
 
-  verifierGuard = shellHook {
-    bashOptions = [
-      "errexit"
-      "nounset"
-      "pipefail"
-    ];
-    name = "claude-verifier-guard";
-    src = ./verifier-bash-guard.sh;
-    runtimeInputs = [
-      jq
-      coreutils
-      gnugrep
-      gnused
-    ];
-  };
+  verifierGuard = callPackage ./verifier-guard {};
 
   coderGuard = shellHook {
     bashOptions = [

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "verifier-guard"
+version = "0.1.0"
+description = "PreToolUse guard for the Bash tool of the verifier and tester agents"
+requires-python = ">=3.12"
+
+[project.scripts]
+claude-verifier-guard = "verifier_guard.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+[tool.mypy]
+files = ["src"]
+strict = true
+warn_unreachable = true
+disallow_any_explicit = true
+disallow_any_expr = true
+disallow_any_decorated = true
+extra_checks = true
+
+[[tool.mypy.overrides]]
+module = ["verifier_guard.cli", "verifier_guard.shell"]
+disallow_any_explicit = false
+disallow_any_expr = false
