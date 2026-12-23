@@ -378,9 +378,9 @@ fn other_jw_requests_have_no_filter() {
 }
 
 #[test]
-fn plan_review_publish_from_stdin_uses_temp_file() {
-    let forward = call("plan-review", "publish - My_Title", "<html></html>").unwrap();
-    assert_eq!(forward.program, Program::PlanReview);
+fn dashboard_publish_from_stdin_uses_temp_file() {
+    let forward = call("dashboard", "publish - My_Title", "<html></html>").unwrap();
+    assert_eq!(forward.program, Program::Dashboard);
     assert!(forward.stdin_file);
     assert_eq!(forward.stdin, "<html></html>");
     assert_eq!(forward.argv.first().map(String::as_str), Some("publish"));
@@ -388,14 +388,14 @@ fn plan_review_publish_from_stdin_uses_temp_file() {
 }
 
 #[test]
-fn plan_review_malformed_requests_are_not_forwarded() {
+fn dashboard_malformed_requests_are_not_forwarded() {
     let requests = ["ask --remove -x", "publish -", "publish - T extra"];
-    let failures = not_forwarded("plan-review", &requests);
+    let failures = not_forwarded("dashboard", &requests);
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-fn plan_review_denials() {
+fn dashboard_denials() {
     let rows = [
         ("publish /etc/passwd T", p()),
         ("publish ./x.html T", p()),
@@ -403,12 +403,12 @@ fn plan_review_denials() {
         ("remove 1", c()),
         ("bogus", c()),
     ];
-    let failures = denial_failures("plan-review", &rows);
+    let failures = denial_failures("dashboard", &rows);
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-fn plan_review_ask_variants_unchanged() {
+fn dashboard_ask_variants_unchanged() {
     let rows = [
         ("ask", "{\"q\":1}"),
         ("ask --list", ""),
@@ -417,20 +417,18 @@ fn plan_review_ask_variants_unchanged() {
     ];
     let failures: Vec<String> = rows
         .iter()
-        .filter_map(
-            |(request, stdin)| match call("plan-review", request, stdin) {
-                Ok(forward)
-                    if forward.program == Program::PlanReview
-                        && forward.argv == words(request)
-                        && forward.stdin == *stdin
-                        && !forward.stdin_file
-                        && forward.keep_line.is_none() =>
-                {
-                    None
-                }
-                other => Some(format!("{request}: {other:?}")),
-            },
-        )
+        .filter_map(|(request, stdin)| match call("dashboard", request, stdin) {
+            Ok(forward)
+                if forward.program == Program::Dashboard
+                    && forward.argv == words(request)
+                    && forward.stdin == *stdin
+                    && !forward.stdin_file
+                    && forward.keep_line.is_none() =>
+            {
+                None
+            }
+            other => Some(format!("{request}: {other:?}")),
+        })
         .collect();
     assert!(failures.is_empty(), "{failures:#?}");
 }

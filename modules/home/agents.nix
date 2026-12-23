@@ -51,12 +51,12 @@ in {
             Environment.PATH = podmanPath;
           };
         };
-        plan-review = {
-          image = units.imageRef units.images.plan-review;
-          volumes = ["plan-review:/state"];
+        dashboard = {
+          image = units.imageRef units.images.dashboard;
+          volumes = ["dashboard:/state"];
           network = "host";
           extraConfig.Service = {
-            ExecStartPre = "${loadImage units.images.plan-review}";
+            ExecStartPre = "${loadImage units.images.dashboard}";
             Environment.PATH = podmanPath;
           };
         };
@@ -73,7 +73,7 @@ in {
             After = ["podman-nats.service"];
             Wants = ["podman-nats.service"];
           };
-          plan-review-follow.Unit = {
+          dashboard-follow.Unit = {
             After = ["podman-nats.service"];
             Wants = ["podman-nats.service"];
           };

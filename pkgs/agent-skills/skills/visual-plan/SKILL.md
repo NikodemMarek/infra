@@ -1,6 +1,6 @@
 ---
 name: visual-plan
-description: Render a plan or decision as one self-contained HTML page the user reviews in the browser (diagrams, option cards, annotations, form answers) and publish it with `plan-review`. Use at a plan gate (high-stakes plan awaiting approval) or when the user asks to see a plan visually.
+description: Render a plan or decision as one self-contained HTML page the user reviews in the browser (diagrams, option cards, annotations, form answers) and publish it with `dashboard`. Use at a plan gate (high-stakes plan awaiting approval) or when the user asks to see a plan visually.
 ---
 
 # Visual plan
@@ -71,7 +71,7 @@ Answers are collected from form controls marked `data-question="<key>"` (key: 1-
 ## Publish
 
 1. Write the file to the session scratchpad directory (the one the system prompt names) or, without one, `$XDG_RUNTIME_DIR`. Never commit it, attach it to an MR/PR, use the Artifact tool or upload it anywhere.
-2. `plan-review publish <file> "<title>"`. It needs `$AGENT_SESSION`, which subagents inherit, so the feedback reaches the session that spawned you; without it, return the file path instead of publishing. The user gets a desktop notification and opens the page.
+2. `dashboard publish <file> "<title>"`. It needs `$AGENT_SESSION`, which subagents inherit, so the feedback reaches the session that spawned you; without it, return the file path instead of publishing. The user gets a desktop notification and opens the page.
 3. Return the review title as your result. The caller ends its turn: it does not wait, poll, or ask the same question in chat; the feedback arrives later as a message.
 
 ## Feedback
@@ -79,6 +79,6 @@ Answers are collected from form controls marked `data-question="<key>"` (key: 1-
 A message starting "Feedback from the user on plan review" carries the user's notes (target and text), the Page answers and the message they typed. Page answers hold only the controls the user changed themselves, so they are the user's decisions; a question missing from them was left unanswered.
 
 - Apply the notes to the Markdown plan first (the architect only returns plan text: re-brief it for a redesign), then edit the existing HTML to match: change what the notes touch and keep the ids stable. The page shows the current plan only; replace the notes table instead of adding "what changed since rN" sections. Rewrite it from the template when it has grown long.
-- The message always says "Revise ... publish again". Publish the same file again only when a revision is needed: `plan-review publish <file> "<title>"` makes the next revision of the same review.
+- The message always says "Revise ... publish again". Publish the same file again only when a revision is needed: `dashboard publish <file> "<title>"` makes the next revision of the same review.
 - A gate is approved by `decision=approve` in the Page answers, by text the user typed in the review (the message or a note) approving it, or by a message from the session you report to. Typed text wins over a conflicting page answer.
 - After an approval, continue the work and do not publish again. If it approves with conditions, apply them and say so.

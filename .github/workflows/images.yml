@@ -33,9 +33,9 @@ jobs:
           - name: matrix-gateway
             runner: ubuntu-26.04-arm
             build: nix build --out-link "$RUNNER_TEMP/image" .#matrix-gateway-image
-          - name: plan-review
+          - name: dashboard
             runner: ubuntu-26.04-arm
-            build: nix build --out-link "$RUNNER_TEMP/stream" .#plan-review-image && "$RUNNER_TEMP/stream" > "$RUNNER_TEMP/image"
+            build: nix build --out-link "$RUNNER_TEMP/stream" .#dashboard-image && "$RUNNER_TEMP/stream" > "$RUNNER_TEMP/image"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

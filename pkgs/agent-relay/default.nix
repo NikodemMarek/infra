@@ -19,7 +19,7 @@ rustPlatform.buildRustPackage {
   cargoLock.lockFile = ./Cargo.lock;
 
   meta = {
-    description = "Relay that lets a sandboxed agent session reach jw, events and plan-review";
+    description = "Relay that lets a sandboxed agent session reach jw, events and dashboard";
     mainProgram = "agent-relay";
   };
 }

@@ -14,12 +14,12 @@ type Lookup<'a> = &'a dyn Fn(&str) -> Option<Peer>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Program {
     Jw,
-    PlanReview,
+    Dashboard,
     EventPub,
 }
 
 impl Program {
-    const ALL: [Program; 3] = [Program::Jw, Program::PlanReview, Program::EventPub];
+    const ALL: [Program; 3] = [Program::Jw, Program::Dashboard, Program::EventPub];
 
     fn parse(name: &str) -> Option<Program> {
         Program::ALL
@@ -30,7 +30,7 @@ impl Program {
     pub fn name(self) -> &'static str {
         match self {
             Program::Jw => "jw",
-            Program::PlanReview => "plan-review",
+            Program::Dashboard => "dashboard",
             Program::EventPub => "event-pub",
         }
     }
@@ -86,7 +86,7 @@ pub fn authorize(
     let words: Vec<&str> = argv.iter().map(String::as_str).collect();
     match Program::parse(program) {
         Some(Program::Jw) => jw(session, &words, stdin, lookup),
-        Some(Program::PlanReview) => plan_review(&words, stdin),
+        Some(Program::Dashboard) => dashboard(&words, stdin),
         Some(Program::EventPub) => event_pub(session, &words, stdin),
         None => Err(not_allowed(program, &[])),
     }
@@ -286,23 +286,23 @@ fn msg(session: &str, words: &[&str], lookup: Lookup) -> Result<Vec<String>, Den
     }
 }
 
-fn plan_review(words: &[&str], stdin: &str) -> Result<Forward, Denied> {
+fn dashboard(words: &[&str], stdin: &str) -> Result<Forward, Denied> {
     match words {
         ["publish", STDIN_MARKER, _] => Ok(Forward {
             stdin_file: true,
-            ..forward(Program::PlanReview, owned(words), stdin)
+            ..forward(Program::Dashboard, owned(words), stdin)
         }),
         ["publish", STDIN_MARKER, ..] => Err(Denied::Command(
-            "plan-review publish - takes exactly a title".to_string(),
+            "dashboard publish - takes exactly a title".to_string(),
         )),
         ["publish", path, ..] => Err(Denied::Path(format!(
-            "plan-review publish {path}: only {STDIN_MARKER} (the plan on stdin) is allowed"
+            "dashboard publish {path}: only {STDIN_MARKER} (the plan on stdin) is allowed"
         ))),
-        ["ask"] | ["ask", "--list"] => Ok(forward(Program::PlanReview, owned(words), stdin)),
+        ["ask"] | ["ask", "--list"] => Ok(forward(Program::Dashboard, owned(words), stdin)),
         ["ask", "--remove", ids @ ..] if !ids.is_empty() && ids.iter().copied().all(is_value) => {
-            Ok(forward(Program::PlanReview, owned(words), stdin))
+            Ok(forward(Program::Dashboard, owned(words), stdin))
         }
-        _ => Err(not_allowed(Program::PlanReview.name(), words)),
+        _ => Err(not_allowed(Program::Dashboard.name(), words)),
     }
 }
 
