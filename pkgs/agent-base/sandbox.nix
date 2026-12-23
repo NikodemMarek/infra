@@ -132,6 +132,10 @@ in
         if [ -e "$knowledge" ]; then
           mounts+=(-v "$knowledge:$knowledge:ro")
         fi
+        topics="''${knowledge%/*}/topics"
+        if [ -d "$topics" ]; then
+          mounts+=(-v "$topics:$topics:ro")
+        fi
 
         trap "" TERM INT HUP
 
