@@ -16,6 +16,8 @@
       "Grep"
       "Edit(@knowledgeFile@)"
       "Write(@knowledgeFile@)"
+      "Edit(@knowledgeDir@/topics/**)"
+      "Write(@knowledgeDir@/topics/**)"
       "Edit(~/.local/state/mate/**)"
       "Write(~/.local/state/mate/**)"
 

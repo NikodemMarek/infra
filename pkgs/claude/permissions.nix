@@ -13,6 +13,8 @@
     "Write(//tmp/**)"
     "Edit(@knowledgeFile@)"
     "Write(@knowledgeFile@)"
+    "Edit(@knowledgeDir@/topics/**)"
+    "Write(@knowledgeDir@/topics/**)"
 
     "Bash(jj log:*)"
     "Bash(jj status:*)"
