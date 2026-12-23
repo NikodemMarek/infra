@@ -5,6 +5,28 @@
   ...
 }: let
   stamp = "/var/lib/offsite-backup/last-success";
+  vaultStamp = "/var/lib/offsite-backup/last-vault-mirror";
+
+  mirrorVault = pkgs.writeShellApplication {
+    name = "offsite-mirror-vault";
+    runtimeInputs = [pkgs.coreutils pkgs.git pkgs.openssh pkgs.systemd];
+    runtimeEnv.GIT_SSH_COMMAND = "ssh -i ${config.secrets.users_nikodem_ssh_id_ed25519.path} -o BatchMode=yes";
+    text = ''
+      mirror=/mnt/offsite/vault.git
+      umask 077
+
+      [[ $(systemctl is-system-running) != stopping ]]
+      test -e /mnt/offsite/restic/config
+      if [[ ! -d $mirror ]]; then
+        rm -rf "$mirror.new"
+        git clone -q --mirror ssh://yenn@git.omniverse.svc.cluster.local/data/vault.git "$mirror.new"
+        mv "$mirror.new" "$mirror"
+      fi
+      git -C "$mirror" remote update
+      git -C "$mirror" rev-parse -q --verify main >/dev/null
+      touch ${vaultStamp}
+    '';
+  };
 
   condition = pkgs.writeShellApplication {
     name = "offsite-backup-condition";
@@ -27,17 +49,27 @@
     name = "offsite-backup-stale";
     runtimeInputs = [pkgs.coreutils pkgs.jq pkgs.event-bus];
     text = ''
-      if [[ -e ${stamp} ]]; then
-        days=$((($(date +%s) - $(stat -c %Y ${stamp})) / 86400))
-        ((days >= 7)) || exit 0
-        title="No offsite backup for $days days"
-      else
-        title="No offsite backup yet"
+      days_since() {
+        echo $((($(date +%s) - $(stat -c %Y "$1")) / 86400))
+      }
+
+      notify() {
+        jq -n --arg host ${config.networking.hostName} --arg title "$1" \
+          '{host: $host, title: $title, body: "Plug in the backup drive (label offsite)"}' |
+          event-pub backup.offsite_stale
+      }
+
+      if [[ ! -e ${stamp} ]]; then
+        notify "No offsite backup yet"
+      elif (($(days_since ${stamp}) >= 7)); then
+        notify "No offsite backup for $(days_since ${stamp}) days"
       fi
 
-      jq -n --arg host ${config.networking.hostName} --arg title "$title" \
-        '{host: $host, title: $title, body: "Plug in the backup drive (label offsite)"}' |
-        event-pub backup.offsite_stale
+      if [[ ! -e ${vaultStamp} ]]; then
+        [[ ! -e $HOME/omniverse/.git/vault-sync-enabled ]] || notify "No offsite copy of the vault yet"
+      elif (($(days_since ${vaultStamp}) >= 7)); then
+        notify "No offsite copy of the vault for $(days_since ${vaultStamp}) days"
+      fi
     '';
   };
 in {
@@ -96,6 +128,7 @@ in {
         StateDirectory = "offsite-backup";
         ExecCondition = lib.getExe condition;
         ExecStartPost = "${pkgs.coreutils}/bin/touch ${stamp}";
+        TimeoutStopSec = "15min";
       };
     };
 
@@ -141,6 +174,7 @@ in {
     '';
     backupCleanupCommand = ''
       [[ $SERVICE_RESULT == exec-condition ]] && exit 0
+      ${pkgs.coreutils}/bin/timeout 10m ${lib.getExe mirrorVault} || echo "The vault was not mirrored" >&2
       systemctl stop mnt-offsite.mount systemd-cryptsetup@offsite.service
     '';
   };

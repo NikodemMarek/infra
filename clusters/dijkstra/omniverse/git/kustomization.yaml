@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: omniverse
+resources: [deployment.yaml, pvc.yaml, service.yaml]
+generatorOptions:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+configMapGenerator:
+  - name: git-config
+    files:
+      - gitignore
+      - phone.sh
+      - server.sh
+      - setup.sh
+      - sshd_config
+      - vault-sync.sh
+  - name: git-authorized-keys
+    files:
+      - authorized-keys/phone
+      - authorized-keys/yenn

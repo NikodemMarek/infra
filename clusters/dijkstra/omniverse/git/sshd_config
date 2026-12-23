@@ -1,0 +1,16 @@
+HostKey /data/ssh/ssh_host_ed25519_key
+PidFile none
+AllowUsers yenn phone
+AuthorizedKeysFile /etc/vault-keys/%u
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+DisableForwarding yes
+PermitTTY no
+ClientAliveInterval 30
+ClientAliveCountMax 4
+Subsystem sftp /usr/lib/ssh/sftp-server
+
+Match User phone
+  ChrootDirectory /data/phone
+  ForceCommand internal-sftp
