@@ -16,16 +16,12 @@ fn is_stamp(name: &str, prefix: &str) -> bool {
 }
 
 fn started(out: &Out) -> String {
-    started_in(out, "repo")
-}
-
-fn started_in(out: &Out, repo: &str) -> String {
     let lines = out.stderr_lines();
     let n = lines.len();
     assert!(n >= 2, "stderr: {}", out.stderr);
     let name = lines[n - 2]
         .strip_prefix("jw: started ")
-        .and_then(|s| s.strip_suffix(&format!(" in {repo}")))
+        .and_then(|s| s.strip_suffix(" in repo"))
         .unwrap_or_else(|| panic!("no started line in: {}", out.stderr))
         .to_string();
     assert_eq!(lines[n - 1], format!("jw attach {name}"));
@@ -293,6 +289,36 @@ fn s1_session_set_get() {
     )
     .fail("jw: not an https url: http://example.com");
     assert_eq!(e.record("s1")["url"], "https://example.com/i/1");
+}
+
+#[test]
+fn s1_session_set_claude_session_outlives_a_new_workspace() {
+    let e = Env::new();
+    e.write_record(
+        "s1",
+        r#"{"kind":"mate","title":"T","status":"done","claude_session":"old-id"}"#,
+    );
+    let set = |args: &[&str]| {
+        let argv: Vec<&str> = ["session", "set", "-s", "s1"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        e.jw(&e.home, &argv).ok();
+        e.record("s1")
+    };
+
+    let r = set(&["--claude-session", "new-id"]);
+    assert_eq!(r["claude_session"], "new-id");
+    assert_eq!(r["status"], "done");
+    assert_eq!(r["title"], "T");
+
+    let r = set(&["--workspace", "/w", "--claude-session", "next-id"]);
+    assert_eq!(r["claude_session"], "next-id");
+    assert_eq!(r["workspace"], "/w");
+    assert!(r.get("status").is_none(), "{r}");
+
+    let r = set(&["--workspace", "/w"]);
+    assert!(r.get("claude_session").is_none(), "{r}");
 }
 
 #[test]
@@ -1443,23 +1469,6 @@ fn rn9_hostile_body_stays_quoted() {
     assert!(!quoted.contains("@~/.ssh"), "{quoted}");
 }
 
-fn mate_home(e: &Env) -> std::path::PathBuf {
-    e.sessions.join("mate")
-}
-
-fn mate_repo(e: &Env) -> std::path::PathBuf {
-    let home = mate_home(e);
-    e.jj(&e.sessions, &["git", "init", "mate"]);
-    fs::write(home.join("file"), "content\n").unwrap();
-    e.jj(&home, &["commit", "-m", "init"]);
-    e.jj(&home, &["bookmark", "create", "main", "-r", "@-"]);
-    home
-}
-
-fn commit_of(e: &Env, dir: &Path, rev: &str) -> String {
-    e.jj(dir, &["log", "--no-graph", "-r", rev, "-T", "commit_id"])
-}
-
 fn task_record(e: &Env, ws: &Path) -> String {
     json!({"kind": "task", "workspace": dir_str(ws), "repo": e.forge_url()}).to_string()
 }
@@ -1496,161 +1505,6 @@ fn shpool_starts(e: &Env) -> Vec<String> {
         .collect()
 }
 
-fn mate_start(e: &Env, dir: &Path) -> String {
-    let starts = shpool_starts(e);
-    assert_eq!(starts.len(), 1, "{:?}", shpool_lines(e));
-    let words: Vec<&str> = starts[0].split_whitespace().collect();
-    assert!(!words.contains(&"--ttl"), "{}", starts[0]);
-    assert!(words.contains(&"-b"), "{}", starts[0]);
-    assert!(words.contains(&dir.to_str().unwrap()), "{}", starts[0]);
-    words.last().unwrap().to_string()
-}
-
-#[test]
-fn m1_mate_fresh_start() {
-    let e = Env::new();
-    e.jw(&e.root, &["mate"]).ok();
-    let ws = mate_home(&e);
-    assert!(ws.join(".jj").is_dir());
-
-    let starts = shpool_starts(&e);
-    assert_eq!(starts.len(), 1, "{:?}", shpool_lines(&e));
-    let name = starts[0].split_whitespace().last().unwrap().to_string();
-    assert!(is_stamp(&name, "s-"), "session name: {name}");
-    assert_eq!(mate_start(&e, &ws), name);
-    let lines = shpool_lines(&e);
-    assert!(
-        lines.last().unwrap().ends_with(&format!("attach {name}")),
-        "{lines:?}"
-    );
-
-    let log = e.log("claude-mate.log");
-    assert!(claude_args(&log).is_empty(), "{:?}", claude_args(&log));
-    assert!(!claude_argv(&log).contains(&"--append-system-prompt-file"));
-    assert!(!claude_argv(&log).contains(&"--permission-mode"));
-    assert!(!e.logs.join("claude.log").exists());
-    assert_eq!(
-        log.lines().find_map(|l| l.strip_prefix("pwd=")),
-        Some(ws.to_str().unwrap())
-    );
-    let env = claude_env(&log);
-    assert!(
-        env.contains(&format!("AGENT_SESSION={name}").as_str()),
-        "{env:?}"
-    );
-
-    let r = e.record(&name);
-    assert_eq!(r["kind"], "mate");
-    assert_eq!(r["workspace"], ws.to_str().unwrap());
-}
-
-#[test]
-fn m2_mate_uses_existing_repo() {
-    let e = Env::new();
-    let home = mate_repo(&e);
-    let main = commit_of(&e, &home, "main");
-    e.jw(&e.root, &["mate"]).ok();
-    let starts = shpool_starts(&e);
-    assert_eq!(starts.len(), 1, "{:?}", shpool_lines(&e));
-    let name = starts[0].split_whitespace().last().unwrap().to_string();
-    assert_eq!(mate_start(&e, &home), name);
-    assert!(home.join("file").is_file());
-    assert_eq!(commit_of(&e, &home, "main"), main);
-    assert_eq!(e.record(&name)["kind"], "mate");
-    assert_eq!(e.record(&name)["workspace"], home.to_str().unwrap());
-}
-
-#[test]
-fn m4_second_mate_refused() {
-    let e = Env::new();
-    e.write_record(
-        "s-old",
-        r#"{"kind": "mate", "status": "idle", "workspace": "/old/ws"}"#,
-    );
-    let out = e.jw(&e.root, &["mate"]);
-    assert_ne!(
-        out.code, 0,
-        "stdout: {}\nstderr: {}",
-        out.stdout, out.stderr
-    );
-    assert!(
-        out.stderr.contains("a first mate already exists: s-old"),
-        "{}",
-        out.stderr
-    );
-    assert!(
-        out.stderr.contains("jw resume --session s-old"),
-        "{}",
-        out.stderr
-    );
-    assert!(shpool_starts(&e).is_empty(), "{:?}", shpool_lines(&e));
-    assert!(!mate_home(&e).exists());
-    assert_eq!(e.record_names(), vec!["s-old".to_string()]);
-}
-
-#[test]
-fn m4c_refusal_hints_attach_when_shpool_session_runs() {
-    let e = Env::new();
-    e.write_record(
-        "s-old",
-        r#"{"kind": "mate", "status": "idle", "workspace": "/old/ws"}"#,
-    );
-    fs::write(e.dir.join("shpool-state"), "s-old attached\n").unwrap();
-    let out = e.jw(&e.root, &["mate"]);
-    assert_ne!(
-        out.code, 0,
-        "stdout: {}\nstderr: {}",
-        out.stdout, out.stderr
-    );
-    assert!(
-        out.stderr.contains("a first mate already exists: s-old"),
-        "{}",
-        out.stderr
-    );
-    assert!(out.stderr.contains("jw attach s-old"), "{}", out.stderr);
-    assert!(!out.stderr.contains("jw resume"), "{}", out.stderr);
-    assert!(shpool_starts(&e).is_empty(), "{:?}", shpool_lines(&e));
-    assert!(!mate_home(&e).exists());
-    assert_eq!(e.record_names(), vec!["s-old".to_string()]);
-}
-
-#[test]
-fn m4d_non_mate_records_do_not_block() {
-    for (name, record) in [
-        ("s-task", r#"{"kind": "task", "status": "idle"}"#),
-        (
-            "s-worker",
-            r#"{"kind": "task", "status": "idle", "headless": true}"#,
-        ),
-    ] {
-        let e = Env::new();
-        e.write_record(name, record);
-        e.jw(&e.root, &["mate"]).ok();
-        let starts = shpool_starts(&e);
-        assert_eq!(starts.len(), 1, "{record}: {:?}", shpool_lines(&e));
-        let started = starts[0].split_whitespace().last().unwrap().to_string();
-        assert_ne!(started, name);
-        assert_eq!(e.record(&started)["kind"], "mate");
-    }
-}
-
-#[test]
-fn m4b_done_or_reaped_mate_does_not_block() {
-    for record in [
-        r#"{"kind": "mate", "status": "done", "workspace": "/old/ws"}"#,
-        r#"{"kind": "mate", "status": "idle", "reaped": 1700000000, "workspace": "/old/ws"}"#,
-    ] {
-        let e = Env::new();
-        e.write_record("s-old", record);
-        e.jw(&e.root, &["mate"]).ok();
-        let starts = shpool_starts(&e);
-        assert_eq!(starts.len(), 1, "{record}: {:?}", shpool_lines(&e));
-        let name = starts[0].split_whitespace().last().unwrap().to_string();
-        assert_ne!(name, "s-old");
-        assert_eq!(e.record(&name)["kind"], "mate");
-    }
-}
-
 #[test]
 fn m5_agent_still_uses_ttl() {
     let e = Env::new();
@@ -1662,8 +1516,6 @@ fn m5_agent_still_uses_ttl() {
     assert_eq!(starts.len(), 1, "{starts:?}");
     assert!(starts[0].contains("--ttl 1d"), "{}", starts[0]);
     assert_eq!(e.record(&name)["kind"], "task");
-    assert!(!claude_args(&e.log("claude.log")).contains(&"--append-system-prompt-file"));
-    assert!(!e.logs.join("claude-mate.log").exists());
 }
 
 #[test]
@@ -1679,28 +1531,19 @@ fn m5b_agent_child_env_drops_claude_config_dir() {
 }
 
 #[test]
-fn m6_resume_session_mate() {
+fn m6_resume_session_outside_the_sessions_root_is_refused() {
     let e = Env::new();
-    let ws = mate_repo(&e);
+    e.repo();
     let name = "s-1124-000001";
-    e.write_record(
-        name,
-        &format!(r#"{{"kind":"mate","workspace":"{}"}}"#, ws.display()),
-    );
-    write_transcript(&e, "mate-id", &ws);
+    let ws = e.root.join(name);
+    e.jj(&e.root, &["git", "init", name]);
+    e.write_record(name, &task_record(&e, &ws));
+    write_transcript(&e, "task-id", &ws);
 
-    let out = e.jw(&e.root, &["resume", "-d", "--session", name]);
-    out.ok();
-    assert_eq!(started_in(&out, "mate"), name);
-    assert_eq!(mate_start(&e, &ws), name);
-    let log = e.log("claude-mate.log");
-    assert_eq!(claude_args(&log), ["--resume", "mate-id"]);
-    assert!(!claude_argv(&log).contains(&"--append-system-prompt-file"));
+    e.jw(&e.root, &["resume", "-d", "--session", name])
+        .fail(&format!("jw: no workspace for session {name}"));
+    assert!(shpool_starts(&e).is_empty(), "{:?}", shpool_lines(&e));
     assert!(!e.logs.join("claude.log").exists());
-    assert!(claude_env(&log).contains(&format!("AGENT_SESSION={name}").as_str()));
-    let r = e.record(name);
-    assert_eq!(r["kind"], "mate");
-    assert_eq!(r["workspace"], ws.to_str().unwrap());
 }
 
 #[test]
@@ -1720,28 +1563,6 @@ fn m7_resume_session_task() {
     assert!(starts[0].contains("--ttl 1d"), "{}", starts[0]);
     assert_eq!(claude_args(&e.log("claude.log")), ["--resume", "task-id"]);
     assert_eq!(e.record(name)["kind"], "task");
-}
-
-#[test]
-fn m8_picker_resume_mate_workspace() {
-    let e = Env::new();
-    let ws = mate_repo(&e);
-    let name = "s-1124-000003";
-    e.write_record(
-        name,
-        &format!(r#"{{"kind":"mate","workspace":"{}"}}"#, ws.display()),
-    );
-    write_transcript(&e, "mate-id", &ws);
-
-    let out = e.jw(&e.root, &["resume", "-d"]);
-    out.ok();
-    assert_eq!(started_in(&out, "mate"), name);
-    assert_eq!(mate_start(&e, &ws), name);
-    assert_eq!(
-        claude_args(&e.log("claude-mate.log")),
-        ["--resume", "mate-id"]
-    );
-    assert_eq!(e.record(name)["kind"], "mate");
 }
 
 #[test]
@@ -1825,69 +1646,6 @@ fn m13_resume_with_gone_clone_clones_again() {
         out.stderr
     );
     assert_eq!(claude_args(&e.log("claude.log")), ["--resume", "task-id"]);
-}
-
-#[test]
-fn m14_mate_without_remote_has_no_fetch_error() {
-    let e = Env::new();
-    let out = e.jw(&e.root, &["mate"]);
-    out.ok();
-    assert!(!out.stderr.contains("fetch failed"), "{}", out.stderr);
-    for name in e.record_names() {
-        e.write_record(&name, r#"{"kind": "mate", "status": "done"}"#);
-    }
-    let out = e.jw(&e.root, &["mate"]);
-    out.ok();
-    assert!(!out.stderr.contains("fetch failed"), "{}", out.stderr);
-}
-
-#[test]
-fn m15_prune_leaves_the_mate_clone() {
-    let e = Env::new();
-    e.repo();
-    let merged = e.session(MERGED);
-    age(&merged, 2);
-    let ws = mate_repo(&e);
-    age(&ws, 2);
-    let name = "s-1124-000006";
-    e.write_record(
-        name,
-        &format!(r#"{{"kind":"mate","workspace":"{}"}}"#, ws.display()),
-    );
-    fs::write(e.dir.join("shpool-state"), format!("{name} disconnected\n")).unwrap();
-
-    let out = e.jw(&e.root, &["prune", "--yes"]);
-    out.ok();
-    assert!(
-        out.stderr.contains(&format!("jw: removed {MERGED}")),
-        "{}",
-        out.stderr
-    );
-    assert!(!merged.exists());
-    assert!(ws.join(".jj").is_dir(), "{}", out.stderr);
-    assert!(
-        !shpool_lines(&e).iter().any(|l| l.contains("kill")),
-        "{:?}",
-        shpool_lines(&e)
-    );
-    assert_eq!(
-        fs::read_to_string(e.dir.join("shpool-state")).unwrap(),
-        format!("{name} disconnected\n")
-    );
-}
-
-#[test]
-fn m16_mate_init_without_main() {
-    let e = Env::new();
-    e.jj(&e.sessions, &["git", "init", "mate"]);
-    let home = mate_home(&e);
-    e.jw(&e.root, &["mate"]).ok();
-    let starts = shpool_starts(&e);
-    assert_eq!(starts.len(), 1, "{:?}", shpool_lines(&e));
-    let name = starts[0].split_whitespace().last().unwrap().to_string();
-    assert_eq!(mate_start(&e, &home), name);
-    assert_eq!(commit_of(&e, &home, "main"), commit_of(&e, &home, "@-"));
-    assert_eq!(e.record(&name)["kind"], "mate");
 }
 
 fn write_result_file(e: &Env, name: &str, seq: u64, kind: &str, text: &str) {

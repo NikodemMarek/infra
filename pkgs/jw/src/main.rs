@@ -91,10 +91,6 @@ enum Command {
     )]
     Review(ReviewArgs),
     #[command(
-        about = "start a new first mate, a session that supervises the others; refuses while one exists (attach or resume it)"
-    )]
-    Mate,
-    #[command(
         about = "attach to a Claude shpool session (default: pick one); a unique prefix of the name is enough"
     )]
     Attach(AttachArgs),
@@ -331,6 +327,9 @@ struct SessionSetArgs {
     #[arg(help = "https url of a merge request to add (repeatable)")]
     #[arg(long)]
     mr: Vec<String>,
+    #[arg(help = "the Claude session id to resume")]
+    #[arg(long, value_name = "ID")]
+    claude_session: Option<String>,
 }
 
 #[derive(Args)]
@@ -358,7 +357,6 @@ fn main() {
         Command::Agent(a) => agent::cmd_agent(a),
         Command::Resume(a) => agent::cmd_resume(a),
         Command::Review(a) => review::cmd_review(a),
-        Command::Mate => agent::cmd_mate(),
         Command::Attach(a) => agent::cmd_attach(a),
         Command::Msg(a) => msg::cmd_msg(a),
         Command::Session { action } => match action {

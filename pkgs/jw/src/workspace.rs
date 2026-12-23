@@ -84,8 +84,6 @@ fn is_review_name(name: &str) -> bool {
         .is_some_and(|(repo, n)| valid_name(repo) && digits(n, None))
 }
 
-// Only directories jw named itself: the root may also hold the mate, dotfiles or the
-// user's own checkouts, which reap and prune must never remove.
 pub fn owned_name(name: &str) -> bool {
     is_session_name(name) || is_review_name(name)
 }

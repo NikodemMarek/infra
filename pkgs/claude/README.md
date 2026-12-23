@@ -110,7 +110,16 @@ Managed entries are symlinks refreshed on every launch; stale ones from older bu
 
 ## First mate
 
-The same package also installs `bin/claude-mate`, the entry point of the first mate (the supervisor session `jw mate` runs). It always uses `CLAUDE_CONFIG_DIR=<mateDataDir>` (default `$HOME/.local/share/mate`, ignoring the environment) and is built from the same inputs, so `extend` reaches it too.
+The first mate is the one supervisor session, with one conversation:
+
+| Command | Does |
+|---------|------|
+| `mate` | attach; when it is not running, resume its conversation or start the first one |
+| `mate -d` | the same in the background, without attaching |
+| `/exit`, then `mate` | restart with the current config and binary |
+| `/clear` | start a new conversation |
+
+Its shpool session and jw record are named `mate`; the record's `claude_session` is the conversation to resume. It runs `bin/claude-mate --setting-sources user` in `<mateDataDir>`, so its `CLAUDE.md` is not loaded again as project memory. `claude-mate` always uses `CLAUDE_CONFIG_DIR=<mateDataDir>` (default `$HOME/.local/share/mate`, ignoring the environment) and is built from the same inputs, so `extend` reaches it too.
 
 ```
 ~/.local/share/mate/
@@ -122,10 +131,9 @@ The same package also installs `bin/claude-mate`, the entry point of the first m
   projects           -> <dataDir>/projects
 ```
 
-- The settings are the coordinator's without `enabledPlugins` and `permissions`, plus `mate/settings.nix`: an allow list in `dontAsk` mode (bypass disabled; jw starts the mate without `--permission-mode`), so anything not listed is denied without a prompt: `jw`, `tm`, `dashboard list` and `dashboard ask` (the one standing questions page, `--remove` and `--list` included), `curl -s` of the dashboard snapshot (for `/bearings`), read-only `khal list` and `khal at` (the calendar), `systemctl --user` list-timers/status/is-active, read-only jj/glab/gh/forge status, `cd` and plain reads, and Edit/Write only to `knowledgeFile`, its topic files and under `mateStateDir` (default `$HOME/.local/state/mate`: notes and the `/afk` file). Claude Code also denies loops, redirects to files and shell variables other than `$HOME` there, so the SessionStart hook from `settings.nix` prints the session name for the mate to use literally. It has no agents and only the skills in `mate/skills/`.
-- `sessions` and `projects` are links into the coordinator's `dataDir`, so both roles share one session registry and one transcript store (jw reads them from there). A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
+- The settings are the coordinator's without `enabledPlugins` and `permissions`, plus `mate/settings.nix`: an allow list in `dontAsk` mode (bypass disabled; `mate` starts it without `--permission-mode`), so anything not listed is denied without a prompt: `jw`, `tm`, `dashboard list` and `dashboard ask` (the one standing questions page, `--remove` and `--list` included), `curl -s` of the dashboard snapshot (for `/bearings`), read-only `khal list` and `khal at` (the calendar), `systemctl --user` list-timers/status/is-active, read-only glab/gh/forge status and plain reads, and Edit/Write only to `knowledgeFile`, its topic files and under `mateStateDir` (default `$HOME/.local/state/mate`: notes and the `/afk` file). Claude Code also denies loops, redirects to files and shell variables other than `$HOME` there, so the SessionStart hook from `settings.nix` prints the session name for the mate to use literally. It has no agents and only the skills in `mate/skills/`.
+- `sessions` and `projects` are links into the coordinator's `dataDir`, so both roles share one session registry (`jw msg` reads it) and one transcript store. A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
 - The login is not linked: the mate has its own claude.ai login in `<mateDataDir>/.credentials.json` (claude replaces that file on every token refresh, so sharing it would log the coordinators out), and Remote Control refuses a `setup-token` login. Log in once with `claude-mate auth login`, or `/login` in the mate. Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=<mateDataDir> claude`): it swaps the mate's settings, agents and skills for the coordinators', and `claude-mate` won't swap them back.
-- The launch uses the same project-dir logic as `claude`.
 
 ## Headless runs
 

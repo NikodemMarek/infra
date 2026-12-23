@@ -87,15 +87,48 @@ fn name_must_match_whole_value() {
     assert!(message_sessions(c, "ab").is_empty());
 }
 
+fn matched(claudes: Vec<Claude>, name: &str) -> Vec<u32> {
+    message_sessions(claudes, name)
+        .iter()
+        .map(|m| m.0)
+        .collect()
+}
+
 #[test]
 fn several_matches_all_returned() {
     let c = vec![
-        claude(1, "/w/a", Some("t"), Some("n1"), Some("/s/1")),
-        claude(2, "/w/t", None, Some("n2"), Some("/s/2")),
-        claude(3, "/w/c", None, Some("t"), Some("/s/3")),
+        claude(1, "/w/t", None, Some("n1"), Some("/s/1")),
+        claude(2, "/w/c", None, Some("t"), Some("/s/2")),
     ];
-    let pids: Vec<u32> = message_sessions(c, "t").iter().map(|m| m.0).collect();
-    assert_eq!(pids, vec![1, 2, 3]);
+    assert_eq!(matched(c, "t"), vec![1, 2]);
+}
+
+#[test]
+fn exact_agent_wins_over_the_same_directory_basename() {
+    let c = vec![
+        claude(1, "/w/mate", None, None, Some("/s/1")),
+        claude(2, "/w/a", Some("mate"), None, Some("/s/2")),
+    ];
+    assert_eq!(matched(c, "mate"), vec![2]);
+}
+
+#[test]
+fn exact_agent_wins_over_the_same_registry_name() {
+    let c = vec![
+        claude(1, "/w/a", Some("mate"), None, Some("/s/1")),
+        claude(2, "/w/b", None, Some("mate"), Some("/s/2")),
+    ];
+    assert_eq!(matched(c, "mate"), vec![1]);
+}
+
+#[test]
+fn exact_agent_without_a_socket_leaves_the_loose_matching() {
+    let c = vec![
+        claude(1, "/w/a", Some("mate"), None, None),
+        claude(2, "/w/mate", None, None, Some("/s/2")),
+        claude(3, "/w/b", Some("x"), Some("mate"), Some("/s/3")),
+    ];
+    assert_eq!(matched(c, "mate"), vec![2, 3]);
 }
 
 #[test]

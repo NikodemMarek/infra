@@ -3,8 +3,6 @@
   writeShellApplication,
   coreutils,
   jq,
-  jw,
-  notify,
   session-message,
 }:
 writeShellApplication {
@@ -12,15 +10,6 @@ writeShellApplication {
   runtimeInputs = [coreutils jq];
   text = ''
     event=$(cat)
-    export PATH="$PATH:${jw}/bin"
-
-    fail() {
-      echo "mate-task: not delivered: $1" >&2
-      jq -cn --arg reason "$1" '
-        {type: "mate.task", project: "jw", title: "not delivered: \($reason)"}
-      ' | ER_TYPE=mate.task ${lib.getExe notify} || true
-      exit 1
-    }
 
     prompt=$(jq -r '((.prompt | strings) // "") | gsub("^\\s+|\\s+$"; "")' <<<"$event")
 
@@ -38,14 +27,6 @@ writeShellApplication {
       exit 0
     fi
 
-    list=$(jw session list) || fail "cannot list sessions"
-    mapfile -t mates < <(jq -r 'select(.kind == "mate" and .status != "done" and (has("reaped") | not)) | .name' <<<"$list")
-    case ''${#mates[@]} in
-      0) fail "no mate session" ;;
-      1) ;;
-      *) fail "several mate sessions: ''${mates[*]}" ;;
-    esac
-
     text="Task from the user (Super+C):"
     if [[ -n "$prompt" ]]; then
       text+=$'\n'"$prompt"
@@ -57,7 +38,7 @@ writeShellApplication {
       done
     fi
 
-    jq -cn --arg to "''${mates[0]}" --arg text "$text" '{to: $to, text: $text}' |
+    jq -cn --arg text "$text" '{to: "mate", text: $text}' |
       ${lib.getExe session-message}
   '';
 }

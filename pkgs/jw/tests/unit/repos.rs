@@ -88,13 +88,9 @@ fn resolve_compares_urls_case_insensitively() {
 }
 
 #[test]
-fn resolve_refuses_reserved_and_invalid_names() {
+fn resolve_refuses_invalid_names() {
     let f = registry("invalid");
-    for url in [
-        "https://h/g/mate.git",
-        "https://h/g/.x.git",
-        "https://h/g/a b.git",
-    ] {
+    for url in ["https://h/g/.x.git", "https://h/g/a b.git"] {
         assert!(resolve_in(&f, url, true).is_err(), "{url}");
     }
     cleanup(&f);

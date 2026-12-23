@@ -130,6 +130,7 @@ pub fn cmd_session_set(a: SessionSetArgs) -> Result<(), String> {
         if restarted {
             r.clear_marks();
         }
+        r.claude_session = a.claude_session.clone().or(r.claude_session.take());
         for url in &a.mr {
             if !r.mrs.contains(url) {
                 r.mrs.push(url.clone());
