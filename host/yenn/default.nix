@@ -58,6 +58,11 @@
   };
 
   services = {
+    logind.settings.Login = {
+      HandleLidSwitch = "ignore";
+      HandleLidSwitchExternalPower = "ignore";
+      HandleLidSwitchDocked = "ignore";
+    };
     greetd = {
       enable = true;
       useTextGreeter = true;
