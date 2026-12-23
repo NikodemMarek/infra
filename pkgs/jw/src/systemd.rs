@@ -1,4 +1,6 @@
-use std::process::Command;
+use std::process::{Command, Output};
+
+const UNIT_NOT_LOADED: i32 = 5;
 
 pub struct Systemd;
 
@@ -38,6 +40,17 @@ impl Systemd {
         Self::exec(cmd)
     }
 
+    pub fn stop(&self, unit: &str) -> Result<(), String> {
+        let out = Command::new("systemctl")
+            .args(["--user", "stop", "--no-block", unit])
+            .output()
+            .map_err(|e| format!("cannot run systemctl: {e}"))?;
+        if out.status.success() || out.status.code() == Some(UNIT_NOT_LOADED) {
+            return Ok(());
+        }
+        Err(Self::failure("systemctl", &out))
+    }
+
     fn command(unit: &str) -> Command {
         let mut cmd = Command::new("systemd-run");
         cmd.args(["--user", "--collect", "--quiet", "--unit", unit]);
@@ -51,12 +64,16 @@ impl Systemd {
         if out.status.success() {
             return Ok(());
         }
+        Err(Self::failure("systemd-run", &out))
+    }
+
+    fn failure(program: &str, out: &Output) -> String {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let last = stderr.lines().rev().map(str::trim).find(|l| !l.is_empty());
-        Err(match (last, out.status.code()) {
+        match (last, out.status.code()) {
             (Some(line), _) => line.to_string(),
-            (None, Some(code)) => format!("systemd-run exited with {code}"),
-            (None, None) => "systemd-run killed by a signal".to_string(),
-        })
+            (None, Some(code)) => format!("{program} exited with {code}"),
+            (None, None) => format!("{program} killed by a signal"),
+        }
     }
 }

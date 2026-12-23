@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::env;
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::locks::lock_file;
 use crate::procs::home;
 use crate::record::valid_name;
 
@@ -53,21 +54,6 @@ fn store(registry: &Path, repos: &BTreeMap<String, String>) -> Result<(), String
     })
 }
 
-fn lock(registry: &Path) -> Result<File, String> {
-    let path = registry.with_extension("json.lock");
-    let fail = |e: io::Error| format!("{}: {e}", path.display());
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(fail)?;
-    }
-    let file = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(&path)
-        .map_err(fail)?;
-    file.lock().map_err(fail)?;
-    Ok(file)
-}
-
 pub fn names() -> Result<Vec<String>, String> {
     Ok(load(&registry_path())?.into_keys().collect())
 }
@@ -103,7 +89,7 @@ pub fn resolve_in(registry: &Path, arg: &str, register: bool) -> Result<Repo, St
         return Err(format!("invalid repo name '{name}' derived from {arg}"));
     }
     if register && !repos.contains_key(&name) {
-        let _lock = lock(registry)?;
+        let _lock = lock_file(&registry.with_extension("json.lock"))?;
         let mut repos = load(registry)?;
         if let Some(repo) = registered(&repos, arg) {
             return Ok(repo);

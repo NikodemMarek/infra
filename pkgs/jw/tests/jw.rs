@@ -2823,6 +2823,16 @@ fn dm7_reaped_worker_refuses() {
 }
 
 #[test]
+fn dm8_taken_worker_refuses() {
+    let e = Env::new();
+    headless(&e, json!({"status": "done", "taken": 5.0}));
+    e.jw(&e.root, &["msg", "C", "hi"])
+        .fail("session C is taken");
+    assert!(e.queue("C").is_empty());
+    assert_eq!(systemd_run_log(&e), "");
+}
+
+#[test]
 fn rs1_resume_refuses_headless_by_name() {
     let e = Env::new();
     let ws = headless(&e, json!({"status": "idle"}));
@@ -3547,6 +3557,7 @@ fn l2_5_headless_open_turn_unit_inactive_reports_died() {
         None,
         true,
     );
+    free_turn_lock(&e);
     let out = e.jw(&e.root, &["poll"]);
     out.ok();
     let r = read_result(&e, "C", 1);
@@ -3568,6 +3579,7 @@ fn l2_6_headless_open_turn_unit_active_is_left_alone() {
         None,
         true,
     );
+    free_turn_lock(&e);
     set_active(&e, "active\n");
     l2_nothing(&e, "busy");
     assert_eq!(e.record("C")["turn_base"], 0);
@@ -3580,6 +3592,7 @@ fn l2_7_headless_open_turn_garbage_unit_state_is_left_alone() {
         None,
         true,
     );
+    free_turn_lock(&e);
     set_active(&e, "garbage");
     l2_nothing(&e, "busy");
 }
@@ -3608,6 +3621,7 @@ fn l2_limited_headless_open_turn_unit_inactive_is_not_died() {
         None,
         true,
     );
+    free_turn_lock(&e);
     l2_nothing(&e, "limited");
     assert!(stalled_events(&e).is_empty());
 }
@@ -3634,6 +3648,7 @@ fn l2_9_reaped_records_are_left_alone() {
         None,
         true,
     );
+    free_turn_lock(&e);
     l2_nothing(&e, "busy");
 }
 
@@ -3644,6 +3659,7 @@ fn l2_11_headless_dead_turn_reported_when_shpool_list_fails() {
         None,
         true,
     );
+    free_turn_lock(&e);
     fs::write(e.dir.join("shpool-state.fail"), "").unwrap();
     e.jw(&e.root, &["poll"]).ok();
     let r = read_result(&e, "C", 1);
@@ -3661,6 +3677,7 @@ fn l2_12_headless_stale_turn_base_is_left_alone() {
         None,
         true,
     );
+    free_turn_lock(&e);
     let out = e.jw(&e.root, &["poll"]);
     out.ok();
     assert!(!out.stdout.contains("died C"), "{}", out.stdout);
@@ -3676,6 +3693,7 @@ fn l2_13_headless_done_with_dead_open_turn_keeps_done() {
         None,
         true,
     );
+    free_turn_lock(&e);
     e.jw(&e.root, &["poll"]).ok();
     let r = read_result(&e, "C", 1);
     assert_eq!(r["kind"], "died");
@@ -3692,6 +3710,7 @@ fn l2_14_headless_idle_compaction_turn_dying_is_not_a_died_result() {
         None,
         true,
     );
+    free_turn_lock(&e);
     let out = e.jw(&e.root, &["poll"]);
     out.ok();
     assert!(!out.stdout.contains("died C"), "{}", out.stdout);
@@ -3701,6 +3720,253 @@ fn l2_14_headless_idle_compaction_turn_dying_is_not_a_died_result() {
     assert_eq!(rec["status"], "idle");
     assert_eq!(rec["result_seq"], 1);
     assert!(rec.get("turn_base").is_none(), "{rec}");
+}
+
+fn turn_lock(e: &Env) -> PathBuf {
+    e.state.join("jw/turn-locks/C")
+}
+
+fn free_turn_lock(e: &Env) -> fs::File {
+    let path = turn_lock(e);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::File::create(path).unwrap()
+}
+
+fn held_turn_lock(e: &Env) -> fs::File {
+    let file = free_turn_lock(e);
+    file.lock().unwrap();
+    file
+}
+
+fn open_turn_env(status: &str) -> Env {
+    l2_env(
+        json!({"headless": true, "status": status, "turn_base": 0}),
+        None,
+        true,
+    )
+}
+
+fn poll_leaves_the_record_unchanged(e: &Env) {
+    let before = e.record("C");
+    let out = e.jw(&e.root, &["poll"]);
+    out.ok();
+    assert!(!out.stdout.contains("died C"), "{}", out.stdout);
+    assert!(!result_exists(e, "C", 1));
+    assert!(event_seqs(e).is_empty());
+    assert_eq!(e.record("C"), before);
+}
+
+#[test]
+fn l2_15_headless_open_turn_with_a_held_lock_is_left_alone() {
+    for status in ["busy", "done", "idle"] {
+        let e = open_turn_env(status);
+        let _held = held_turn_lock(&e);
+        poll_leaves_the_record_unchanged(&e);
+    }
+}
+
+#[test]
+fn l2_16_headless_open_turn_without_a_lock_file_is_left_alone() {
+    for status in ["busy", "done", "idle"] {
+        let e = open_turn_env(status);
+        poll_leaves_the_record_unchanged(&e);
+        assert!(!turn_lock(&e).exists(), "{status}");
+    }
+}
+
+fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !ready() {
+        assert!(
+            start.elapsed().as_secs() < 30,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn spawn_runner(e: &Env, args: &[&str]) -> std::process::Child {
+    let jw = env!("CARGO_BIN_EXE_jw");
+    e.command(jw, &e.root)
+        .args(["worker", "turn", "C"])
+        .args(args)
+        .env("JW_BIN", jw)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn wt14_turn_holds_its_lock_while_claude_runs_and_a_killed_runner_is_died() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle"}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    let running = e.logs.join("claude.running");
+    fs::write(
+        e.logs.join("claude.cmd"),
+        r#"touch "$FAKE_LOG_DIR/claude.running"
+n=0
+while [ -e "$FAKE_LOG_DIR/claude.running" ] && [ "$n" -lt 300 ]; do
+    sleep 0.1
+    n=$((n + 1))
+done"#,
+    )
+    .unwrap();
+    let mut runner = spawn_runner(&e, &[]);
+    wait_until("claude to run", || running.exists());
+
+    let held = fs::File::open(turn_lock(&e)).map(|f| f.try_lock());
+    let during = e.jw(&e.root, &["poll"]);
+    runner.kill().unwrap();
+    runner.wait().unwrap();
+    let after = e.jw(&e.root, &["poll"]);
+    fs::remove_file(&running).unwrap();
+
+    assert!(
+        matches!(held, Ok(Err(fs::TryLockError::WouldBlock))),
+        "the turn lock was not held: {held:?}"
+    );
+    during.ok();
+    assert!(!during.stdout.contains("died C"), "{}", during.stdout);
+    after.ok();
+    stdout_has(&after, "died C");
+    assert_eq!(read_result(&e, "C", 1)["kind"], "died");
+    assert!(e.record("C").get("turn_base").is_none());
+}
+
+#[test]
+fn wt15_turn_waits_for_a_held_lock_before_opening() {
+    for (args, rec, queued) in [
+        (&[][..], json!({"status": "idle"}), Some("go")),
+        (
+            &["--compact", "2"][..],
+            json!({"status": "idle", "result_seq": 2}),
+            None,
+        ),
+    ] {
+        let e = Env::new();
+        headless(&e, rec);
+        if let Some(text) = queued {
+            add_queue(&e, "C", "1-1.txt", text);
+        }
+        claude_out(&e, &[result_event("ok")]);
+        let held = held_turn_lock(&e);
+        let mut runner = spawn_runner(&e, args);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+
+        let early = (
+            runner.try_wait().unwrap().is_some(),
+            run_logs(&e),
+            e.record("C").get("turn_base").cloned(),
+            e.queue("C").len(),
+        );
+        drop(held);
+        wait_until("the runner to exit", || {
+            runner.try_wait().unwrap().is_some()
+        });
+
+        assert_eq!(early, (false, 0, None, queued.iter().count()), "{args:?}");
+        assert!(runner.wait().unwrap().success(), "{args:?}");
+        assert_eq!(run_logs(&e), 1, "{args:?}");
+    }
+}
+
+fn queue_revisions(e: &Env) -> Vec<u64> {
+    use common::kv::{Bucket, Kv};
+    let kv = Kv::connect(&e.nats_url()).unwrap();
+    kv.keys(Bucket::Queue)
+        .unwrap()
+        .iter()
+        .filter(|k| k.starts_with("C."))
+        .map(|k| kv.get(Bucket::Queue, k).unwrap().unwrap().revision)
+        .collect()
+}
+
+#[test]
+fn wt16_a_taken_worker_opens_no_turn_and_claims_nothing() {
+    let e = Env::new();
+    headless(&e, json!({"status": "done", "taken": 5.0}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    let unclaimed = queue_revisions(&e);
+    turn(&e).ok();
+    assert_eq!(run_logs(&e), 0);
+    assert_eq!(e.queue("C"), ["go"]);
+    assert_eq!(queue_revisions(&e), unclaimed);
+    assert!(e.record("C").get("turn_base").is_none());
+    assert!(!e.has_result("C", 1));
+    assert!(event_seqs(&e).is_empty());
+}
+
+fn later_message_revisions(e: &Env) -> Vec<u64> {
+    use common::kv::{Bucket, Kv};
+    let kv = Kv::connect(&e.nats_url()).unwrap();
+    kv.keys(Bucket::Queue)
+        .unwrap()
+        .iter()
+        .filter(|k| k.starts_with("C."))
+        .filter_map(|k| kv.get(Bucket::Queue, k).unwrap())
+        .filter(|entry| String::from_utf8_lossy(&entry.value).ends_with("> later"))
+        .map(|entry| entry.revision)
+        .collect()
+}
+
+fn discarded_during_its_turn_leaves_nothing(ending: &[Value]) {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle", "agent": "coder"}));
+    let supervisor = e.session("M");
+    e.write_record(
+        "M",
+        &json!({"kind": "task", "workspace": dir_str(&supervisor)}).to_string(),
+    );
+    add_queue(&e, "C", "1-1.txt", "go");
+    set_active(&e, "active\n");
+    fs::write(
+        e.logs.join("claude.cmd"),
+        r#""$JW_BIN" msg C -- later > "$FAKE_LOG_DIR/msg.out" 2>&1
+AGENT_SESSION=M "$JW_BIN" session take --discard C > "$FAKE_LOG_DIR/take.out" 2>&1
+touch "$FAKE_LOG_DIR/discarded"
+n=0
+while [ ! -e "$FAKE_LOG_DIR/finish" ] && [ "$n" -lt 300 ]; do
+    sleep 0.1
+    n=$((n + 1))
+done"#,
+    )
+    .unwrap();
+    if !ending.is_empty() {
+        claude_out(&e, ending);
+    }
+
+    let mut runner = spawn_runner(&e, &[]);
+    wait_until("the discard", || e.logs.join("discarded").exists());
+    let unclaimed = later_message_revisions(&e);
+    fs::write(e.logs.join("finish"), "").unwrap();
+    wait_until("the runner to exit", || {
+        runner.try_wait().unwrap().is_some()
+    });
+
+    assert!(runner.wait().unwrap().success());
+    assert_eq!(e.log("take.out"), "discarded\n", "{}", e.log("msg.out"));
+    assert_eq!(e.results("C"), Vec::<Value>::new());
+    assert!(event_seqs(&e).is_empty());
+    assert_eq!(run_logs(&e), 1);
+    assert_eq!(unclaimed.len(), 1, "{}", e.log("msg.out"));
+    assert_eq!(later_message_revisions(&e), unclaimed);
+    let rec = e.record("C");
+    assert!(rec.get("turn_base").is_none(), "{rec}");
+    assert_eq!(rec["status"], "done", "{rec}");
+    assert!(rec["taken"].is_number(), "{rec}");
+}
+
+#[test]
+fn wt17_a_turn_cut_off_by_discard_writes_no_result_and_starts_no_other() {
+    discarded_during_its_turn_leaves_nothing(&[]);
+}
+
+#[test]
+fn wt18_a_result_of_a_discarded_turn_is_dropped() {
+    discarded_during_its_turn_leaves_nothing(&[result_event("too late")]);
 }
 
 #[test]
