@@ -87,6 +87,8 @@
     }: let
       prettyDataDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" dataDir) "claude: dataDir must start with $HOME/ (got ${dataDir})";
         "~" + lib.removePrefix "$HOME" dataDir;
+      prettyMateDataDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" mateDataDir) "claude: mateDataDir must start with $HOME/ (got ${mateDataDir})";
+        "~" + lib.removePrefix "$HOME" mateDataDir;
       resolvedKnowledgeFile =
         if knowledgeFile == null
         then "${dataDir}/knowledge.md"
@@ -106,6 +108,7 @@
       substitute = ''
         find "$out" -type f \( -name '*.md' -o -name 'settings.json' \) -exec sed -i \
           -e ${lib.escapeShellArg "s|@dataDir@|${prettyDataDir}|g"} \
+          -e ${lib.escapeShellArg "s|@mateDataDir@|${prettyMateDataDir}|g"} \
           -e ${lib.escapeShellArg "s|@knowledgeDir@|${builtins.dirOf prettyKnowledgeFile}|g"} \
           -e ${lib.escapeShellArg "s|@sessionsDir@|${prettySessionsDir}|g"} \
           -e ${lib.escapeShellArg "s|@knowledgeFile@|${prettyKnowledgeFile}|g"} \
