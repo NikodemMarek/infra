@@ -261,37 +261,27 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 
 - Add: `pkgs/<name>/default.nix`, register in `pkgs/default.nix` (`<name> = pkgs.callPackage ./<name> {<name> = prev.<name>;};`); build `nix build .#<name>` (handlers: `.#event-handlers.<name>`).
 - `dataDir` for `bitwarden-cli`, `gh`, `glab`, `google-chrome`, `heroic`, `libreoffice`, `lmstudio`, `lutris`, `moonlight-qt`, `mpv`, `obsidian`, `prismlauncher`, `remmina`, `review-requests`, `zathura`, `zen-browser`: `.override {dataDir = "/persist/generated/home/<user>/<app>";}`.
-- `claude`: `.extend {...}`, see `pkgs/claude/README.md`.
+- `claude`: `.extend {...}`.
 
 ### Tools
 
 | Package | What it is |
 |---------|------------|
-| `jj-upload`, `forge` | stacked MRs from jj; GitLab/GitHub client (`forge pr list --mine --host HOST...` lists your open MRs with pipeline, approvals, unresolved threads, mergeability, target and default branch and whether the project is archived) |
-| `review-requests` | `review-requests [--exclude PROJECT]... HOST...`: publishes `forge.review_requested` for merge/pull requests newly waiting for your review (`forge pr requested`), skipping the excluded projects (e.g. ones a bot approves); timer wherever `services.agents.forgeHosts` is set (`yenn`, and the work laptop through `homeModules.agents`) |
-| `jw` | agent sessions, one clone each (`jw --help`); `jw review <MR url>` makes a clone at the MR head, `r-<repo>-<number>` in the sessions root |
-| `event-bus` | `event-pub TYPE`, `event-subscribe HANDLER SUBJECT...` over NATS JetStream, `event-stream-ensure` |
-| `limit-resume` | timer (every minute, `modules/agents/units.nix`): publishes `session.message` "continue" once for each session `jw` marks `limited`, after the usage limit has reset (`~/.local/state/claude-usage.json`: the latest exhausted reset, else the earliest upcoming reset, else 5 hours after the mark); sent marks in `~/.local/state/limit-resume/sent` |
-| `event-handlers` | user service (defined in `modules/agents/units.nix`) running `pkgs/event-handlers/handlers` |
+| [`jj-upload`](pkgs/jj-upload/README.md), [`forge`](pkgs/forge/README.md) | stacked MRs from jj; GitLab/GitHub client |
+| [`review-requests`](pkgs/review-requests/README.md) | publishes review requests waiting for you as events |
+| [`jw`](pkgs/jw/README.md) | agent sessions, one clone each |
+| [`event-bus`](pkgs/event-bus/README.md) | `event-pub`, `event-subscribe` over NATS JetStream |
+| [`event-handlers`](pkgs/event-handlers/README.md) | user service routing events to handlers |
+| [`limit-resume`](pkgs/limit-resume/README.md) | resumes sessions after a usage limit resets |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
-| `plan-review` | HTML plan reviews in the browser |
-| `dashboard-feed` | user service wherever `services.agents.forgeHosts` is set (`yenn`, and the work laptop through `homeModules.agents`) posting snapshots of sessions, MRs, to-dos and Claude usage to the plan-review dashboard, see `pkgs/dashboard-feed/README.md` |
-| `browser-bridge` | zen extension for desktop actions; its button shows the `jw` sessions on an MR/PR and opens it with `jw review` |
-| `matrix-gateway`, `matrix-inbox` | Matrix bridge of the hub; signed `!host` commands on `yenn` |
-| `agent-relay` | host relay for sandboxed sessions: `agent-relay run --session S --socket P -- CMD...` serves `jw`, `event-pub` and `plan-review` requests on `P` as session `S`, `agent-relay send` is the client, see `pkgs/agent-relay/README.md` |
-| `agent-base-image` | thin container image for agent sessions (nix, `claude`, jj, git, `gh`, `agent-relay`): no toolchains, `/nix/store` and the nix-daemon socket come from the host; `jw`, `plan-review` and `event-pub` are shims that forward to the host through `agent-relay` |
-| `agent-egress-hook` | OCI hook dir (`hooks.d`) that blocks private and link-local ranges in a container's network namespace, DNS to `169.254.1.1` excepted; `passthru.ranges` lists them |
-| `agent-sandbox` | launcher jw puts in front of a worker's or (`jw agent --sandbox`, `--coordinator`) a coordinator's `claude` when built with `jw.override {sandbox = ...;}` (`yenn`): runs it in the image through rootless podman. The container mounts only the session's clone, `/nix/store` and the nix-daemon socket (read-only), the knowledge file (read-only), the session's claude config dir, its run dir (`XDG_RUNTIME_DIR`) and the `agent-relay` socket of a per-session relay, and gets the login token as an env var (a coordinator also the `coordinatorSecrets`, e.g. `GH_TOKEN`); it is limited to 6 GB of memory; its network is outbound through pasta with `agent-egress-hook` rejecting private, tailnet, cluster and link-local ranges, so only the internet is reachable, and DNS goes through pasta's forwarder only. `--offline [--write DIR]... [--read DIR]... -- CMD...` runs CMD in a throwaway container with no network, relay or secrets (the head read and `git upload-pack` for take) |
-
-#### Browser bridge
-
-`browser-bridge` is a zen extension plus a native messaging host (`browser-bridge-host`) that runs desktop actions for it; a message names its action, and the host keeps one function per action. Its button in the zen address bar on GitLab MR and GitHub PR pages opens a popup that lists the jw sessions working on the page (action `status`, read from the dashboard snapshot at `127.0.0.1:4388`) and a "Review in nvim" button (action `review`). That button runs `jw review <url>` and then `nvim` in the printed clone (with an empty `DIRENV_CONFIG`, so the direnv allow-list does not run the MR's `.envrc`) in a new alacritty window through the host (which takes `uwsm-app` from the browser's PATH and starts the window through it, so the window gets the session environment, not the browser's). The extension is unsigned, so zen needs `xpinstall.signatures.required=false` (zen honours it). The clone stays after nvim exits and the next review reuses it; delete its directory to remove it. On `yenn` `host/yenn/nikodem.nix` passes the host, the force-install policy and the pref to `pkgs.zen-browser`.
-
-A zen outside Nix:
-
-1. Set `xpinstall.signatures.required` to `false` in `about:config`.
-2. Build the package (`nix build .#browser-bridge`), install `result/share/browser-bridge/browser-bridge.xpi` through `about:addons` (Install Add-on From File).
-3. Copy `result/lib/mozilla/native-messaging-hosts/browser_bridge.json` to `~/.mozilla/native-messaging-hosts/` and set its `path` to a `browser-bridge-host` that exists on that machine.
+| [`claude`](pkgs/claude/README.md) | wrapped Claude Code |
+| [`plan-review`](pkgs/plan-review/README.md) | HTML plan reviews and the dashboard in the browser |
+| [`dashboard-feed`](pkgs/dashboard-feed/README.md) | feeds the plan-review dashboard |
+| [`browser-bridge`](pkgs/browser-bridge/README.md) | zen extension for desktop actions (`jw review` from an MR page) |
+| `matrix-gateway`, [`matrix-inbox`](pkgs/matrix-inbox/README.md) | Matrix bridge of the hub; signed `!host` commands on `yenn` |
+| [`nats-server`](pkgs/nats-server/README.md) | local NATS with a leaf link to the hub |
+| [`agent-relay`](pkgs/agent-relay/README.md) | host relay for sandboxed sessions |
+| [`agent-base-image`, `agent-egress-hook`, `agent-sandbox`](pkgs/agent-base/README.md) | container sandbox for agent sessions |
 
 ### Agents and events
 
@@ -321,46 +311,6 @@ flowchart LR
 ```
 
 - The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed, plan-review-follow) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and plan-review containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`).
-- Events are durable in the JetStream stream `EVENTS` (`events.>`, interest retention, 24 hours, 256 MB), created by `event-handlers` at start (`event-stream-ensure`): `event-pub` fails unless the event is stored, and each handler is a durable pull consumer named after it, so events published while `event-handlers` is down are delivered on restart. A message is acked when it is pulled, before its handler runs. Subjects outside `events.` (`matrix-inbox`) stay core NATS.
-- Leaf link (`pkgs/nats-server/leafnodes.conf`, only with `services.agents.natsLeafnode`, on in `yenn`) denies `events.>`, `$SYS.>`, `$JS.>`, `$KV.>`, `$O.>`, `_INBOX.>`: events stay on `yenn`.
-- `matrix-inbox` is a second `event-handlers` instance (`matrix.command.yenn`), verifies `pkgs/matrix-inbox/gateway.pub`.
-
-| Subject | Handler | Does |
-|---------|---------|------|
-| `events.task.new` | `task` | `jw agent -d` for `repo` (a registered name or a clone URL) at `revision` (optional), then `task.started` or `task.failed`; an optional `url` becomes the session's work item (`jw session set --url`); an optional `model` (`[A-Za-z0-9._-]+`, else `task.failed` "invalid model") is passed as `--model` |
-| `events.mate.task` | `mate-task` | message to the first mate with the task text and image paths (published by `agent-task`, the Super+C popup); a desktop notification when there is no or more than one mate |
-| `events.task.failed` | `notify-normal` | desktop notification |
-| `events.backup.>` | `notify-critical` | critical notification |
-| `events.claude.waiting`, `events.session.result` | `report` | message to the supervisor session |
-| `events.forge.pipeline_failed`, `events.forge.comment`, `events.forge.merged` | `forge` | message to the MR's session |
-| `events.forge.merged` | `tm` | `tm done` for the `task` of a finished session |
-| `events.session.message` | `session-message` | `text` as a message to session `to`, resuming it when stopped (published by `limit-resume`) |
-| `events.review.requested` | `review-intake` | notification that opens the review |
-| `events.forge.review_requested` | `mr-review` | `task.new` for the clone URL at the head commit (`forge pr view`) of a merge/pull request whose review is requested, passing the MR url as `url` (published by `review-requests` from `forge pr requested`, a timer polling the hosts in `services.agents.forgeHosts`), with a review prompt, on `model` `sonnet` |
-| `events.review.submitted` | `review` | feedback message to the session |
-| `events.usage.updated` | `usage` | keeps the freshest Claude usage per window (stale events are ignored) in `~/.local/state/claude-usage.json`; notification on a limit hit and at 80% / 95% |
-
-### Plan reviews
-
-```mermaid
-flowchart LR
-  s["agent session"]
-  srv["plan-review container: 127.0.0.1:4388"]
-  nats["local NATS"]
-  eh["event-handlers"]
-  u(["user: browser"])
-  s -->|"publish, ask, list: HTTP"| srv
-  fol["plan-review-follow"]
-  fol -->|"GET /api/outbox"| srv
-  fol -->|"event-pub"| nats --> eh
-  eh -->|"notification, Open"| u
-  u -->|"annotations, message"| srv
-  eh -->|"notice: GET feedback, jw msg"| s
-```
-
-- `plan-review publish <file> "<title>"` (session `$AGENT_SESSION`); `plan-review list` shows reviews. `plan-review ask` adds questions (JSON on stdin: `questions` with `question`, `session`, `options`, `free_text`) to the session's one standing questions page and prints its URL (the same every time) and every open question with its id and options; the answers come back as the page's feedback and answered questions leave the page. `plan-review ask --remove <id>...` withdraws questions, `plan-review ask --list` prints the open ones.
-- Server: `podman-plan-review.service`, `127.0.0.1:4388`, volume `plan-review`; API `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`, `GET /api/outbox?after=<seq>`; the server never publishes events itself: it appends them to `outbox.jsonl` in its state (kept 7 days) and the user service `plan-review-follow` (`plan-review follow`, cursor in `~/.local/state/plan-review-follow/cursor`) pulls them and publishes them with `event-pub`, at least once; the questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events). It must run, else `cannot reach the plan-review server`.
-- Full feedback: `curl -s http://127.0.0.1:4388/api/feedback/<review>/<revision> | jq -r .text`.
 
 ## External infrastructure
 

@@ -1,6 +1,39 @@
 # plan-review
 
-Shows an HTML plan to the user in the browser, collects the feedback and sends it back to the agent session (`plan-review publish <file> "<title>"`, `plan-review list`). The server (`plan-review serve`) listens on `127.0.0.1:4388` and keeps its state in `$XDG_STATE_HOME/plan-review`. The root README describes the review flow; this file covers the dashboard.
+Shows an HTML plan to the user in the browser, collects the feedback and sends it back to the agent session. The server (`plan-review serve`) listens on `127.0.0.1:4388` and keeps its state in `$XDG_STATE_HOME/plan-review`.
+
+```mermaid
+flowchart LR
+  s["agent session"]
+  srv["plan-review container: 127.0.0.1:4388"]
+  nats["local NATS"]
+  eh["event-handlers"]
+  u(["user: browser"])
+  s -->|"publish, ask, list: HTTP"| srv
+  fol["plan-review-follow"]
+  fol -->|"GET /api/outbox"| srv
+  fol -->|"event-pub"| nats --> eh
+  eh -->|"notification, Open"| u
+  u -->|"annotations, message"| srv
+  eh -->|"notice: GET feedback, jw msg"| s
+```
+
+| Command | |
+| --- | --- |
+| `plan-review publish <file> "<title>"` | publish a review as session `$AGENT_SESSION` |
+| `plan-review list` | show reviews |
+| `plan-review ask` | add questions (JSON on stdin: `questions` with `question`, `session`, `options`, `free_text`) to the session's one standing questions page; prints its URL (the same every time) and every open question with its id and options. Answers come back as the page's feedback; answered questions leave the page |
+| `plan-review ask --remove <id>...` | withdraw questions |
+| `plan-review ask --list` | print the open questions |
+| `plan-review follow` | the user service `plan-review-follow`: pulls the outbox and publishes it with `event-pub`, at least once; cursor in `~/.local/state/plan-review-follow/cursor` |
+
+## Server
+
+- `podman-plan-review.service`, `127.0.0.1:4388`, volume `plan-review`. It must run, else `cannot reach the plan-review server`.
+- API: `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`, `GET /api/outbox?after=<seq>`.
+- The server never publishes events: it appends them to `outbox.jsonl` in its state (kept 7 days) for `plan-review-follow`.
+- The questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events).
+- Full feedback: `curl -s http://127.0.0.1:4388/api/feedback/<review>/<revision> | jq -r .text`.
 
 ## Dashboard
 

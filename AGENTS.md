@@ -1,6 +1,6 @@
 # infra
 
-README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new host, Updating hosts, Secrets, Persistence, Packages, External infrastructure, Cluster, Backups; Kubernetes secrets and Nix cache are under Cluster): read the section you need instead of guessing. This file holds the rules for working in the repo.
+README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new host, Updating hosts, Secrets, Persistence, Packages, External infrastructure, Cluster, Backups; Kubernetes secrets and Nix cache are under Cluster): read the section you need instead of guessing. Each tool documents itself in `pkgs/<name>/README.md`; the root README keeps one linked line per tool. This file holds the rules for working in the repo.
 
 ## Repo
 
