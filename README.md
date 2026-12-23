@@ -106,7 +106,7 @@ tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud
 
 | Host | Arch | Role | Deploy |
 |------|------|------|--------|
-| `yenn` | x86_64 | laptop (Hyprland), LUKS + btrfs, Tailscale tag `tag:manual-deploy` | `host-switch` or `gh workflow run deploy -f host=yenn` |
+| `yenn` | x86_64 | laptop (Hyprland), LUKS + btrfs | `host-switch` or `gh workflow run deploy -f host=yenn` |
 | `geralt` | x86_64 | headless game streaming (Wolf + Moonlight), docker, libvirt, k3s agent (taint `dedicated=geralt:NoSchedule`, AMD GPU as `devic.es/dri`); usually off | CI |
 | `roach` | x86_64 | k3s agent | `host-deploy` |
 | `regis` | x86_64 | k3s agent, encrypted ZFS (`rpool`, data pool `tank`), NFS server, Garage (S3: Velero, nix cache) | CI |
@@ -316,7 +316,7 @@ flowchart LR
 
 OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), secrets from project `tofu`.
 
-- Managed: Cloudflare zone `nkmrk.com` (`tofu/cloudflare.tf`, mail in `tofu/mail.tf`), tailnet policy and DNS, Oracle `triss` with its network, the state bucket, the budget.
+- Managed: Cloudflare zone `nkmrk.com` (`tofu/cloudflare.tf`, mail in `tofu/mail.tf`), tailnet policy, DNS and device tags, Oracle `triss` with its network, the state bucket, the budget.
 - Manual: API tokens, Tailscale OAuth clients, cloudflared tunnel, Mullvad, Matrix users, GitHub.
 - Merge to `main` plans and applies (environment `tofu`); a plan with deletes or replaces fails: apply it locally.
 - Stop managing: `removed { from = ... lifecycle { destroy = false } }`.
