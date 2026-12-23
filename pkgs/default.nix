@@ -1,7 +1,9 @@
 {
   pkgs,
   prev,
+  nixvim,
 }: {
+  neovim = pkgs.callPackage ./neovim {inherit nixvim;};
   zellij = pkgs.callPackage ./zellij {inherit (prev) zellij;};
   hyprland = pkgs.callPackage ./hyprland {inherit (prev) hyprland;};
   hyprlock = pkgs.callPackage ./hyprlock {inherit (prev) hyprlock;};

@@ -3,11 +3,11 @@
     import ../pkgs {
       pkgs = final;
       inherit prev;
+      nixvim = inputs.nixvim.legacyPackages.${final.stdenv.hostPlatform.system};
     };
 
   inputs-packages = _: prev: {
     inherit (inputs.hyprland.packages.${prev.stdenv.hostPlatform.system}) hyprland xdg-desktop-portal-hyprland;
-    neovim = inputs.neovim.packages.${prev.stdenv.hostPlatform.system}.default;
     inherit (inputs.zen-browser.packages.${prev.stdenv.hostPlatform.system}) zen-browser;
     inherit (inputs.outlay.packages.${prev.stdenv.hostPlatform.system}) outlay;
   };
