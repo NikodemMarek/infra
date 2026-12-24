@@ -12,7 +12,7 @@ const HOST: &str = "127.0.0.1:4388";
 const ORIGIN: &str = "http://127.0.0.1:4388";
 const ID: &str = "0123456789abcdef";
 const TOKEN: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
-const PANEL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'";
+const PANEL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; img-src 'self'; manifest-src 'self'; frame-ancestors 'self'";
 const ARTIFACT_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 const PLAN: &str = "<html><body><h1>Plan</h1></body></html>";
 
