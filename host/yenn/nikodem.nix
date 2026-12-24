@@ -120,6 +120,8 @@ in {
       allowed_origins = ["chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/"];
     };
     sessionVariables = {
+      XDG_CACHE_HOME = "/persist/generated$HOME/.cache";
+      _ZO_DATA_DIR = "/persist/generated$HOME/.local/share/zoxide";
       CARGO_HOME = "/persist/generated$HOME/cargo";
       NPM_CONFIG_CACHE = "/persist/generated$HOME/npm";
       DOCKER_CONFIG = "/persist/generated$HOME/docker";
@@ -136,6 +138,10 @@ in {
   };
 
   programs = {
+    ssh.extraConfig = lib.mkAfter ''
+      Match localuser nikodem
+        UserKnownHostsFile ${generated}/.ssh/known_hosts
+    '';
     fish = {
       enable = true;
       interactiveShellInit = ''
@@ -215,6 +221,7 @@ in {
       "d ${sessions} 0755 nikodem users -"
       "d ${bitwarden} 0700 nikodem users -"
       "d /home/nikodem/.ssh 0700 nikodem users -"
+      "d ${generated}/.ssh 0700 nikodem users -"
       "L+ /home/nikodem/.ssh/id_ed25519.pub 0400 nikodem users - ${./user_nikodem_ssh_id_ed25519.pub}"
     ];
     user.services = {
