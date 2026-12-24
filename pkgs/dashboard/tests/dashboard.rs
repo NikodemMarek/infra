@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use common::Env;
 use serde_json::{json, Value};
 
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; frame-ancestors 'none'";
 const SECTIONS: [&str; 6] = ["waiting", "working", "backlog", "done", "usage", "status"];
 const XSS: &str = "<script>alert(1)</script>";
 const XSS_ESCAPED: &str = "&#60;script&#62;alert(1)&#60;/script&#62;";
@@ -337,6 +337,97 @@ fn assets_are_served_as_javascript() {
         );
         assert!(!r.body.is_empty(), "{p}");
     }
+}
+
+#[test]
+fn manifest_describes_a_standalone_app_with_both_icons() {
+    let e = Env::new();
+    let r = get(&e.addr, "/manifest.webmanifest");
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("content-type"), Some("application/manifest+json"));
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["start_url"], "/");
+    assert_eq!(v["scope"], "/");
+    assert_eq!(v["display"], "standalone");
+    let icons = v["icons"].as_array().unwrap();
+    [
+        ("192x192", "/assets/icon-192.png"),
+        ("512x512", "/assets/icon-512.png"),
+    ]
+    .iter()
+    .for_each(|(sizes, src)| {
+        assert!(
+            icons
+                .iter()
+                .any(|i| i["sizes"] == *sizes && i["src"] == *src && i["type"] == "image/png"),
+            "no {sizes} icon in {v}"
+        );
+    });
+}
+
+#[test]
+fn icons_are_served_as_png() {
+    let e = Env::new();
+    for p in ["/assets/icon-192.png", "/assets/icon-512.png"] {
+        let r = get(&e.addr, p);
+        assert_eq!(r.status, 200, "{p}");
+        assert_eq!(r.header("content-type"), Some("image/png"), "{p}");
+        assert!(r.body.contains("PNG\r\n"), "{p}");
+    }
+}
+
+fn assert_installable(html: &str) {
+    let tags: Vec<&str> = html
+        .split('<')
+        .filter_map(|t| t.split_once('>').map(|(tag, _)| tag))
+        .collect();
+    let has = |parts: &[&str]| {
+        tags.iter()
+            .any(|tag| parts.iter().all(|part| tag.contains(part)))
+    };
+    assert!(
+        has(&[
+            "link ",
+            "rel=\"manifest\"",
+            "href=\"/manifest.webmanifest\"",
+            "crossorigin=\"use-credentials\"",
+        ]),
+        "no manifest link in {html}"
+    );
+    assert!(
+        has(&["meta ", "name=\"theme-color\""]),
+        "no theme-color in {html}"
+    );
+    assert!(
+        has(&["link ", "rel=\"icon\"", "href=\"/assets/icon-192.png\""]),
+        "no icon link in {html}"
+    );
+}
+
+#[test]
+fn page_links_the_manifest_with_credentials() {
+    let e = Env::new();
+    let r = get(&e.addr, "/");
+    assert_eq!(r.status, 200);
+    assert_installable(&r.body);
+}
+
+#[test]
+fn review_panel_links_the_manifest_and_back_to_the_dashboard() {
+    let e = Env::new();
+    let (id, token) = publish_api(&e, "s-1", "/work/plan.html", "My plan");
+    let r = get(&e.addr, &format!("/r/{id}?t={token}"));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_installable(&r.body);
+    assert!(links_home(&r.body), "no Dashboard link in {}", r.body);
+}
+
+fn links_home(html: &str) -> bool {
+    html.split("<a ")
+        .skip(1)
+        .filter_map(|a| a.split_once("</a>"))
+        .filter_map(|(a, _)| a.split_once('>'))
+        .any(|(attrs, label)| attrs.contains("href=\"/\"") && label.contains("Dashboard"))
 }
 
 #[test]

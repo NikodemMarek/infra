@@ -25,6 +25,11 @@ const OVERLAY: &str = include_str!("../assets/overlay.js");
 const HTMX: &str = include_str!("../assets/htmx.min.js");
 const HTMX_SSE: &str = include_str!("../assets/htmx-ext-sse.js");
 const DASHBOARD_JS: &str = include_str!("../assets/dashboard.js");
+const MANIFEST: &str = include_str!("../assets/manifest.webmanifest");
+const ICON_192: &[u8] = include_bytes!("../assets/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../assets/icon-512.png");
+
+const JAVASCRIPT: &str = "application/javascript";
 
 const MAX_BODY: usize = 1_048_576;
 const MAX_PUBLISH_BODY: usize = 8_388_608;
@@ -37,9 +42,9 @@ const KEEP_ALIVE: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_secs(30);
 const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\n\r\n";
 
-const PANEL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'";
+const PANEL_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; img-src 'self'; manifest-src 'self'; frame-ancestors 'self'";
 const ARTIFACT_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
-const DASHBOARD_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
+const DASHBOARD_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; frame-ancestors 'none'";
 
 pub struct Request {
     pub method: String,
@@ -214,9 +219,12 @@ pub fn handle(
     if req.method == "GET" {
         match path {
             "/" => return dashboard_page(store).into(),
-            "/assets/htmx.min.js" => return script(HTMX).into(),
-            "/assets/htmx-ext-sse.js" => return script(HTMX_SSE).into(),
-            "/assets/dashboard.js" => return script(DASHBOARD_JS).into(),
+            "/assets/htmx.min.js" => return asset(JAVASCRIPT, HTMX).into(),
+            "/assets/htmx-ext-sse.js" => return asset(JAVASCRIPT, HTMX_SSE).into(),
+            "/assets/dashboard.js" => return asset(JAVASCRIPT, DASHBOARD_JS).into(),
+            "/manifest.webmanifest" => return asset("application/manifest+json", MANIFEST).into(),
+            "/assets/icon-192.png" => return asset("image/png", ICON_192).into(),
+            "/assets/icon-512.png" => return asset("image/png", ICON_512).into(),
             _ => {}
         }
     }
@@ -510,8 +518,8 @@ fn tell(text: &str, publish: &mut dyn FnMut(&str, &Value) -> Result<(), String>)
     }
 }
 
-fn script(source: &'static str) -> Response {
-    Response::new(200, "application/javascript", source)
+fn asset(content_type: &str, body: impl Into<Vec<u8>>) -> Response {
+    Response::new(200, content_type, body)
 }
 
 fn reviews(store: &Store, link_origin: &str) -> Response {
