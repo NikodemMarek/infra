@@ -1,6 +1,6 @@
 # claude config
 
-`pkgs.claude`: a wrapped `claude` (Claude Code) with the whole config bundled in the Nix store: `CLAUDE.md`, agents, skills, settings, hook scripts and the statusline, plus a separate config for the first mate (`claude-mate`).
+`pkgs.claude`: a wrapped `claude` (Claude Code) with the whole config bundled in the Nix store: `CLAUDE.md`, agents, skills, settings, hook scripts and the statusline. The first mate is built from it in [`pkgs/claude-mate`](../claude-mate/README.md).
 
 ```sh
 nix build .#claude                                # build it (from the repo root)
@@ -9,12 +9,12 @@ nix build .#claude                                # build it (from the repo root
 
 ## Layout
 
-- `pkgs/claude/` - the wrapper (`default.nix`), `CLAUDE.md` (the coordinators', their workers' and subagents'), `agents/*.md`, `settings.nix` (rendered to `settings.json`), `permissions.nix` (imported by `settings.nix`), `mate/` (the first mate's own `CLAUDE.md`, `settings.nix` and `skills/`, see "First mate") and this README
+- `pkgs/claude/` - the wrapper (`default.nix`), `CLAUDE.md` (the coordinators', their workers' and subagents'), `agents/*.md`, `settings.nix` (rendered to `settings.json`), `permissions.nix` (imported by `settings.nix`) and this README
 - `pkgs/agent-skills/skills/` - `*/SKILL.md`, tool-agnostic skills shared by Claude and other tools (`jj`, `atomic-commits`, `commit`, `drill-me`, `visual-plan`, `review-comments` for draft review comments, `coordinator` for the main session); `claude` takes them from the `agent-skills` package
 - `pkgs/jj-upload`, `pkgs/claude-hooks`, `pkgs/claude-statusline`, `pkgs/agent-skills` - the other tools
 - `pkgs/default.nix` - registers `claude` and the tools; `overlays/default.nix` exposes them as the `additions` overlay and `flake.nix` exports them as `packages`
 
-`@dataDir@`, `@mateDataDir@`, `@mateStateDir@`, `@mateStateRule@` (the same path in permission rule syntax), `@sessionsDir@`, `@knowledgeFile@` and `@knowledgeDir@` (its directory) in the markdown files and the settings are substituted at build time. `knowledgeFile` (default `$dataDir/knowledge.md`) is the cross-repo knowledge file `CLAUDE.md` imports: edits are allowed without asking.
+`@dataDir@`, `@sessionsDir@`, `@knowledgeFile@` and `@knowledgeDir@` (its directory) in the markdown files and the settings are substituted at build time. `knowledgeFile` (default `$dataDir/knowledge.md`) is the cross-repo knowledge file `CLAUDE.md` imports: edits are allowed without asking.
 
 The wrapper takes `claude-hooks`, `claude-statusline`, `forge` and `jj-upload` from the package set (`callPackage`) and puts them on its `PATH`, so overriding any of them propagates into `claude`. `jw`, `jj` and `git`, which coordinators call, and `dashboard` (for the `visual-plan` skill) go at the end of `PATH`, so the host's own win. Its default skills come from `agent-skills` the same way. `pkgs/default.nix` passes `null` for `instructions`, `agents`, `skills` and `settings` so that callPackage never injects a same-named package and the bundled defaults are used.
 
@@ -99,7 +99,9 @@ On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`
 
 Managed entries are symlinks refreshed on every launch; stale ones from older builds are pruned. Real files or foreign symlinks are never overwritten (a warning is printed), except `settings.json`, which is moved to `backups/` first.
 
-`dataDir` and `mateDataDir` start with `$HOME/` or `/` (checked at build time). With an absolute `dataDir` set `knowledgeFile` too, which must be under `$HOME/`, and give jw the same directory (`jw.override {claudeConfigDir = ...;}`). Variants (e.g. different `extend` results) sharing one `dataDir` re-link each other's entries on every launch; give a variant its own `dataDir` to run them side by side.
+With `sharedDataDir` (default unset) every launch also trusts the config dir itself and links its `sessions` and `projects` to the ones in `sharedDataDir`, so both share one session registry (`jw msg` reads it) and one transcript store. A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
+
+`dataDir` and `sharedDataDir` start with `$HOME/` or `/` (checked at build time). With an absolute `dataDir` set `knowledgeFile` too, which must be under `$HOME/`, and give jw the same directory (`jw.override {claudeConfigDir = ...;}`). Variants (e.g. different `extend` results) sharing one `dataDir` re-link each other's entries on every launch; give a variant its own `dataDir` to run them side by side.
 
 ## Coordinators and workers
 
@@ -107,33 +109,6 @@ Managed entries are symlinks refreshed on every launch; stale ones from older bu
 
 - Coordinator (a session without `--agent`): `claude --permission-mode dontAsk --setting-sources user`, without direnv. Only the allow list in `permissions.nix` runs and anything else is denied without a prompt (Claude Code also denies loops, redirects and shell variables other than `$HOME`, so a SessionStart hook prints the session name for it to use literally). Edit/Write reach only the clone, `/tmp`, the knowledge file and its topic files. `--setting-sources user` leaves out the project's hooks, `.claude/agents`, `.claude/skills`, `.mcp.json` and `CLAUDE.md`, so `CLAUDE.md` tells it to read the repo's root `AGENTS.md` first. It runs no builds or tests: it uses the subagents `explorer`, `architect`, `critic` and `reviewer`, and `Agent(coder|tester|verifier)` is denied.
 - Worker (`--agent coder|tester|verifier`): `claude --agent NAME --permission-mode bypassPermissions`, wrapped by the sandbox launcher (`agent-sandbox`, a container) when jw is built with one, else by `direnv exec .`. The agent's tools, prompt and hooks apply to the main thread (the write and Bash guards fire in bypass mode too) and the deny rules of `permissions.nix` still apply. A coordinator starts it in its own clone with `jw agent --agent NAME -r <change> -- <brief>` and takes the result with `jw session take`.
-
-## First mate
-
-The first mate is the one supervisor session, with one conversation:
-
-| Command | Does |
-|---------|------|
-| `mate` | attach; when it is not running, resume its conversation or start the first one |
-| `mate -d` | the same in the background, without attaching |
-| `/exit`, then `mate` | restart with the current config and binary |
-| `/clear` | start a new conversation |
-
-Its shpool session and jw record are named `mate`; the record's `claude_session` is the conversation to resume. It runs `bin/claude-mate --setting-sources user` in `<mateDataDir>`, so its `CLAUDE.md` is not loaded again as project memory. `claude-mate` always uses `CLAUDE_CONFIG_DIR=<mateDataDir>` (default `$HOME/.local/share/mate`, ignoring the environment) and is built from the same inputs, so `extend` reaches it too.
-
-```
-~/.local/share/mate/
-  CLAUDE.md          -> /nix/store/...-claude-mate-config/CLAUDE.md (from pkgs/claude/mate/, standalone)
-  settings.json      -> /nix/store/...-claude-mate-config/settings.json
-  skills/afk         -> /nix/store/...-claude-mate-config/skills/afk
-  skills/bearings    -> /nix/store/...-claude-mate-config/skills/bearings
-  sessions           -> <dataDir>/sessions
-  projects           -> <dataDir>/projects
-```
-
-- The settings are the coordinator's without `enabledPlugins` and `permissions`, plus `mate/settings.nix`: an allow list in `dontAsk` mode (bypass disabled; `mate` starts it without `--permission-mode`), so anything not listed is denied without a prompt: `jw`, `tm`, `dashboard list` and `dashboard ask` (the one standing questions page, `--remove` and `--list` included), `curl -s` of the dashboard snapshot (for `/bearings`), read-only `khal list` and `khal at` (the calendar), `systemctl --user` list-timers/status/is-active, read-only glab/gh/forge status and plain reads, and Edit/Write only to `knowledgeFile`, its topic files and under `mateStateDir` (default `$HOME/.local/state/mate`: notes and the `/afk` file). Claude Code also denies loops, redirects to files and shell variables other than `$HOME` there, so the SessionStart hook from `settings.nix` prints the session name for the mate to use literally. It has no agents and only the skills in `mate/skills/`.
-- `sessions` and `projects` are links into the coordinator's `dataDir`, so both roles share one session registry (`jw msg` reads it) and one transcript store. A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
-- The login is not linked: the mate has its own claude.ai login in `<mateDataDir>/.credentials.json` (claude replaces that file on every token refresh, so sharing it would log the coordinators out), and Remote Control refuses a `setup-token` login. Log in once with `claude-mate auth login`, or `/login` in the mate. Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=<mateDataDir> claude`): it swaps the mate's settings, agents and skills for the coordinators', and `claude-mate` won't swap them back.
 
 ## Headless runs
 
@@ -167,7 +142,9 @@ final: prev: {
 }
 ```
 
-`extend` accepts `instructions`, `agents`, `skills`, `settings`, `extraPackages`, `dataDir`, `mateDataDir`, `mateStateDir`, `sessionsDir`, `knowledgeFile` and `headlessTokenFile` (other names fail with an error). It deep-merges `settings`, `agents` and `skills` (attrsets recurse, lists such as `permissions.allow` are concatenated and deduplicated), concatenates `extraPackages`, and replaces `instructions` / `dataDir` / `mateDataDir` / `mateStateDir` / `sessionsDir` / `knowledgeFile` / `headlessTokenFile`. A `null` agent/skill removes it: `claude.extend { skills.atomic-commits = null; }`. The result carries `extend` again, so layers chain, and still supports `.override { ... }`, which replaces `instructions` / `agents` / `skills` / `settings` wholesale instead.
+`extend` accepts `instructions`, `agents`, `skills`, `settings`, `extraPackages`, `dataDir`, `sharedDataDir`, `sessionsDir`, `knowledgeFile` and `headlessTokenFile` (other names fail with an error). It deep-merges `settings`, `agents` and `skills` (attrsets recurse, lists such as `permissions.allow` are concatenated and deduplicated), concatenates `extraPackages`, and replaces `instructions` / `dataDir` / `sharedDataDir` / `sessionsDir` / `knowledgeFile` / `headlessTokenFile`. A `null` agent/skill removes it: `claude.extend { skills.atomic-commits = null; }`. The result carries `extend` again, so layers chain, and still supports `.override { ... }`, which replaces `instructions` / `agents` / `skills` / `settings` wholesale instead.
+
+The result also exposes the resolved `settings`, `dataDir` and `knowledgeFile`, plus `config`, `headlessTokenFile` and `version`.
 
 ## Local/private extensions
 

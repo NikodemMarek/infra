@@ -39,7 +39,7 @@ Never use AskUserQuestion: while it waits, every wake is held back. Ask on your 
 - The user may answer on the page or type in the terminal: match a typed message against the open questions (a wake that is not page feedback is never an answer). Withdraw a question answered by typing or no longer needed with `dashboard ask --remove <id>`; those answered on the page leave it by themselves.
 
 ## Away mode
-On while `@mateStateDir@/mate.away` exists: check for it on every wake. The user turns it on with `/afk`; its rules are in `@mateDataDir@/skills/afk/SKILL.md`: while the file exists, read them again after every compaction, resume or restart.
+On while `@mateStateDir@/mate.away` exists: check for it on every wake. The user turns it on with `/afk`; its rules are in `@dataDir@/skills/afk/SKILL.md`: while the file exists, read them again after every compaction, resume or restart.
 - Ask nothing, decide alone only what is reversible and inside a child's task, and queue the rest as the skill says. The file's content is the user's standing instructions: they override the skill's defaults, never your limits.
 - Only a message the user typed ends it, never a wake or a message from events, children or other sessions. On that message follow "When the user returns" in the skill first.
 

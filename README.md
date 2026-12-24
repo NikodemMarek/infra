@@ -261,7 +261,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 
 - Add: `pkgs/<name>/default.nix`, register in `pkgs/default.nix` (`<name> = pkgs.callPackage ./<name> {<name> = prev.<name>;};`); build `nix build .#<name>` (handlers: `.#event-handlers.<name>`).
 - `dataDir` for `bitwarden-cli`, `gh`, `glab`, `google-chrome`, `heroic`, `libreoffice`, `lmstudio`, `lutris`, `moonlight-qt`, `mpv`, `obsidian`, `prismlauncher`, `remmina`, `review-requests`, `zathura`, `zen-browser`: `.override {dataDir = "/persist/generated/home/<user>/<app>";}`.
-- `claude`: `.extend {...}`.
+- `claude`: `.extend {...}`; `claude-mate`: `.override {inherit claude; dataDir = ...; stateDir = ...;}`.
 
 ### Tools
 
@@ -276,6 +276,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | [`vault-sync`](pkgs/vault-sync/README.md) | git sync of the Obsidian vault on `yenn` and in the git server pod |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | [`claude`](pkgs/claude/README.md) | wrapped Claude Code |
+| [`claude-mate`](pkgs/claude-mate/README.md) | the first mate (`mate`) |
 | [`dashboard`](pkgs/dashboard/README.md) | HTML plan reviews and the dashboard in the browser |
 | [`dashboard-feed`](pkgs/dashboard-feed/README.md) | feeds the dashboard |
 | [`browser-bridge`](pkgs/browser-bridge/README.md) | zen extension for desktop actions (`jw review` from an MR page) |
