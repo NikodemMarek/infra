@@ -1,4 +1,9 @@
 {
+  lib,
+  stateDir,
+}: let
+  stateRule = lib.optionalString (lib.hasPrefix "/" stateDir) "/" + stateDir;
+in {
   disableBypassPermissionsMode = "disable";
 
   hooks.SessionStart = [
@@ -21,7 +26,7 @@
       "@sessionsDir@"
       "@knowledgeDir@"
       "~/.local/state"
-      "@mateStateDir@"
+      stateDir
     ];
 
     allow = [
@@ -32,8 +37,8 @@
       "Write(@knowledgeFile@)"
       "Edit(@knowledgeDir@/topics/**)"
       "Write(@knowledgeDir@/topics/**)"
-      "Edit(@mateStateRule@/**)"
-      "Write(@mateStateRule@/**)"
+      "Edit(${stateRule}/**)"
+      "Write(${stateRule}/**)"
 
       "Bash(jw:*)"
       "Bash(tm:*)"
@@ -85,7 +90,7 @@
       "Bash(printf:*)"
       "Bash(date:*)"
       "Bash(test:*)"
-      "Bash(rm @mateStateDir@/*.away)"
+      "Bash(rm ${stateDir}/*.away)"
     ];
 
     deny = [

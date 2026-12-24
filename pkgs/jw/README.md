@@ -34,7 +34,7 @@ Resuming continues a Claude transcript in its clone, picking among the records t
 
 `jw review URL` makes a clone `r-<repo>-<number>` of the repo of a merge request, with its head checked out, for you to look at. A rerun reuses it.
 
-The first mate is the separate command `mate` (`pkgs/claude`), which keeps a jw record named `mate` of kind `mate` as its address. That kind is exempt from the idle kill, reaping and record pruning until `jw done`.
+The first mate is the separate command `mate` (`pkgs/claude-mate`), which keeps a jw record named `mate` of kind `mate` as its address. That kind is exempt from the idle kill, reaping and record pruning until `jw done`.
 
 ## Interactive and headless sessions
 

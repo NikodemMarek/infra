@@ -13,9 +13,7 @@
   claudeData = "${generated}/.local/share/claude";
   claude = pkgs.claude.extend {
     dataDir = claudeData;
-    mateDataDir = "${generated}/.local/share/mate";
     sessionsDir = sessions;
-    mateStateDir = "${generated}/mate-state";
     knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
     headlessTokenFile = config.secrets.claude_code_oauth_token.path;
     settings.env.TM_FILE = agentTasks;
@@ -55,6 +53,11 @@ in {
       wake-geralt
 
       claude
+      (pkgs.claude-mate.override {
+        inherit claude;
+        dataDir = "${generated}/.local/share/mate";
+        stateDir = "${generated}/mate-state";
+      })
       pkgs.agent-task
       pkgs.stay-awake
       pkgs.tm
