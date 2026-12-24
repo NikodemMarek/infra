@@ -10,7 +10,10 @@
   bitwarden = "${generated}/bitwarden";
   gh = pkgs.gh.override {dataDir = "${generated}/gh";};
   glab = pkgs.glab.override {dataDir = "${generated}/glab";};
+  claudeData = "${generated}/.local/share/claude";
   claude = pkgs.claude.extend {
+    dataDir = claudeData;
+    mateDataDir = "${generated}/.local/share/mate";
     sessionsDir = sessions;
     mateStateDir = "${generated}/mate-state";
     knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
@@ -25,6 +28,7 @@
   };
   jw = pkgs.jw.override {
     sessionsRoot = sessions;
+    claudeConfigDir = claudeData;
     inherit sandbox;
   };
   agentTasks = "/home/nikodem/omniverse/agents/tasks.md";

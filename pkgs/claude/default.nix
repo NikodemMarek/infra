@@ -92,10 +92,12 @@
       headlessTokenFile,
       claude-hooks,
     }: let
-      prettyDataDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" dataDir) "claude: dataDir must start with $HOME/ (got ${dataDir})";
-        "~" + lib.removePrefix "$HOME" dataDir;
-      prettyMateDataDir = assert lib.assertMsg (lib.hasPrefix "$HOME/" mateDataDir) "claude: mateDataDir must start with $HOME/ (got ${mateDataDir})";
-        "~" + lib.removePrefix "$HOME" mateDataDir;
+      prettyHomeOrAbsolute = name: dir:
+        if lib.hasPrefix "$HOME/" dir
+        then "~" + lib.removePrefix "$HOME" dir
+        else assert lib.assertMsg (lib.hasPrefix "/" dir) "claude: ${name} must start with $HOME/ or / (got ${dir})"; dir;
+      prettyDataDir = prettyHomeOrAbsolute "dataDir" dataDir;
+      prettyMateDataDir = prettyHomeOrAbsolute "mateDataDir" mateDataDir;
       resolvedKnowledgeFile =
         if knowledgeFile == null
         then "${dataDir}/knowledge.md"
@@ -104,10 +106,6 @@
         if lib.hasPrefix "$HOME/" resolvedKnowledgeFile
         then "~" + lib.removePrefix "$HOME" resolvedKnowledgeFile
         else throw "claude: knowledgeFile must start with $HOME/ (got ${resolvedKnowledgeFile})";
-      prettyHomeOrAbsolute = name: dir:
-        if lib.hasPrefix "$HOME/" dir
-        then "~" + lib.removePrefix "$HOME" dir
-        else assert lib.assertMsg (lib.hasPrefix "/" dir) "claude: ${name} must start with $HOME/ or / (got ${dir})"; dir;
       prettySessionsDir = prettyHomeOrAbsolute "sessionsDir" sessionsDir;
       prettyMateStateDir = prettyHomeOrAbsolute "mateStateDir" mateStateDir;
       mateStateRule = lib.optionalString (lib.hasPrefix "/" prettyMateStateDir) "/" + prettyMateStateDir;
