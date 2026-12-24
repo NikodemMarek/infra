@@ -9,6 +9,7 @@ jw starts, tracks and retires Claude sessions, each in its own jj clone. The cod
 - The repo registry, `$XDG_STATE_HOME/jw/repos.json`: a map from a short repo name to a clone URL. The first URL you give `jw agent` registers its last path segment as the name, so briefs and handlers can use names. A URL whose name is already taken by another repo is still cloned under that name, but not registered (the name keeps pointing to the first repo).
 - The session record: one entry per session, keyed by its name. The name is the identity: the session's environment, the record, the clone (`<root>/<name>`) and (for interactive sessions) the shpool session all carry it.
 - Starting Claude (interactive in shpool, or as a headless worker), messaging it, and ending it.
+- Finding running Claude sessions and transcripts in Claude's config directory (`claudeConfigDir` of the package, which must match claude's `dataDir`; when unset, `CLAUDE_CONFIG_DIR` from the environment, else `~/.local/share/claude`).
 - Claude Code hooks that keep the record's status current, and worker sessions (coder, tester, verifier) whose work comes back through `jw session take`.
 
 jw does not own the event bus, the handlers that route events, or forge access (`forge`, `jj upload`); it publishes to the bus and calls those tools. It does not read or write your own checkouts, except that `jw agent -r` run inside one reads that revision from it.

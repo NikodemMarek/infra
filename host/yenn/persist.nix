@@ -14,8 +14,6 @@
       directories = [
         ".lmstudio"
 
-        ".local/share/claude"
-        ".local/share/mate"
         ".local/share/containers"
         ".local/share/fish"
         ".local/share/Steam"
