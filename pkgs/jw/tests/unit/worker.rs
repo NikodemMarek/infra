@@ -256,6 +256,7 @@ fn read_head_file_rejects_a_directory() {
 
 #[test]
 fn sandbox_dirs_are_under_the_state_home() {
+    std::env::remove_var("JW_STATE_DIR");
     std::env::set_var("XDG_STATE_HOME", "/st");
     assert_eq!(sandbox_dirs(), PathBuf::from("/st/jw/workers"));
     assert_eq!(sandbox_dir("s-1"), PathBuf::from("/st/jw/workers/s-1"));

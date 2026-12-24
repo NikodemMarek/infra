@@ -29,6 +29,7 @@
   jw = pkgs.jw.override {
     sessionsRoot = sessions;
     claudeConfigDir = claudeData;
+    stateDir = "/persist/data/home/nikodem/jw";
     inherit sandbox;
   };
   agentTasks = "/home/nikodem/omniverse/agents/tasks.md";

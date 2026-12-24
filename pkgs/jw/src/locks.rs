@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::repos::state_dir;
 
-pub(crate) const TAKE_LOCKS: &str = "jw/take-locks";
-pub(crate) const TURN_LOCKS: &str = "jw/turn-locks";
+pub(crate) const TAKE_LOCKS: &str = "take-locks";
+pub(crate) const TURN_LOCKS: &str = "turn-locks";
 
 fn lock_path(locks: &str, name: &str) -> PathBuf {
     state_dir().join(locks).join(name)

@@ -1,7 +1,8 @@
 function __jw_repos
-    set -l state (set -q XDG_STATE_HOME; and echo $XDG_STATE_HOME; or echo ~/.local/state)
-    test -f $state/jw/repos.json; or return
-    string match -rg '^\s*"([^"]+)":' <$state/jw/repos.json
+    set -l state @stateDir@
+    set -q state[1]; or set state (set -q XDG_STATE_HOME; and echo $XDG_STATE_HOME; or echo ~/.local/state)/jw
+    test -f $state/repos.json; or return
+    string match -rg '^\s*"([^"]+)":' <$state/repos.json
 end
 
 function __jw_sessions
