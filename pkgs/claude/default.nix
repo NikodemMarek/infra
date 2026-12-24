@@ -24,6 +24,7 @@
   extraPackages ? [],
   dataDir ? "$HOME/.local/share/claude",
   mateDataDir ? "$HOME/.local/share/mate",
+  mateStateDir ? "$HOME/.local/state/mate",
   sessionsDir ? "$HOME/sessions",
   knowledgeFile ? null,
   headlessTokenFile ? "$HOME/.local/share/claude/headless-token",
@@ -66,6 +67,7 @@
     "extraPackages"
     "dataDir"
     "mateDataDir"
+    "mateStateDir"
     "sessionsDir"
     "knowledgeFile"
     "headlessTokenFile"
@@ -80,6 +82,7 @@
       extraPackages,
       dataDir,
       mateDataDir,
+      mateStateDir,
       sessionsDir,
       knowledgeFile,
       headlessTokenFile,
@@ -97,10 +100,13 @@
         if lib.hasPrefix "$HOME/" resolvedKnowledgeFile
         then "~" + lib.removePrefix "$HOME" resolvedKnowledgeFile
         else throw "claude: knowledgeFile must start with $HOME/ (got ${resolvedKnowledgeFile})";
-      prettySessionsDir =
-        if lib.hasPrefix "$HOME/" sessionsDir
-        then "~" + lib.removePrefix "$HOME" sessionsDir
-        else assert lib.assertMsg (lib.hasPrefix "/" sessionsDir) "claude: sessionsDir must start with $HOME/ or / (got ${sessionsDir})"; sessionsDir;
+      prettyHomeOrAbsolute = name: dir:
+        if lib.hasPrefix "$HOME/" dir
+        then "~" + lib.removePrefix "$HOME" dir
+        else assert lib.assertMsg (lib.hasPrefix "/" dir) "claude: ${name} must start with $HOME/ or / (got ${dir})"; dir;
+      prettySessionsDir = prettyHomeOrAbsolute "sessionsDir" sessionsDir;
+      prettyMateStateDir = prettyHomeOrAbsolute "mateStateDir" mateStateDir;
+      mateStateRule = lib.optionalString (lib.hasPrefix "/" prettyMateStateDir) "/" + prettyMateStateDir;
       runtimeSessionsDir = "\${JW_SESSIONS_ROOT:-${sessionsDir}}";
 
       settingsFile = writeText "claude-settings.json" (builtins.toJSON settings);
@@ -109,6 +115,8 @@
         find "$out" -type f \( -name '*.md' -o -name 'settings.json' \) -exec sed -i \
           -e ${lib.escapeShellArg "s|@dataDir@|${prettyDataDir}|g"} \
           -e ${lib.escapeShellArg "s|@mateDataDir@|${prettyMateDataDir}|g"} \
+          -e ${lib.escapeShellArg "s|@mateStateDir@|${prettyMateStateDir}|g"} \
+          -e ${lib.escapeShellArg "s|@mateStateRule@|${mateStateRule}|g"} \
           -e ${lib.escapeShellArg "s|@knowledgeDir@|${builtins.dirOf prettyKnowledgeFile}|g"} \
           -e ${lib.escapeShellArg "s|@sessionsDir@|${prettySessionsDir}|g"} \
           -e ${lib.escapeShellArg "s|@knowledgeFile@|${prettyKnowledgeFile}|g"} \
@@ -373,6 +381,7 @@
                 instructions = cfg.instructions or instructions;
                 dataDir = cfg.dataDir or dataDir;
                 mateDataDir = cfg.mateDataDir or mateDataDir;
+                mateStateDir = cfg.mateStateDir or mateStateDir;
                 sessionsDir = cfg.sessionsDir or sessionsDir;
                 knowledgeFile = cfg.knowledgeFile or knowledgeFile;
                 headlessTokenFile = cfg.headlessTokenFile or headlessTokenFile;
@@ -409,5 +418,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir mateDataDir sessionsDir knowledgeFile headlessTokenFile claude-hooks;
+    inherit extraPackages dataDir mateDataDir mateStateDir sessionsDir knowledgeFile headlessTokenFile claude-hooks;
   }

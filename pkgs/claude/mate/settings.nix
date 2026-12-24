@@ -8,6 +8,7 @@
       "@sessionsDir@"
       "@knowledgeDir@"
       "~/.local/state"
+      "@mateStateDir@"
     ];
 
     allow = [
@@ -18,8 +19,8 @@
       "Write(@knowledgeFile@)"
       "Edit(@knowledgeDir@/topics/**)"
       "Write(@knowledgeDir@/topics/**)"
-      "Edit(~/.local/state/mate/**)"
-      "Write(~/.local/state/mate/**)"
+      "Edit(@mateStateRule@/**)"
+      "Write(@mateStateRule@/**)"
 
       "Bash(jw:*)"
       "Bash(tm:*)"
@@ -71,7 +72,7 @@
       "Bash(printf:*)"
       "Bash(date:*)"
       "Bash(test:*)"
-      "Bash(rm ~/.local/state/mate/*.away)"
+      "Bash(rm @mateStateDir@/*.away)"
     ];
 
     deny = [
