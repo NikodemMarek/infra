@@ -43,7 +43,7 @@ pub(crate) fn sandbox_launcher() -> Option<String> {
 }
 
 pub(crate) fn sandbox_dirs() -> PathBuf {
-    state_dir().join("jw/workers")
+    state_dir().join("workers")
 }
 
 pub(crate) fn sandbox_dir(name: &str) -> PathBuf {

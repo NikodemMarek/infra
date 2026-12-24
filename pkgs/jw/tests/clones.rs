@@ -279,6 +279,35 @@ fn c5_agent_registers_a_new_url() {
 }
 
 #[test]
+fn c5c_the_package_state_dir_wins_over_the_state_home() {
+    let e = Env::new();
+    let url = forge(&e);
+    let root = sessions(&e);
+    let new_url = "https://example.com/g/newrepo.git";
+    fs::write(
+        e.home.join(".gitconfig"),
+        format!("[url \"{url}\"]\n\tinsteadOf = {new_url}\n"),
+    )
+    .unwrap();
+    let state = e.dir.join("package-state");
+
+    e.jw_env(
+        &e.dir,
+        &[
+            ("JW_SESSIONS_ROOT", root.to_str().unwrap()),
+            ("JW_STATE_DIR", state.to_str().unwrap()),
+        ],
+        &["agent", "-d", new_url, "--", "hello"],
+    )
+    .ok();
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(state.join("repos.json")).unwrap()).unwrap();
+    assert_eq!(saved["newrepo"], new_url);
+    let default_registry = fs::read_to_string(e.state.join("jw/repos.json")).unwrap();
+    assert!(!default_registry.contains("newrepo"));
+}
+
+#[test]
 fn c5b_a_sandboxed_coordinator_registers_a_new_url() {
     let e = Env::new();
     let url = forge(&e);

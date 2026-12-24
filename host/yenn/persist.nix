@@ -7,7 +7,6 @@
           directory = ".secrets";
           mode = "0700";
         }
-        ".local/state/jw"
       ];
     };
     generated = {

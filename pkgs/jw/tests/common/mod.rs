@@ -98,6 +98,7 @@ impl Env {
             .env("PATH", path)
             .env("HOME", &self.home)
             .env("JW_SESSIONS_ROOT", &self.sessions)
+            .env_remove("JW_STATE_DIR")
             .env("XDG_STATE_HOME", &self.state)
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_CONFIG_HOME", self.dir.join("config"))
