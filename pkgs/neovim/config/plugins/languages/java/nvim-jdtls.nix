@@ -4,7 +4,7 @@
   ...
 }: let
   javaDebugPlugin = "${pkgs.vscode-extensions.vscjava.vscode-java-debug}/share/vscode/extensions/vscjava.vscode-java-debug/server/com.microsoft.java.debug.plugin-0.53.2.jar";
-  jdtlsDataPath = ''os.getenv("HOME") .. "/.cache/jdtls/workspace/" .. vim.fn.fnamemodify(vim.fs.root(0, { "pom.xml", ".git", ".gradle", "gradlew" }), ":p:h:t")'';
+  jdtlsDataPath = ''(os.getenv("XDG_CACHE_HOME") or os.getenv("HOME") .. "/.cache") .. "/jdtls/workspace/" .. vim.fn.fnamemodify(vim.fs.root(0, { "pom.xml", ".git", ".gradle", "gradlew" }), ":p:h:t")'';
 in {
   plugins = {
     jdtls = {
