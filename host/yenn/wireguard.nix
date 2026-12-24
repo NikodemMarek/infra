@@ -46,7 +46,7 @@
       address = ["10.13.13.130/32"];
       networkConfig = {
         DNS = ["10.43.0.53"];
-        Domains = ["~."];
+        Domains = ["~." "~cluster.local"];
         DNSDefaultRoute = true;
       };
       routes = [
