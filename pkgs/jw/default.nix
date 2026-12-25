@@ -39,7 +39,11 @@ in
       wrapProgram $out/bin/jw \
         --set JW_SESSIONS_ROOT '${sessionsRoot}' \
         --set JW_CLAUDE_FILES ${claude.files} \
-        --suffix PATH : ${lib.makeBinPath [fzf shpool direnv coreutils forge event-bus dashboard]}:$out/bin${lib.optionalString (claudeConfigDir != null) " --set CLAUDE_CONFIG_DIR ${claudeConfigDir}"}${lib.optionalString (stateDir != null) " --set JW_STATE_DIR ${stateDir}"}${lib.optionalString (sandbox != null) " --set JW_SANDBOX ${lib.getExe sandbox}"}${lib.optionalString (repoConfig != {}) " --set JW_REPO_CONFIG ${writeText "repo-config.json" (builtins.toJSON repoConfig)}"}
+        --suffix PATH : ${lib.makeBinPath [fzf shpool direnv coreutils forge event-bus dashboard]}:$out/bin ${
+        if claudeConfigDir == null
+        then "--unset CLAUDE_CONFIG_DIR"
+        else "--set CLAUDE_CONFIG_DIR ${claudeConfigDir}"
+      }${lib.optionalString (stateDir != null) " --set JW_STATE_DIR ${stateDir}"}${lib.optionalString (sandbox != null) " --set JW_SANDBOX ${lib.getExe sandbox}"}${lib.optionalString (repoConfig != {}) " --set JW_REPO_CONFIG ${writeText "repo-config.json" (builtins.toJSON repoConfig)}"}
       install -Dm644 ${./jw.fish} $out/share/fish/vendor_functions.d/jw.fish
       install -Dm644 ${./completions.fish} $out/share/fish/vendor_completions.d/jw.fish
       substituteInPlace $out/share/fish/vendor_completions.d/jw.fish \

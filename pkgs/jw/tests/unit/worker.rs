@@ -130,7 +130,7 @@ fn sandboxed_worker_argv_is_prefixed_by_the_launcher() {
     use crate::agent::Role;
     assert_eq!(
         sandboxed_argv(&Role::Worker("coder"), true, false),
-        "/x/agent-sandbox --session s-1 --dir /st/jw/workers/s-1 -- claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --agent coder --permission-mode bypassPermissions"
+        "/x/agent-sandbox --session s-1 --dir /st/jw/workers/s-1 -- claude-worker -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --agent coder --permission-mode bypassPermissions"
     );
 }
 
@@ -139,7 +139,9 @@ fn sandboxed_worker_argv_with_ask_permissions() {
     use crate::agent::Role;
     let got = sandboxed_argv(&Role::Worker("coder"), true, true);
     assert!(
-        got.starts_with("/x/agent-sandbox --session s-1 --dir /st/jw/workers/s-1 -- claude "),
+        got.starts_with(
+            "/x/agent-sandbox --session s-1 --dir /st/jw/workers/s-1 -- claude-worker "
+        ),
         "{got}"
     );
     assert!(
@@ -169,7 +171,9 @@ fn sandboxed_headless_coordinator_argv_has_no_scope() {
     for ask in [false, true] {
         let got = sandboxed_argv(&Role::Coordinator, true, ask);
         assert!(
-            got.starts_with(&format!("{LAUNCHER_PREFIX} --coordinator -- claude -p ")),
+            got.starts_with(&format!(
+                "{LAUNCHER_PREFIX} --coordinator -- claude-worker -p "
+            )),
             "{got}"
         );
         assert!(!got.contains("systemd-run"), "{got}");
@@ -189,7 +193,7 @@ fn unsandboxed_coordinator_argv_has_no_launcher_scope_or_coordinator_flag() {
     use crate::agent::Role;
     for headless in [false, true] {
         let got = argv(&Role::Coordinator, headless, false);
-        assert!(got.starts_with("claude "), "{got}");
+        assert!(got.starts_with("claude-worker "), "{got}");
         assert!(!got.contains("--coordinator"), "{got}");
     }
 }
@@ -197,7 +201,9 @@ fn unsandboxed_coordinator_argv_has_no_launcher_scope_or_coordinator_flag() {
 #[test]
 fn unsandboxed_worker_argv_still_uses_direnv() {
     use crate::agent::Role;
-    assert!(argv(&Role::Worker("coder"), true, false).starts_with("direnv exec . claude -p "));
+    assert!(
+        argv(&Role::Worker("coder"), true, false).starts_with("direnv exec . claude-worker -p ")
+    );
 }
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -268,11 +274,11 @@ fn launch_argv_model_is_appended_for_every_role() {
     let model = Some("sonnet");
     assert_eq!(
         crate::agent::launch_argv(&Role::Coordinator, false, false, None, model, None).join(" "),
-        "claude --permission-mode dontAsk --setting-sources user --model sonnet"
+        "claude-worker --permission-mode dontAsk --setting-sources user --model sonnet"
     );
     assert_eq!(
         crate::agent::launch_argv(&Role::Worker("coder"), true, false, None, model, None).join(" "),
-        "direnv exec . claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --agent coder --permission-mode bypassPermissions --model sonnet"
+        "direnv exec . claude-worker -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --agent coder --permission-mode bypassPermissions --model sonnet"
     );
 }
 
@@ -285,14 +291,14 @@ fn launch_argv_without_model_has_no_model_flag() {
 #[test]
 fn launch_argv_per_role() {
     use crate::agent::Role;
-    let prefix = "direnv exec . claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion";
+    let prefix = "direnv exec . claude-worker -p --output-format stream-json --verbose --disallowedTools AskUserQuestion";
     assert_eq!(
         argv(&Role::Coordinator, false, true),
-        "claude --permission-mode dontAsk --setting-sources user"
+        "claude-worker --permission-mode dontAsk --setting-sources user"
     );
     assert_eq!(
         argv(&Role::Coordinator, true, false),
-        "claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --permission-mode dontAsk --setting-sources user"
+        "claude-worker -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --permission-mode dontAsk --setting-sources user"
     );
     assert_eq!(
         argv(&Role::Worker("coder"), true, false),
@@ -304,7 +310,7 @@ fn launch_argv_per_role() {
     );
     assert_eq!(
         argv(&Role::Worker("tester"), false, true),
-        "direnv exec . claude --agent tester"
+        "direnv exec . claude-worker --agent tester"
     );
 }
 

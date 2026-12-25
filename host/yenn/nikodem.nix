@@ -18,8 +18,12 @@
     tokenFile = config.secrets.claude_code_oauth_token.path;
     settings.env.TM_FILE = agentTasks;
   };
-  sandbox = pkgs.agent-sandbox.override {
+  claude-worker = pkgs.claude-worker.override {
     inherit claude;
+    dataDir = "${generated}/.local/share/claude-worker";
+  };
+  sandbox = pkgs.agent-sandbox.override {
+    inherit claude-worker;
     podman = config.virtualisation.podman.package;
     secrets.CLAUDE_CODE_OAUTH_TOKEN = config.secrets.claude_code_oauth_token.path;
     coordinatorSecrets.GH_TOKEN = config.secrets.github_coordinator_token.path;
@@ -60,6 +64,7 @@ in {
       wake-geralt
 
       claude
+      claude-worker
       (pkgs.claude-mate.override {
         inherit claude jw;
         dataDir = "${generated}/.local/share/mate";

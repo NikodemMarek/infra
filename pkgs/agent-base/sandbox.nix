@@ -5,12 +5,12 @@
   agent-egress-hook,
   agent-relay,
   podman,
-  claude,
+  claude-worker,
   coreutils,
   secrets ? {},
   coordinatorSecrets ? {},
 }: let
-  image = agent-base-image.override {inherit claude;};
+  image = agent-base-image.override {inherit claude-worker;};
   sortedNames = set: lib.sort lib.lessThan (lib.attrNames set);
   validSecrets = set:
     lib.all (
@@ -123,7 +123,7 @@ in
         fi
 
         ws=$PWD
-        knowledge="${claude.knowledgeFile}"
+        knowledge="${claude-worker.knowledgeFile}"
 
         load_image
         mkdir -p "$dir/claude" "$dir/run"

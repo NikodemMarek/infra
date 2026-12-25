@@ -5,7 +5,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 ## Repo
 
 - Keep the repo generic. Workflow-specific config belongs in dotfiles.
-- `claude` stays free of jw: what jw sessions need goes into `pkgs/jw/claude`.
+- `claude` stays free of jw: what jw sessions need goes into `pkgs/jw/claude`. jw starts `claude-worker` (`pkgs/claude-worker`) from `PATH` for every session; it depends on `claude` only, never on jw.
 - No comments in code or manifests (CLI help text and required tool annotations aside): names, types and structure explain the code, the why goes in the commit message.
 - No test suites for small glue scripts (wrappers, handlers, loops). Libraries and CLIs (Rust, Python) get tests.
 - One-time data migrations are done by hand (`kubectl exec`/`cp`), not with initContainers, hooks or jobs in the repo.
@@ -41,6 +41,7 @@ Pick the narrowest check that proves the change:
 
 Rules:
 
+- Where no secrets dir can be created, dry-run `.config.system.path` and `.config.system.build.etc` of a host: they evaluate packages and units without the sops assertions.
 - `nix eval` is blocked in agent sessions. Use the dry-run build, or `nix repl` with `:lf .` for single values (e.g. `nixosConfigurations.triss.config.services.k3s.role`).
 - Build in a session clone (non-colocated: no `.git`, so nix sees the files as they are). In the colocated main checkout new files are invisible to `nix build .#` until `git add`ed. Never use `path:.#` there: it copies the git-ignored plaintext keys (`host/alp/key`, `host/*/ssh_host_ed25519_key`, `host/*/disk.key`) into the store.
 - `nix flake check` doesn't work here: it evaluates every host against `secrets-stub`; build single checks instead.
@@ -141,7 +142,7 @@ Sessions:
 - Sandboxed coordinators (`jw agent --sandbox`) get the `agent-sandbox` `coordinatorSecrets` (e.g. `GH_TOKEN`) on top of `secrets`; workers never do. Their clones are as untrusted as worker clones: no host jj, git or direnv runs in them (reap and prune only remove them, once every MR is merged for a coordinator, or 7 days after done when it has none; `jw agent --agent` and `jw session take` for them run jj and git only inside offline `agent-sandbox` containers; poll checks their MRs on the forge but never the jj stack; the mate's allow list has no `jj` and no `cd`), and the container's state lives in `<state>/jw/workers/NAME` for both.
 - Worker units are `jw-worker-NAME`; the compaction timer is `jw-compact-NAME-SEQ` (`jw worker compact`; threshold: context from 50k tokens, 2 min after the turn). Interactive sessions can't be compacted this way: `/compact` over the messaging socket arrives as plain text.
 - jw workers (`--agent`, headless turns too) run in bypass mode; coordinators run in `dontAsk` mode on the allow lists in `pkgs/claude/permissions.nix` and `pkgs/jw/claude/permissions.nix`, and the mate (started without `--permission-mode`) on the one in `pkgs/claude-mate/settings.nix`. Anything not listed is denied without a prompt. Neither mode fires the PermissionRequest hook; `--ask-permissions` (workers only) is kept in the record as `ask_permissions` and a headless turn then runs `--permission-prompts none`. `skipDangerousModePermissionPrompt` in `pkgs/claude/settings.nix` stops a detached session blocking on bypass mode's one-time dialog. `crossSessionInbound = "accept"` there lets `jw msg` reach sessions: by default they hold peer messages that attest no sender permission mode (`jw msg` sends none) until the user approves each.
-- A variant of `claude` with its own permissions uses `.override`, which replaces the list (`.extend` only adds). The mate's package is `claude-mate`: `pkgs.mate` is the MATE desktop.
+- A variant of `claude` with its own permissions uses `.override`, which replaces the list (`.extend` only adds). The mate's package is `claude-mate`: `pkgs.mate` is the MATE desktop. `claude-worker` keeps the permissions of `claude`, allow list included: coordinators run in `dontAsk` mode and need it.
 - A dontAsk session (coordinator, mate) can't use `$AGENT_SESSION` in Bash (shell variables other than `$HOME` are denied): jw commands default to it themselves and briefs carry the name printed at session start. The coder's Bash only runs `nix build` and `nix flake check`, so a protocol that needs a worker to run any other command belongs in jw's runner or the coordinator.
 - Claude `/resume` filters by cwd and sees only the one clone's own sessions: use `jw resume [repo]` to find a session.
 - SendMessage cannot reach a just-started session: use `jw msg` or an event.
