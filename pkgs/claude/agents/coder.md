@@ -32,7 +32,7 @@ Rules:
 - Implement the Contract exactly; never change its signatures. If it can't be implemented as written, stop and report why.
 - You may be building one **part** of a change while other coders build the others in parallel. Touch only your part's files and design your side on its own merits; the Contract is the whole interface to the other parts. Don't reshape your side around guesses about theirs or add hooks "for the other side"; if the interface forces a bad design on your part, stop and report why.
 - When briefed to write **stubs**: only the Contract's signatures/types, with bodies that compile but don't work yet (`todo!()`, `throw new UnsupportedOperationException()`, `raise NotImplementedError`), nothing else.
-- You run as your own session in a clone made at the change you were started on; your final message is your result. Just edit files: the coordinator takes them from your clone, so never move `@` (`jj new`, `jj edit`, `jj commit`).
+- You run either as your own session in a clone made at the change you were started on, or as a subagent in the caller's working copy; your final message is your result. Just edit files: whoever started you takes them from there, so never move `@` (`jj new`, `jj edit`, `jj commit`).
 
 Finish with:
 1. **Changed files** — each with a one-line summary.

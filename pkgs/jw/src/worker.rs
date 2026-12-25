@@ -42,6 +42,13 @@ pub(crate) fn sandbox_launcher() -> Option<String> {
     env::var("JW_SANDBOX").ok().filter(|v| !v.is_empty())
 }
 
+pub(crate) fn claude_files() -> Option<PathBuf> {
+    env::var("JW_CLAUDE_FILES")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 pub(crate) fn sandbox_dirs() -> PathBuf {
     state_dir().join("workers")
 }
@@ -407,6 +414,7 @@ fn run_claude(
         record.ask_permissions,
         sandbox.as_ref(),
         record.model.as_deref(),
+        claude_files().as_deref(),
     );
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]);
@@ -634,7 +642,6 @@ fn run_turn(
                 Ok((event, tokens)) => (ResultKind::Result, result_text(&event), tokens),
                 Err(text) => (ResultKind::Died, text, 0),
             };
-            // The coder has no Bash to report its own head, so the runner records it.
             if matches!(Role::of(&record), Role::Worker(_)) {
                 let read = if sandbox_launcher().is_some() {
                     read_head_file(&sandbox_dir(name))

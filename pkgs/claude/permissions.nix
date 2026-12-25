@@ -40,18 +40,6 @@
     "Bash(jj rebase:*)"
     "Bash(jj abandon:*)"
     "Bash(jj restore:*)"
-    "Bash(jj upload:*)"
-    "Bash(jj stack:*)"
-    "Bash(jw agent -d:*)"
-    "Bash(jw agent --agent:*)"
-    "Bash(jw msg:*)"
-    "Bash(jw session:*)"
-    "Bash(jw done:*)"
-    "Bash(dashboard publish:*)"
-    "Bash(dashboard list:*)"
-
-    "Read(//run/user/*/agent-task/**)"
-
     "Bash(glab mr list:*)"
     "Bash(glab mr view:*)"
     "Bash(glab mr diff:*)"
@@ -119,13 +107,6 @@
     "Bash(test:*)"
   ];
   deny = [
-    "Agent(coder)"
-    "Agent(tester)"
-    "Agent(verifier)"
-
-    "Bash(shpool attach:*)"
-    "Bash(shpool --no-daemonize attach:*)"
-
     "Bash(sudo:*)"
 
     "DesignSync"

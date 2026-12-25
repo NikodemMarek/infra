@@ -514,8 +514,17 @@ pub(crate) fn launch_argv(
     ask_permissions: bool,
     sandbox: Option<&Sandboxed>,
     model: Option<&str>,
+    claude_files: Option<&Path>,
 ) -> Vec<String> {
     let dir = sandbox.map_or_else(String::new, |s| s.dir.to_string_lossy().into_owned());
+    let file_flags: &[(&str, &str)] = match role {
+        Role::Coordinator => &[
+            ("--settings", "coordinator.json"),
+            ("--append-system-prompt-file", "coordinator.md"),
+            ("--plugin-dir", "plugin"),
+        ],
+        Role::Worker(_) => &[("--settings", "session.json")],
+    };
     let scope: &[&str] = if headless || sandbox.is_none() {
         &[]
     } else {
@@ -570,10 +579,19 @@ pub(crate) fn launch_argv(
             argv.extend(["--permission-mode", "dontAsk", "--setting-sources", "user"]);
         }
     }
+    let mut argv: Vec<String> = argv.into_iter().map(str::to_string).collect();
+    argv.extend(claude_files.into_iter().flat_map(|files| {
+        file_flags.iter().flat_map(move |(flag, name)| {
+            [
+                flag.to_string(),
+                files.join(name).to_string_lossy().into_owned(),
+            ]
+        })
+    }));
     if let Some(model) = model {
-        argv.extend(["--model", model]);
+        argv.extend(["--model", model].map(str::to_string));
     }
-    argv.into_iter().map(str::to_string).collect()
+    argv
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -663,7 +681,14 @@ fn launch(
         if let Err(e) = recorded {
             eprintln!("jw: {}", write_error(&e));
         }
-        let mut argv = launch_argv(&Role::Coordinator, false, false, sandbox.as_ref(), model);
+        let mut argv = launch_argv(
+            &Role::Coordinator,
+            false,
+            false,
+            sandbox.as_ref(),
+            model,
+            worker::claude_files().as_deref(),
+        );
         argv.extend(args.iter().map(|a| a.to_string()));
         let job = write_job(&rundir, &name, &dir, &argv)?;
         let started = Shpool.start(&name, &dir, &job);

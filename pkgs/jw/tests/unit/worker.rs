@@ -113,7 +113,7 @@ fn usage_event_ignores_unparseable_input() {
 }
 
 fn argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
-    crate::agent::launch_argv(role, headless, ask, None, None).join(" ")
+    crate::agent::launch_argv(role, headless, ask, None, None, None).join(" ")
 }
 
 fn sandboxed_argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
@@ -122,7 +122,7 @@ fn sandboxed_argv(role: &crate::agent::Role, headless: bool, ask: bool) -> Strin
         session: "s-1",
         dir: Path::new("/st/jw/workers/s-1"),
     };
-    crate::agent::launch_argv(role, headless, ask, Some(&sandbox), None).join(" ")
+    crate::agent::launch_argv(role, headless, ask, Some(&sandbox), None, None).join(" ")
 }
 
 #[test]
@@ -267,11 +267,11 @@ fn launch_argv_model_is_appended_for_every_role() {
     use crate::agent::Role;
     let model = Some("sonnet");
     assert_eq!(
-        crate::agent::launch_argv(&Role::Coordinator, false, false, None, model).join(" "),
+        crate::agent::launch_argv(&Role::Coordinator, false, false, None, model, None).join(" "),
         "claude --permission-mode dontAsk --setting-sources user --model sonnet"
     );
     assert_eq!(
-        crate::agent::launch_argv(&Role::Worker("coder"), true, false, None, model).join(" "),
+        crate::agent::launch_argv(&Role::Worker("coder"), true, false, None, model, None).join(" "),
         "direnv exec . claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --agent coder --permission-mode bypassPermissions --model sonnet"
     );
 }
@@ -306,6 +306,36 @@ fn launch_argv_per_role() {
         argv(&Role::Worker("tester"), false, true),
         "direnv exec . claude --agent tester"
     );
+}
+
+fn argv_with_claude_files(role: &crate::agent::Role, headless: bool) -> String {
+    crate::agent::launch_argv(role, headless, false, None, None, Some(Path::new("/f"))).join(" ")
+}
+
+#[test]
+fn launch_argv_gives_coordinators_their_settings_instructions_and_plugin() {
+    use crate::agent::Role;
+    for headless in [false, true] {
+        let got = argv_with_claude_files(&Role::Coordinator, headless);
+        assert!(
+            got.ends_with("--setting-sources user --settings /f/coordinator.json --append-system-prompt-file /f/coordinator.md --plugin-dir /f/plugin"),
+            "{got}"
+        );
+    }
+}
+
+#[test]
+fn launch_argv_gives_workers_only_the_session_settings() {
+    use crate::agent::Role;
+    for headless in [false, true] {
+        let got = argv_with_claude_files(&Role::Worker("coder"), headless);
+        assert!(
+            got.ends_with("--permission-mode bypassPermissions --settings /f/session.json"),
+            "{got}"
+        );
+        assert!(!got.contains("--append-system-prompt-file"), "{got}");
+        assert!(!got.contains("--plugin-dir"), "{got}");
+    }
 }
 
 #[test]

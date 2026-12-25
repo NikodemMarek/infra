@@ -261,7 +261,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 
 - Add: `pkgs/<name>/default.nix`, register in `pkgs/default.nix` (`<name> = pkgs.callPackage ./<name> {<name> = prev.<name>;};`); build `nix build .#<name>` (handlers: `.#event-handlers.<name>`).
 - `dataDir` for `bitwarden-cli`, `gh`, `glab`, `google-chrome`, `heroic`, `libreoffice`, `lmstudio`, `lutris`, `moonlight-qt`, `mpv`, `obsidian`, `prismlauncher`, `remmina`, `review-requests`, `zathura`, `zen-browser`: `.override {dataDir = "/persist/generated/home/<user>/<app>";}`.
-- `claude`: `.extend {...}`; `claude-mate`: `.override {inherit claude; dataDir = ...; stateDir = ...;}`.
+- `claude`: `.extend {...}`; `claude-mate`: `.override {inherit claude jw; dataDir = ...; stateDir = ...;}`.
 
 ### Tools
 
@@ -269,7 +269,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 |---------|------------|
 | [`jj-upload`](pkgs/jj-upload/README.md), [`forge`](pkgs/forge/README.md) | stacked MRs from jj; GitLab/GitHub client |
 | [`review-requests`](pkgs/review-requests/README.md) | publishes review requests waiting for you as events |
-| [`jw`](pkgs/jw/README.md) | agent sessions, one clone each |
+| [`jw`](pkgs/jw/README.md) | agent sessions, one clone each, with the Claude hooks, rules and skills they need |
 | [`event-bus`](pkgs/event-bus/README.md) | `event-pub`, `event-subscribe` over NATS JetStream |
 | [`event-handlers`](pkgs/event-handlers/README.md) | user service routing events to handlers |
 | [`limit-resume`](pkgs/limit-resume/README.md) | resumes sessions after a usage limit resets |
