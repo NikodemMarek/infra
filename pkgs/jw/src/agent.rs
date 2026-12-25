@@ -28,6 +28,7 @@ use crate::workspace::{
 use crate::{AgentArgs, AttachArgs, ResumeArgs};
 
 const TRANSCRIPT_READ_CAP: u64 = 16 * 1024 * 1024;
+const CLAUDE_PROGRAM: &str = "claude-worker";
 const SCOPE: [&str; 7] = [
     "systemd-run",
     "--user",
@@ -540,7 +541,7 @@ pub(crate) fn launch_argv(
                 "--dir",
                 &dir,
                 "--",
-                "claude",
+                CLAUDE_PROGRAM,
             ]
         }
         (Role::Coordinator, Some(s)) => vec![
@@ -551,10 +552,10 @@ pub(crate) fn launch_argv(
             &dir,
             "--coordinator",
             "--",
-            "claude",
+            CLAUDE_PROGRAM,
         ],
-        (Role::Worker(_), None) => vec!["direnv", "exec", ".", "claude"],
-        (Role::Coordinator, None) => vec!["claude"],
+        (Role::Worker(_), None) => vec!["direnv", "exec", ".", CLAUDE_PROGRAM],
+        (Role::Coordinator, None) => vec![CLAUDE_PROGRAM],
     });
     if headless {
         argv.extend([

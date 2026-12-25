@@ -145,7 +145,7 @@ Deploy nodes: ssh as `maintenance` (passwordless sudo only for deploy-rs). `tris
 | Battery | 61 Wh (FRANGWA) |
 | Other | Goodix fingerprint reader, Framework webcam module (2nd gen), HDMI expansion card |
 
-- `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`) is the login of headless claude runs (jw workers), sandboxed sessions and the first mate (`claude setup-token`, about a year): renew the item, then `host-switch`, and restart the mate (see `pkgs/claude/README.md`, "Token").
+- `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`) is the login of jw sessions (`claude-worker`) and the first mate (`claude setup-token`, about a year): renew the item, then `host-switch`, and restart the mate (see `pkgs/claude/README.md`, "Token").
 - `yenn/GITHUB_COORDINATOR_TOKEN` (project `hosts`) is the GitHub token of sandboxed coordinators (`jw agent --sandbox`): renew the item, then `host-switch`.
 - `yenn/GITHUB_READ_TOKEN` (project `hosts`) is the read-only GitHub token of the forge units (`jw-reap`, `review-requests`, `dashboard-feed`): renew the item, then `host-switch` and `systemctl --user restart dashboard-feed`.
 
@@ -261,7 +261,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 
 - Add: `pkgs/<name>/default.nix`, register in `pkgs/default.nix` (`<name> = pkgs.callPackage ./<name> {<name> = prev.<name>;};`); build `nix build .#<name>` (handlers: `.#event-handlers.<name>`).
 - `dataDir` for `bitwarden-cli`, `gh`, `glab`, `google-chrome`, `heroic`, `libreoffice`, `lmstudio`, `lutris`, `moonlight-qt`, `mpv`, `obsidian`, `prismlauncher`, `remmina`, `review-requests`, `zathura`, `zen-browser`: `.override {dataDir = "/persist/generated/home/<user>/<app>";}`.
-- `claude`: `.extend {...}`; `claude-mate`: `.override {inherit claude jw; dataDir = ...; stateDir = ...;}`.
+- `claude`: `.extend {...}`; `claude-worker`: `.override {inherit claude; dataDir = ...;}`; `claude-mate`: `.override {inherit claude jw; dataDir = ...; stateDir = ...;}`.
 
 ### Tools
 
@@ -276,6 +276,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | [`vault-sync`](pkgs/vault-sync/README.md) | git sync of the Obsidian vault on `yenn` and in the git server pod |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | [`claude`](pkgs/claude/README.md) | wrapped Claude Code |
+| [`claude-worker`](pkgs/claude-worker/README.md) | the `claude` that `jw` sessions run |
 | [`claude-mate`](pkgs/claude-mate/README.md) | the first mate (`mate`) |
 | [`dashboard`](pkgs/dashboard/README.md) | HTML plan reviews and the dashboard in the browser |
 | [`dashboard-feed`](pkgs/dashboard-feed/README.md) | feeds the dashboard |

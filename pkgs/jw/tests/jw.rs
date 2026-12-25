@@ -2072,6 +2072,22 @@ fn wt1_turn_runs_claude_and_writes_the_result() {
 }
 
 #[test]
+fn wt1b_turn_child_env_drops_claude_config_dir() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle"}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    turn(&e).ok();
+
+    let log = run_log(&e, 1);
+    let env = claude_env(&log);
+    assert!(
+        !env.iter().any(|v| v.starts_with("CLAUDE_CONFIG_DIR=")),
+        "{env:?}"
+    );
+}
+
+#[test]
 fn wt2_turn_resumes_the_stored_session_not_the_newest_transcript() {
     let e = Env::new();
     let ws = headless(&e, json!({"status": "idle", "claude_session": "own-id"}));
@@ -4479,7 +4495,7 @@ fn sbx1_a_sandboxed_coordinator_starts_through_the_launcher_in_a_scope() {
     let log = e.log("systemd-run.log");
     let dir = e.state.join("jw/workers").join(&name);
     let want = format!(
-        "--user --scope --quiet -p Delegate=yes -- {} --session {name} --dir {} --coordinator -- claude ",
+        "--user --scope --quiet -p Delegate=yes -- {} --session {name} --dir {} --coordinator -- claude-worker ",
         launcher_path(),
         dir.display()
     );
@@ -4609,7 +4625,7 @@ fn sbx7_resume_of_a_sandboxed_record_relaunches_through_the_launcher() {
     let log = e.log("systemd-run.log");
     let dir = e.state.join("jw/workers").join(&name);
     let want = format!(
-        "--user --scope --quiet -p Delegate=yes -- {launcher} --session {name} --dir {} --coordinator -- claude ",
+        "--user --scope --quiet -p Delegate=yes -- {launcher} --session {name} --dir {} --coordinator -- claude-worker ",
         dir.display()
     );
     assert!(log.contains(&want), "{log}");

@@ -422,6 +422,7 @@ fn run_claude(
         cmd.args(["--resume", id]);
     }
     cmd.current_dir(workspace)
+        .env_remove("CLAUDE_CONFIG_DIR")
         .env("AGENT_SESSION", name)
         .env("AGENT_HEADLESS", "1")
         .env("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0")

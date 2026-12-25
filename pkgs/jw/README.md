@@ -10,14 +10,14 @@ jw starts, tracks and retires Claude sessions, each in its own jj clone. The cod
 - The repo registry, `<state>/jw/repos.json`: a map from a short repo name to a clone URL. The first URL you give `jw agent` registers its last path segment as the name, so briefs and handlers can use names. A URL whose name is already taken by another repo is still cloned under that name, but not registered (the name keeps pointing to the first repo).
 - The session record: one entry per session, keyed by its name. The name is the identity: the session's environment, the record, the clone (`<root>/<name>`) and (for interactive sessions) the shpool session all carry it.
 - Starting Claude (interactive in shpool, or as a headless worker), messaging it, and ending it.
-- Finding running Claude sessions and transcripts in Claude's config directory (`claudeConfigDir` of the package, which must match claude's `dataDir`; when unset, `CLAUDE_CONFIG_DIR` from the environment, else `~/.local/share/claude`).
-- What its sessions need beyond plain `claude` (`claude/`, below), and worker sessions (coder, tester, verifier) whose work comes back through `jw session take`.
+- Finding running Claude sessions and transcripts in Claude's config directory (`claudeConfigDir` of the package, which must match the `dataDir` of `claude`; when unset, `~/.local/share/claude`). [`claude-worker`](../claude-worker/README.md) links its sessions and transcripts there.
+- What its sessions need beyond `claude-worker` (`claude/`, below), and worker sessions (coder, tester, verifier) whose work comes back through `jw session take`.
 
 jw does not own the event bus, the handlers that route events, or forge access (`forge`, `jj upload`); it publishes to the bus and calls those tools. It does not read or write your own checkouts, except that `jw agent -r` run inside one reads that revision from it.
 
 ## Starting a session
 
-`jw agent` always makes a fresh jj clone of the repo (a registered name or a clone URL) at `<root>/<name>` and starts Claude in it, so sessions never share a checkout or a store. The clone is made by the host jw before the session starts, with the host's git credentials; the record keeps the repo URL. The clones are not colocated: nix ignores untracked files in colocated repos, and there is no `.git` for a sandbox to place.
+`jw agent` always makes a fresh jj clone of the repo (a registered name or a clone URL) at `<root>/<name>` and starts Claude in it, so sessions never share a checkout or a store. Every session, resumed and headless turns included, runs `claude-worker`, which must be on `PATH` (in the sandbox it is in the image). The clone is made by the host jw before the session starts, with the host's git credentials; the record keeps the repo URL. The clones are not colocated: nix ignores untracked files in colocated repos, and there is no `.git` for a sandbox to place.
 
 There is no shared store: a session can only damage its own clone, and what moves between sessions is decided by jw, not by a common directory.
 
@@ -30,7 +30,7 @@ A session has one of two roles, and the role decides the launch command (`launch
 - Worker (`--agent NAME`): Claude runs as that agent in bypass mode, wrapped by the sandbox launcher when jw is built with one (`jw.override {sandbox = ...;}`, which sets `JW_SANDBOX`), else inside the repo's dev shell (`direnv exec .`). jw only prefixes the launcher; container details live in `agent-sandbox` (`pkgs/agent-base/sandbox.nix`).
 - Coordinator (any other session): Claude runs in `dontAsk` mode, so it can only do what the allowlists of the user settings and `claude/permissions.nix` permit, with only the user's settings (`--setting-sources user`) and not through direnv. A coordinator is the one that delegates, so it gets neither the repo's project settings, hooks and agents, nor the dev shell that would let it run builds itself. Because project settings are skipped, the project's CLAUDE.md is not loaded either; `claude/coordinator.md` tells it to read the repo's AGENTS.md. With `--sandbox` (not with `--agent`; needs `JW_SANDBOX`) it runs in the sandbox like a worker, through the launcher with `--coordinator`, which adds the launcher's coordinator-only secrets; an interactive one runs under `systemd-run --user --scope -p Delegate=yes` so the container can split cgroups. The record keeps `sandboxed`, `jw resume` launches it through the sandbox again and refuses when this jw has none.
 
-The package builds `claude/` into one store directory and hands it to jw as `JW_CLAUDE_FILES`; without it jw passes none of these flags. Every launch (interactive, headless, resumed, sandboxed) of a `pkgs.claude` that knows nothing of jw gets them:
+The package builds `claude/` into one store directory and hands it to jw as `JW_CLAUDE_FILES`; without it jw passes none of these flags. Every launch (interactive, headless, resumed, sandboxed) of `claude-worker`, which knows nothing of jw, gets them:
 
 | Role | Flags | Content |
 |------|-------|---------|

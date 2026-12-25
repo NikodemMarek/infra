@@ -69,7 +69,6 @@
       knowledgeFile,
       tokenFile,
       alwaysUseToken,
-      claude-hooks,
     }: let
       prettyHomeOrAbsolute = name: dir:
         if lib.hasPrefix "$HOME/" dir
@@ -126,20 +125,22 @@
       '';
 
       shareData = lib.optionalString (sharedDataDir != null) (builtins.seq (prettyHomeOrAbsolute "sharedDataDir" sharedDataDir) ''
-        ${seedState} "$(${jq}/bin/jq -nc --arg p "$(cd -P "$CLAUDE_CONFIG_DIR" && pwd)" \
-          '{projects: {($p): {hasTrustDialogAccepted: true}}}')"
-        local shared dst
-        for shared in sessions projects; do
-          dst="$CLAUDE_CONFIG_DIR/$shared"
-          if [ "$(${coreutils}/bin/readlink "$dst")" = "${sharedDataDir}/$shared" ]; then
-            continue
-          elif [ -e "$dst" ] && [ ! -L "$dst" ]; then
-            echo "claude: not replacing $dst (a real directory, not a link to ${sharedDataDir}/$shared)" >&2
-          else
-            ${coreutils}/bin/mkdir -p "${sharedDataDir}/$shared" \
-              && ${coreutils}/bin/ln -sfnT "${sharedDataDir}/$shared" "$dst" 2>/dev/null
-          fi
-        done
+        if [ "$CLAUDE_CONFIG_DIR" = "${dataDir}" ]; then
+          ${seedState} "$(${jq}/bin/jq -nc --arg p "$(cd -P "$CLAUDE_CONFIG_DIR" && pwd)" \
+            '{projects: {($p): {hasTrustDialogAccepted: true}}}')"
+          local shared dst
+          for shared in sessions projects; do
+            dst="$CLAUDE_CONFIG_DIR/$shared"
+            if [ "$(${coreutils}/bin/readlink "$dst")" = "${sharedDataDir}/$shared" ]; then
+              continue
+            elif [ -e "$dst" ] && [ ! -L "$dst" ]; then
+              echo "claude: not replacing $dst (a real directory, not a link to ${sharedDataDir}/$shared)" >&2
+            else
+              ${coreutils}/bin/mkdir -p "${sharedDataDir}/$shared" \
+                && ${coreutils}/bin/ln -sfnT "${sharedDataDir}/$shared" "$dst" 2>/dev/null
+            fi
+          done
+        fi
       '');
 
       managed = "${builtins.storeDir}/*-${config.name}/*";
@@ -238,7 +239,7 @@
       '';
 
       loginToken = writeShellScript "claude-login-token" ''
-        if { [ -n "''${AGENT_HEADLESS:-}" ] || ${lib.boolToString alwaysUseToken}; } && [ -z "''${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+        if [ -z "''${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
           ${requireToken} || exit 1
           CLAUDE_CODE_OAUTH_TOKEN="$(<"${tokenFile}")"
           export CLAUDE_CODE_OAUTH_TOKEN
@@ -271,7 +272,7 @@
         nativeBuildInputs = [makeWrapper];
         postBuild = ''
           wrapProgram $out/bin/claude \
-            --run "source ${loginToken}" \
+            ${lib.optionalString alwaysUseToken ''--run "source ${loginToken}"''} \
             --run "source ${preamble}" \
             --run "source ${project}" \
             --set-default DISABLE_AUTOUPDATER 1 \
@@ -294,7 +295,7 @@
           knowledgeFile = resolvedKnowledgeFile;
 
           extend = cfg: let
-            unknown = lib.attrNames (removeAttrs cfg (lib.attrNames (removeAttrs args ["claude-hooks"])));
+            unknown = lib.attrNames (removeAttrs cfg (lib.attrNames args));
           in
             assert lib.assertMsg (unknown == []) "claude.extend: unknown attributes: ${toString unknown}";
               build (args
@@ -332,5 +333,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir sharedDataDir trustedDir knowledgeFile tokenFile alwaysUseToken claude-hooks;
+    inherit extraPackages dataDir sharedDataDir trustedDir knowledgeFile tokenFile alwaysUseToken;
   }

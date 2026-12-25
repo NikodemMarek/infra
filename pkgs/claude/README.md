@@ -1,6 +1,6 @@
 # claude config
 
-`pkgs.claude`: a wrapped `claude` (Claude Code) with the whole config bundled in the Nix store: `CLAUDE.md`, agents, skills, settings, hook scripts and the statusline. It runs without [`jw`](../jw/README.md), which passes its own additions when it starts a session. The first mate is built from it in [`pkgs/claude-mate`](../claude-mate/README.md).
+`pkgs.claude`: a wrapped `claude` (Claude Code) with the whole config bundled in the Nix store: `CLAUDE.md`, agents, skills, settings, hook scripts and the statusline. It runs without [`jw`](../jw/README.md). The variant jw starts is built from it in [`pkgs/claude-worker`](../claude-worker/README.md), the first mate in [`pkgs/claude-mate`](../claude-mate/README.md).
 
 ```sh
 nix build .#claude                                # build it (from the repo root)
@@ -99,13 +99,13 @@ On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`
 
 Managed entries are symlinks refreshed on every launch; stale ones from older builds are pruned. Real files or foreign symlinks are never overwritten (a warning is printed), except `settings.json`, which is moved to `backups/` first.
 
-With `sharedDataDir` (default unset) every launch also trusts the config dir itself and links its `sessions` and `projects` to the ones in `sharedDataDir`, so both share one session registry and one transcript store. A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
+With `sharedDataDir` (default unset) every launch whose config dir is `dataDir` also trusts it and links its `sessions` and `projects` to the ones in `sharedDataDir`, so both share one session registry and one transcript store. A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
 
 `dataDir` and `sharedDataDir` start with `$HOME/` or `/` (checked at build time). With an absolute `dataDir` set `knowledgeFile` too, which must be under `$HOME/`, and give jw the same directory (`jw.override {claudeConfigDir = ...;}`). Variants (e.g. different `extend` results) sharing one `dataDir` re-link each other's entries on every launch; give a variant its own `dataDir` to run them side by side.
 
 ## Token
 
-Headless sessions (`claude -p` with `AGENT_HEADLESS` set), and every run of a `claude` built with `alwaysUseToken` (the [first mate](../claude-mate/README.md)), read a long-lived token from `tokenFile` (default `$HOME/.local/share/claude/headless-token`, shell-expanded) and pass it as `CLAUDE_CODE_OAUTH_TOKEN` (already set in the environment, it is kept and the file is not read), which claude never refreshes or writes; `claude` refuses to start such a run without either. Many parallel turns sharing one refreshed `.credentials.json` can race, and a headless turn cannot ask anyone to log in again. Other interactive runs are unaffected. Create the token from any logged-in `claude` with `claude setup-token`; it lasts about a year. On `yenn` it is the host secret `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`), which `host/yenn/nikodem.nix` passes as `tokenFile`: store the token there and run `host-switch`. Elsewhere put it in the default file: `install -m 600 /dev/stdin ~/.local/share/claude/headless-token`, paste the token, Enter, Ctrl-D.
+Every run of a variant built with `alwaysUseToken` ([`claude-worker`](../claude-worker/README.md), the [first mate](../claude-mate/README.md)) reads a long-lived token from `tokenFile` (default `$HOME/.local/share/claude/headless-token`, shell-expanded) and passes it as `CLAUDE_CODE_OAUTH_TOKEN` (already set in the environment, it is kept and the file is not read), which claude never refreshes or writes; the variant refuses to start without either. Many parallel turns sharing one refreshed `.credentials.json` can race, and a headless turn cannot ask anyone to log in again. Plain `claude` never uses the token. Create the token from any logged-in `claude` with `claude setup-token`; it lasts about a year. On `yenn` it is the host secret `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`), which `host/yenn/nikodem.nix` passes as `tokenFile`: store the token there and run `host-switch`. Elsewhere put it in the default file: `install -m 600 /dev/stdin ~/.local/share/claude/headless-token`, paste the token, Enter, Ctrl-D.
 
 ## Extending
 

@@ -36,6 +36,7 @@
     settings = null;
   };
   claude-mate = pkgs.callPackage ./claude-mate {};
+  claude-worker = pkgs.callPackage ./claude-worker {};
 
   jj-upload = pkgs.callPackage ./jj-upload {inherit (prev) jujutsu;};
   jw = pkgs.callPackage ./jw {inherit (prev) jujutsu;};

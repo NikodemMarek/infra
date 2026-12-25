@@ -10,7 +10,6 @@ if [ "$1" != -p ]; then
 	exit 0
 fi
 
-# Headless turn: run n writes claude-run-n.log (argv, pwd, env) and claude-run-n.stdin.
 n=1
 while [ -e "$FAKE_LOG_DIR/claude-run-$n.log" ]; do
 	n=$((n + 1))

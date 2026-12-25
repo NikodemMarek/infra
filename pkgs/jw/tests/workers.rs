@@ -504,7 +504,7 @@ fn sb1_a_sandboxed_turn_runs_claude_through_the_launcher() {
     let first = log.lines().next().unwrap();
     assert!(
         first.starts_with(&format!(
-            "--session C --dir {} -- claude -p ",
+            "--session C --dir {} -- claude-worker -p ",
             dir.display()
         )),
         "{log}"
@@ -660,7 +660,7 @@ fn sb14_a_sandboxed_coordinator_turn_runs_claude_through_the_launcher() {
     let first = log.lines().next().unwrap();
     assert!(
         first.starts_with(&format!(
-            "--session C --dir {} --coordinator -- claude -p ",
+            "--session C --dir {} --coordinator -- claude-worker -p ",
             dir.display()
         )),
         "{log}"

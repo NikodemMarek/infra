@@ -1,48 +1,42 @@
 {pkgs}: let
-  stubClaude = let
-    stub =
-      pkgs.writeShellApplication {
-        name = "claude";
-        runtimeInputs = [pkgs.coreutils pkgs.gnused];
-        text = ''
-          prompt=$(tr '\n' ' ')
-          case " $* " in
-            *" --agent "*)
-              echo "$prompt" > worker.txt
-              [[ "$prompt" != *"stay busy"* ]] || sleep infinity
-              ;;
-            *)
-              while [ ! -e release ]; do sleep 1; done
-              case "$prompt" in
-                *coordinate*)
-                  started=$(jw agent --agent coder -r @ -- relayed 2>&1)
-                  worker=$(printf '%s\n' "$started" | sed -n 's/^jw: started \([^ ]*\) in .*/\1/p')
-                  while :; do
-                    results=$(jw session results -s "$worker")
-                    case "$results" in
-                      *"token present: relayed"*) break ;;
-                    esac
-                    sleep 1
-                  done
-                  jw session take "$worker" > /dev/null
-                  ;;
-              esac
-              ;;
-          esac
-          secret=missing
-          [ -n "''${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && secret=present
-          printf '{"type":"result","session_id":"stub","is_error":false,"result":"token %s: %s"}\n' "$secret" "$prompt"
-        '';
-      }
-      // {
-        knowledgeFile = "/nonexistent";
-        override = _: stub;
-      };
-  in
-    stub;
+  stubClaudeWorker =
+    pkgs.writeShellApplication {
+      name = "claude-worker";
+      runtimeInputs = [pkgs.coreutils pkgs.gnused];
+      text = ''
+        prompt=$(tr '\n' ' ')
+        case " $* " in
+          *" --agent "*)
+            echo "$prompt" > worker.txt
+            [[ "$prompt" != *"stay busy"* ]] || sleep infinity
+            ;;
+          *)
+            while [ ! -e release ]; do sleep 1; done
+            case "$prompt" in
+              *coordinate*)
+                started=$(jw agent --agent coder -r @ -- relayed 2>&1)
+                worker=$(printf '%s\n' "$started" | sed -n 's/^jw: started \([^ ]*\) in .*/\1/p')
+                while :; do
+                  results=$(jw session results -s "$worker")
+                  case "$results" in
+                    *"token present: relayed"*) break ;;
+                  esac
+                  sleep 1
+                done
+                jw session take "$worker" > /dev/null
+                ;;
+            esac
+            ;;
+        esac
+        secret=missing
+        [ -n "''${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && secret=present
+        printf '{"type":"result","session_id":"stub","is_error":false,"result":"token %s: %s"}\n' "$secret" "$prompt"
+      '';
+    }
+    // {knowledgeFile = "/nonexistent";};
 
   sandbox = pkgs.agent-sandbox.override {
-    claude = stubClaude;
+    claude-worker = stubClaudeWorker;
     secrets.CLAUDE_CODE_OAUTH_TOKEN = "/etc/agent-token";
   };
 

@@ -7,7 +7,7 @@
   agent-relay,
   bashInteractive,
   cacert,
-  claude,
+  claude-worker,
   coreutils,
   gh,
   git,
@@ -48,7 +48,7 @@
       agent-relay
       bashInteractive
       cacert
-      claude
+      claude-worker
       coreutils
       gh
       git
@@ -84,7 +84,7 @@ in
       mkdir -m 1777 tmp
     '';
     config = {
-      Cmd = ["claude"];
+      Cmd = ["claude-worker"];
       Env = [
         "PATH=/bin"
         "NIX_REMOTE=daemon"
