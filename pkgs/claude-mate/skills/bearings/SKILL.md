@@ -5,7 +5,7 @@ description: Short overview of where the user's work stands (questions and plan 
 
 # Bearings
 
-1. `curl -s http://127.0.0.1:4388/api/dashboard` (the snapshot the dashboard shows; 404 or no answer: say the dashboard feed or dashboard is down and stop). Add `dashboard list` for the plan reviews and `dashboard ask --list` for your open questions waiting for the user.
+1. `curl -s @dashboardServerUrl@/api/dashboard` (the snapshot the dashboard shows; 404 or no answer: say the dashboard feed or dashboard is down and stop). Add `dashboard list` for the plan reviews and `dashboard ask --list` for your open questions waiting for the user.
 2. Reply in at most ten lines, most urgent first, skipping empty parts:
    - Waiting for the user: open questions (session, question) and plan reviews (title, session), to-dos tagged `manual` (`tags`), with status `doing` or a due date today or earlier.
    - Sessions that need attention: `died`, `waiting`, or MRs/PRs with a failed pipeline, unresolved threads or ready to merge (approved, mergeable, pipeline passed).

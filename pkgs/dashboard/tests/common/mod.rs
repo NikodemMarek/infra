@@ -146,7 +146,7 @@ impl Env {
             .env("HOME", self.dir.join("home"))
             .env("XDG_STATE_HOME", &self.state)
             .env("FAKE_LOG_DIR", &self.logs)
-            .env("DASHBOARD_ADDR", &self.addr)
+            .env("DASHBOARD_SERVER_URL", self.origin())
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

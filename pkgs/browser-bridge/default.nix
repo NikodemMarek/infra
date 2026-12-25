@@ -2,8 +2,15 @@
   stdenvNoCC,
   writers,
   zip,
+  dashboard,
+  dashboardPublicUrl ? dashboard.serverUrl,
 }: let
-  host = writers.writePython3Bin "browser-bridge-host" {} (builtins.readFile ./browser-bridge-host.py);
+  host = writers.writePython3Bin "browser-bridge-host" {} (
+    builtins.replaceStrings
+    ["@dashboardServerUrl@" "@dashboardPublicUrl@"]
+    [dashboard.serverUrl dashboardPublicUrl]
+    (builtins.readFile ./browser-bridge-host.py)
+  );
 in
   stdenvNoCC.mkDerivation {
     pname = "browser-bridge";

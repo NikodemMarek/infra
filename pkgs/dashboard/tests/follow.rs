@@ -50,7 +50,7 @@ fn start_follower(e: &Env) -> Follower {
             .env("HOME", e.dir.join("home"))
             .env("XDG_STATE_HOME", follow_state(e))
             .env("FAKE_LOG_DIR", &e.logs)
-            .env("DASHBOARD_ADDR", &e.addr)
+            .env("DASHBOARD_SERVER_URL", e.origin())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

@@ -152,7 +152,7 @@ in {
             cfg.ghPackage
             cfg.glabPackage
           ];
-          ExecStart = forgeCommand "${pkgs.dashboard-feed}/bin/dashboard-feed ${lib.escapeShellArgs (lib.concatMap (host: ["--host" host]) cfg.forgeHosts)}";
+          ExecStart = forgeCommand "${pkgs.dashboard-feed}/bin/dashboard-feed ${lib.escapeShellArgs (["--server" pkgs.dashboard.serverUrl] ++ lib.concatMap (host: ["--host" host]) cfg.forgeHosts)}";
           Restart = "always";
           RestartSec = 5;
         };

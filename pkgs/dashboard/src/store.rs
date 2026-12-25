@@ -15,7 +15,7 @@ use crate::dashboard::{Dashboard, Snapshot};
 pub const MAX_HTML: u64 = 2_097_152;
 const MAX_TITLE_CHARS: usize = 200;
 const KEEP_SECS: u64 = 604_800;
-const DEFAULT_ADDR: &str = "127.0.0.1:4388";
+pub const DEFAULT_ADDR: &str = "127.0.0.1:4388";
 const DASHBOARD_FILE: &str = "dashboard.json";
 const OUTBOX_FILE: &str = "outbox.jsonl";
 const OUTBOX_PAGE: usize = 100;

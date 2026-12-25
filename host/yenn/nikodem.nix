@@ -45,6 +45,13 @@ in {
 
   services.outlay.enable = true;
 
+  nixpkgs.overlays = [
+    (_: prev: {
+      dashboard = prev.dashboard.override {serverUrl = "http://dashboard.dashboard.svc.cluster.local:4388";};
+      browser-bridge = prev.browser-bridge.override {dashboardPublicUrl = "https://dashboard.nkmrk.com";};
+    })
+  ];
+
   environment = {
     systemPackages = [
       pkgs.antigravity-cli
@@ -242,7 +249,6 @@ in {
       forgeHosts = ["github.com"];
       githubReadTokenFile = config.secrets.github_read_token.path;
       natsLeafnode = true;
-      dashboardServer = "dashboard.dashboard.svc.cluster.local:4388";
     };
     hypridle.enable = lib.mkForce false;
   };

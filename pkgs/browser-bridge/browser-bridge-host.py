@@ -5,8 +5,9 @@ import subprocess
 import sys
 import urllib.request
 
-DASHBOARD = "http://127.0.0.1:4388"
-DASHBOARD_API = f"{DASHBOARD}/api/dashboard"
+SERVER = "@dashboardServerUrl@"
+DASHBOARD = "@dashboardPublicUrl@"
+DASHBOARD_API = f"{SERVER}/api/dashboard"
 SEGMENT = r"[A-Za-z0-9._~-]+"
 URL = re.compile(
     rf"(https://{SEGMENT}(?:/{SEGMENT})+/-/merge_requests/[0-9]+"

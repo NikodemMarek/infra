@@ -15,16 +15,36 @@ use serde_json::{json, Map, Value};
 
 use crate::ask::{self, Open, Question};
 use crate::store::{
-    addr, oneline, state_dir, valid_id, valid_token, write_atomic, OutboxEvent, OutboxPage,
-    Requested, MAX_HTML,
+    oneline, state_dir, valid_id, valid_token, write_atomic, OutboxEvent, OutboxPage, Requested,
+    DEFAULT_ADDR, MAX_HTML,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 const FOLLOWED_EVENTS: [&str; 3] = ["review.requested", "review.submitted", "mate.task"];
 
+fn server_url() -> String {
+    env::var("DASHBOARD_SERVER_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| format!("http://{DEFAULT_ADDR}"))
+}
+
+fn server_authority(url: &str) -> Result<&str, String> {
+    url.strip_prefix("http://")
+        .map(|rest| rest.strip_suffix('/').unwrap_or(rest))
+        .filter(|authority| {
+            !authority.contains('/')
+                && authority
+                    .rsplit_once(':')
+                    .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+        })
+        .ok_or_else(|| format!("invalid DASHBOARD_SERVER_URL: {url} (expected http://host:port)"))
+}
+
 pub fn request(method: &str, path: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
-    let addr = addr();
+    let url = server_url();
+    let addr = server_authority(&url)?;
     let fail = |e: io::Error| format!("cannot reach the dashboard server at {addr}: {e}");
     let target = addr
         .to_socket_addrs()

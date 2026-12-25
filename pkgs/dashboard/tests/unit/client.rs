@@ -278,6 +278,43 @@ fn transition_on_success_after_failures_clears_the_failing_flag() {
 }
 
 #[test]
+fn server_authority_takes_host_and_port_of_an_http_url() {
+    [
+        ("http://127.0.0.1:4388", "127.0.0.1:4388"),
+        (
+            "http://dashboard.example.com:4388/",
+            "dashboard.example.com:4388",
+        ),
+    ]
+    .into_iter()
+    .for_each(|(url, authority)| assert_eq!(server_authority(url), Ok(authority), "{url}"));
+}
+
+#[test]
+fn server_authority_rejects_anything_but_http_host_port() {
+    [
+        "https://example.com:4388",
+        "127.0.0.1:4388",
+        "http://",
+        "http://example.com",
+        "http://:4388",
+        "http://example.com:x",
+        "http://example.com:99999",
+        "http://example.com:4388/path",
+    ]
+    .into_iter()
+    .for_each(|url| {
+        assert_eq!(
+            server_authority(url),
+            Err(format!(
+                "invalid DASHBOARD_SERVER_URL: {url} (expected http://host:port)"
+            )),
+            "{url}"
+        )
+    });
+}
+
+#[test]
 fn transition_reports_a_failure_again_after_a_success() {
     let recovered = transition(follower(Some(4), true), Ok(4)).follower;
     assert_eq!(
