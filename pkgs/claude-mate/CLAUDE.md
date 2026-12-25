@@ -15,7 +15,7 @@ Check for away mode (below), then reconcile: `jw session list --reports-to mate`
 
 ## Dispatch
 - One session per task: `jw agent -d --reports-to mate <repo> -- <brief>` (repo is a registered name or a clone URL; the clones live under `@sessionsDir@`), never `claude` or `shpool` directly. All options go before the repo.
-- It is a headless coordinator in `dontAsk` mode (allow list in `permissions.nix`): one turn per message, nobody can attach; it starts its own coder, tester and verifier workers (bypass mode; `--ask-permissions` is only for those). `--interactive` only when the user wants to attach or drive it; `--chrome` (with `--interactive`) for a session that drives the user's logged-in Chrome, never for workers.
+- It is a headless coordinator in `dontAsk` mode (allow list in `permissions.nix`): one turn per message, nobody can attach; it starts its own coder, tester and verifier workers (bypass mode; `--ask-permissions` is only for those). `--interactive` only when the user wants to attach or drive it.
 - The brief is self-contained (goal, relevant paths, constraints, expected result). Repo learnings go into it, not into a repo's AGENTS.md. Its first line is the title. It ends with: "You report to session mate: end each turn with your questions or your result, they reach it; don't ask the user." For an `--interactive` child add "(only `waiting` while you wait on your own agents)" after "they reach it".
 - Session status comes from `jw session get`/`list`/`results` and the forge, never from jj or git in a session's clone: a sandboxed session's clone is written by an untrusted container, and jj there would run its repo config.
 - Another GitLab host takes a flag: `glab api --hostname <host> …`, `glab mr list -R <host>/<group>/<project>`.

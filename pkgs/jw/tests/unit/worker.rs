@@ -113,7 +113,7 @@ fn usage_event_ignores_unparseable_input() {
 }
 
 fn argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
-    crate::agent::launch_argv(role, headless, ask, None, false, None).join(" ")
+    crate::agent::launch_argv(role, headless, ask, None, None).join(" ")
 }
 
 fn sandboxed_argv(role: &crate::agent::Role, headless: bool, ask: bool) -> String {
@@ -122,7 +122,7 @@ fn sandboxed_argv(role: &crate::agent::Role, headless: bool, ask: bool) -> Strin
         session: "s-1",
         dir: Path::new("/st/jw/workers/s-1"),
     };
-    crate::agent::launch_argv(role, headless, ask, Some(&sandbox), false, None).join(" ")
+    crate::agent::launch_argv(role, headless, ask, Some(&sandbox), None).join(" ")
 }
 
 #[test]
@@ -263,25 +263,15 @@ fn sandbox_dirs_are_under_the_state_home() {
 }
 
 #[test]
-fn launch_argv_chrome_is_last() {
-    use crate::agent::Role;
-    assert_eq!(
-        crate::agent::launch_argv(&Role::Coordinator, false, false, None, true, None).join(" "),
-        "claude --permission-mode dontAsk --setting-sources user --chrome"
-    );
-}
-
-#[test]
 fn launch_argv_model_is_appended_for_every_role() {
     use crate::agent::Role;
     let model = Some("sonnet");
     assert_eq!(
-        crate::agent::launch_argv(&Role::Coordinator, false, false, None, true, model).join(" "),
-        "claude --permission-mode dontAsk --setting-sources user --chrome --model sonnet"
+        crate::agent::launch_argv(&Role::Coordinator, false, false, None, model).join(" "),
+        "claude --permission-mode dontAsk --setting-sources user --model sonnet"
     );
     assert_eq!(
-        crate::agent::launch_argv(&Role::Worker("coder"), true, false, None, false, model)
-            .join(" "),
+        crate::agent::launch_argv(&Role::Worker("coder"), true, false, None, model).join(" "),
         "direnv exec . claude -p --output-format stream-json --verbose --disallowedTools AskUserQuestion --agent coder --permission-mode bypassPermissions --model sonnet"
     );
 }

@@ -4,7 +4,6 @@
     "Glob"
     "Grep"
     "Skill"
-    "mcp__claude-in-chrome"
     "WebSearch"
     "WebFetch"
     "Edit(./**)"
@@ -132,7 +131,6 @@
     "DesignSync"
 
     "Edit(./.jj/**)"
-    "Write(./.jj/**)"
 
     "Bash(jj *--config*)"
     "Bash(jj *--tool*)"

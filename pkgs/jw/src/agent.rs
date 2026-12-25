@@ -131,9 +131,6 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     } else if a.ask_permissions {
         return Err("--ask-permissions: only with --agent".to_string());
     }
-    if a.chrome && (a.agent.is_some() || (a.reports_to.is_some() && !a.interactive)) {
-        return Err("--chrome: only for interactive sessions".to_string());
-    }
     let interactive = a.interactive;
     let ask_permissions = a.ask_permissions;
     let agent = a.agent.as_deref();
@@ -202,7 +199,6 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
                             | "--task"
                             | "--interactive"
                             | "--ask-permissions"
-                            | "--chrome"
                             | "--sandbox"
                             | "--model"
                     ) || opt.starts_with("--revision=")
@@ -229,7 +225,7 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     };
     match reports_to.as_deref().filter(|_| !interactive) {
         Some(supervisor) => start_headless(start, supervisor, agent, ask_permissions, sandboxed),
-        None => start_agent(start, a.detach, reports_to.as_deref(), a.chrome, sandboxed),
+        None => start_agent(start, a.detach, reports_to.as_deref(), sandboxed),
     }
 }
 
@@ -433,7 +429,6 @@ fn start_agent(
     }: Start,
     detach: bool,
     reports_to: Option<&str>,
-    chrome: bool,
     sandboxed: bool,
 ) -> Result<(), String> {
     let plan = make_plan(repo, revision, None)?;
@@ -452,7 +447,6 @@ fn start_agent(
         task,
         Place::Clone(&plan),
         Naming::New,
-        chrome,
         sandboxed,
         model,
     )
@@ -519,7 +513,6 @@ pub(crate) fn launch_argv(
     headless: bool,
     ask_permissions: bool,
     sandbox: Option<&Sandboxed>,
-    chrome: bool,
     model: Option<&str>,
 ) -> Vec<String> {
     let dir = sandbox.map_or_else(String::new, |s| s.dir.to_string_lossy().into_owned());
@@ -577,9 +570,6 @@ pub(crate) fn launch_argv(
             argv.extend(["--permission-mode", "dontAsk", "--setting-sources", "user"]);
         }
     }
-    if chrome {
-        argv.push("--chrome");
-    }
     if let Some(model) = model {
         argv.extend(["--model", model]);
     }
@@ -596,7 +586,6 @@ fn launch(
     task: Option<&str>,
     place_dir: Place,
     naming: Naming,
-    chrome: bool,
     sandboxed: bool,
     model: Option<&str>,
 ) -> Result<(), String> {
@@ -667,7 +656,6 @@ fn launch(
         let recorded = records.update(&name, |r| {
             r.merge(fields.clone());
             r.clear_marks();
-            r.chrome = chrome;
             r.sandboxed = sandboxed;
             r.model = model.map(str::to_string);
             true
@@ -675,14 +663,7 @@ fn launch(
         if let Err(e) = recorded {
             eprintln!("jw: {}", write_error(&e));
         }
-        let mut argv = launch_argv(
-            &Role::Coordinator,
-            false,
-            false,
-            sandbox.as_ref(),
-            chrome,
-            model,
-        );
+        let mut argv = launch_argv(&Role::Coordinator, false, false, sandbox.as_ref(), model);
         argv.extend(args.iter().map(|a| a.to_string()));
         let job = write_job(&rundir, &name, &dir, &argv)?;
         let started = Shpool.start(&name, &dir, &job);
@@ -976,7 +957,6 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         name, id, title, ..
     } = row;
     let record = Records::open()?.read(&name)?;
-    let chrome = record.as_ref().is_some_and(|r| r.chrome);
     let sandboxed = record.as_ref().is_some_and(|r| r.sandboxed);
     let model = record.as_ref().and_then(|r| r.model.clone());
     let url = record.as_ref().and_then(|r| r.repo.clone());
@@ -999,7 +979,6 @@ pub fn cmd_resume(a: ResumeArgs) -> Result<(), String> {
         None,
         place_dir,
         Naming::Resume(&name),
-        chrome,
         sandboxed,
         model.as_deref(),
     )
