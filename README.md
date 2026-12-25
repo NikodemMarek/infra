@@ -346,7 +346,7 @@ OpenTofu in `tofu/`; state in bucket `tofu-state` on Oracle Cloud (no locking), 
 | `monitoring` | VictoriaMetrics, kube-state-metrics, Loki, Grafana | |
 | `nats` | hub on `triss`, no JetStream | new client namespace: add to NetworkPolicy |
 | `omniverse` | git server and SFTP for the vault ([`vault-sync`](pkgs/vault-sync/README.md)), git-sync, WebDAV, radicale | |
-| `dashboard` | dashboard and plan reviews at `dashboard.nkmrk.com` on `triss`, basic auth | item `plan-review/users` |
+| `dashboard` | dashboard and plan reviews at `dashboard.nkmrk.com` on `triss` | |
 | `wireguard` | VPN on `triss`, Mullvad egress | |
 
 Others: `cert-manager`, `cron`, `external-secrets`, `generic-device-plugin`, `intel-gpu-plugin`, `jellyfin` (with seerr), `keda`, `ollama`, `openebs`, `proxy` (traefik, gateway), `velero`, `webdav`.
