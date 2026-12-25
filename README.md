@@ -99,7 +99,7 @@ modules/agents/        the agent user units and `services.agents` options, share
 pkgs/                  wrapped packages and own tools
 clusters/dijkstra/     Kubernetes manifests, reconciled by Flux
 tofu/                  OpenTofu: Cloudflare, Tailscale, Oracle Cloud
-.github/               CI (hosts, deploy, tofu, cluster, images, lint, tests); renovate.json: weekly update PRs
+.github/               CI (hosts, deploy, tofu, cluster, images, lint, tests); renovate.json: weekly update PRs, own images any day
 ```
 
 ## Hosts
