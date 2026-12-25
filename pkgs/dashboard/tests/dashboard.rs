@@ -390,7 +390,6 @@ fn assert_installable(html: &str) {
             "link ",
             "rel=\"manifest\"",
             "href=\"/manifest.webmanifest\"",
-            "crossorigin=\"use-credentials\"",
         ]),
         "no manifest link in {html}"
     );
@@ -405,7 +404,7 @@ fn assert_installable(html: &str) {
 }
 
 #[test]
-fn page_links_the_manifest_with_credentials() {
+fn page_links_the_manifest() {
     let e = Env::new();
     let r = get(&e.addr, "/");
     assert_eq!(r.status, 200);

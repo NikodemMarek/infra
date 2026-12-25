@@ -15,12 +15,6 @@ spec:
         - path:
             type: PathPrefix
             value: /
-      filters:
-        - type: ExtensionRef
-          extensionRef:
-            group: traefik.io
-            kind: Middleware
-            name: basic-auth
       backendRefs:
         - name: dashboard
           port: 4388

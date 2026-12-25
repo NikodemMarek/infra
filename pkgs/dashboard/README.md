@@ -30,7 +30,7 @@ flowchart LR
 ## Server
 
 - `podman-dashboard.service`, `127.0.0.1:4388`, volume `dashboard`. It must run, else `cannot reach the dashboard server`.
-- On `yenn` (`services.agents.dashboardServer`) the server runs in the cluster (`clusters/dijkstra/dashboard`) and `dashboard-proxy.socket` forwards `127.0.0.1:4388` to it; the dashboard and the review pages (`/r/...`) are at `https://dashboard.nkmrk.com` behind basic auth.
+- On `yenn` (`services.agents.dashboardServer`) the server runs in the cluster (`clusters/dijkstra/dashboard`) and `dashboard-proxy.socket` forwards `127.0.0.1:4388` to it; the dashboard and the review pages (`/r/...`) are at `https://dashboard.nkmrk.com`.
 - API: `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`, `GET /api/outbox?after=<seq>`.
 - The server never publishes events: it appends them to `outbox.jsonl` in its state (kept 7 days) for `dashboard-follow`.
 - The questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events).
