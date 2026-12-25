@@ -15,7 +15,7 @@
     dataDir = claudeData;
     trustedDir = sessions;
     knowledgeFile = "$HOME/omniverse/agents/AGENTS.md";
-    headlessTokenFile = config.secrets.claude_code_oauth_token.path;
+    tokenFile = config.secrets.claude_code_oauth_token.path;
     settings.env.TM_FILE = agentTasks;
   };
   sandbox = pkgs.agent-sandbox.override {
