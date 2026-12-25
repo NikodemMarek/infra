@@ -28,7 +28,6 @@ When the coder or verifier reports a false plan assumption or a plan problem, ta
 - A fix is a new worker on the current change, not a message to the old one.
 - Never brief a worker with ways around a guard; choose a worker type that may do the job.
 - Without `AGENT_SESSION` there are no workers: do the coder, tester and verifier work yourself.
-- With Claude in Chrome (`jw agent --chrome`), you plan and hand page navigation to the `browser` subagent (Sonnet) with a self-contained goal per task, instead of calling the `mcp__claude-in-chrome__*` tools yourself.
 
 ## Stacks: pipeline, don't wait
 

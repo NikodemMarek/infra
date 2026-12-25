@@ -120,13 +120,6 @@ in {
       pkgs.wine
       pkgs.winetricks
     ];
-    etc."opt/chrome/native-messaging-hosts/com.anthropic.claude_code_browser_extension.json".text = builtins.toJSON {
-      name = "com.anthropic.claude_code_browser_extension";
-      description = "Claude Code Browser Extension Native Host";
-      path = "${pkgs.writeShellScript "claude-chrome-native-host" "exec ${claude}/bin/claude --chrome-native-host"}";
-      type = "stdio";
-      allowed_origins = ["chrome-extension://fcoeoabgfenejglbffodgkkbkcdhcgfn/"];
-    };
     sessionVariables = {
       XDG_CACHE_HOME = "/persist/generated$HOME/.cache";
       _ZO_DATA_DIR = "/persist/generated$HOME/.local/share/zoxide";

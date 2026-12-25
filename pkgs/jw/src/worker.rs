@@ -406,7 +406,6 @@ fn run_claude(
         true,
         record.ask_permissions,
         sandbox.as_ref(),
-        false,
         record.model.as_deref(),
     );
     let mut cmd = Command::new(&argv[0]);
