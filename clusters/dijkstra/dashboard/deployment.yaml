@@ -38,7 +38,7 @@ spec:
             - name: DASHBOARD_ADDR
               value: 0.0.0.0:4388
             - name: DASHBOARD_ORIGINS
-              value: "https://dashboard.${DOMAIN} http://127.0.0.1:4388"
+              value: "https://dashboard.${DOMAIN} http://dashboard.dashboard.svc.cluster.local:4388 http://127.0.0.1:4388"
           ports:
             - name: http
               containerPort: 4388

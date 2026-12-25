@@ -312,7 +312,7 @@ flowchart LR
   gw -->|"post"| syn
 ```
 
-- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed, dashboard-follow) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and dashboard containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`, `dashboardServer`).
+- The agent units (shpool, event-handlers, jw-reap, limit-resume, review-requests, dashboard-feed, dashboard-follow) and the `services.agents` options are defined once in `modules/agents/`. `yenn` renders them as NixOS user units (`modules/host/agents.nix`, no home-manager there); the work laptop imports the home-manager module `homeModules.agents` (`modules/home/agents.nix`), which also runs the nats and dashboard containers as rootless podman quadlets and loads their Nix images before start. Per-machine differences are options (`sshAuthSock`, `reviewRequestsArgs`, `natsLeafnode`), except the dashboard server's address (`pkgs.dashboard.serverUrl`, set by an overlay).
 
 ## External infrastructure
 

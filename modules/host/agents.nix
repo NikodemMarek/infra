@@ -5,7 +5,7 @@
   ...
 }: let
   cfg = config.services.agents;
-  proxiesDashboard = cfg.dashboardServer != null;
+  runsDashboard = lib.hasPrefix "http://127.0.0.1:" pkgs.dashboard.serverUrl;
 
   hostPath = "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
 
@@ -23,13 +23,7 @@ in {
 
   options.services.agents.user = lib.mkOption {
     type = lib.types.str;
-    description = "User whose rootless podman runs the nats-server container, and the dashboard container when dashboardServer is unset";
-  };
-
-  options.services.agents.dashboardServer = lib.mkOption {
-    type = lib.types.nullOr lib.types.str;
-    default = null;
-    description = "host:port of the dashboard server in the cluster; when set, 127.0.0.1:4388 forwards there instead of running the local container";
+    description = "User whose rootless podman runs the nats-server container, and the dashboard container when the dashboard package points at 127.0.0.1";
   };
 
   config = lib.mkIf cfg.enable {
@@ -59,7 +53,7 @@ in {
             podman.user = cfg.user;
           };
         }
-        // lib.optionalAttrs (!proxiesDashboard) {
+        // lib.optionalAttrs runsDashboard {
           dashboard = {
             imageStream = units.images.dashboard;
             image = units.imageRef units.images.dashboard;
@@ -71,22 +65,6 @@ in {
     };
 
     systemd = {
-      sockets.dashboard-proxy = lib.mkIf proxiesDashboard {
-        description = "Local address of the cluster dashboard server";
-        listenStreams = ["127.0.0.1:4388"];
-        wantedBy = ["sockets.target"];
-      };
-
-      services.dashboard-proxy = lib.mkIf proxiesDashboard {
-        description = "Forward the local dashboard address to the cluster";
-        after = ["network-online.target"];
-        wants = ["network-online.target"];
-        serviceConfig = {
-          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${cfg.dashboardServer}";
-          DynamicUser = true;
-        };
-      };
-
       user = {
         settings.Manager.DefaultEnvironment = "PATH=${lib.replaceStrings ["%u"] [cfg.user] hostPath}";
 

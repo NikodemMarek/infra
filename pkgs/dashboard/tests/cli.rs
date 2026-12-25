@@ -43,6 +43,10 @@ fn dead_addr() -> String {
     "127.0.0.1:1".to_string()
 }
 
+fn dead_url() -> String {
+    format!("http://{}", dead_addr())
+}
+
 fn publish_one(e: &Env) -> String {
     e.write_plan("plan.html", "<html>v1</html>");
     let o = e.publish("plan.html", "My plan");
@@ -133,7 +137,10 @@ fn publish_server_down_exits_1_naming_the_address() {
     let dead = dead_addr();
     let o = e.run(
         &e.work,
-        &[("AGENT_SESSION", "sess-1"), ("DASHBOARD_ADDR", &dead)],
+        &[
+            ("AGENT_SESSION", "sess-1"),
+            ("DASHBOARD_SERVER_URL", &dead_url()),
+        ],
         "",
         &["publish", "plan.html", "t"],
     );
@@ -727,11 +734,47 @@ fn list_line(
 #[test]
 fn list_server_down_fails() {
     let e = Env::new();
-    let dead = dead_addr();
-    let o = e.run(&e.work, &[("DASHBOARD_ADDR", &dead)], "", &["list"]);
+    let o = e.run(
+        &e.work,
+        &[("DASHBOARD_SERVER_URL", &dead_url())],
+        "",
+        &["list"],
+    );
     assert_ne!(o.code, 0);
     assert_eq!(o.stdout, "");
     assert!(o.stderr.starts_with("dashboard: "), "{}", o.stderr);
+}
+
+#[test]
+fn list_rejects_a_server_url_that_is_not_http() {
+    let e = Env::new();
+    let o = e.run(
+        &e.work,
+        &[("DASHBOARD_SERVER_URL", "https://example.com:1")],
+        "",
+        &["list"],
+    );
+    assert_eq!(o.code, 1);
+    assert_eq!(o.stdout, "");
+    assert_eq!(
+        o.stderr,
+        "dashboard: invalid DASHBOARD_SERVER_URL: https://example.com:1 (expected http://host:port)\n"
+    );
+}
+
+#[test]
+fn list_connects_to_the_server_url_not_the_listen_address() {
+    let e = Env::new();
+    let o = e.run(
+        &e.work,
+        &[
+            ("DASHBOARD_SERVER_URL", &e.origin()),
+            ("DASHBOARD_ADDR", &dead_addr()),
+        ],
+        "",
+        &["list"],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
 }
 
 #[test]
@@ -878,7 +921,7 @@ fn store_falls_back_to_home_local_state_when_xdg_unset_or_relative() {
             &e.work,
             &[
                 ("AGENT_SESSION", "sess-1"),
-                ("DASHBOARD_ADDR", &server.addr),
+                ("DASHBOARD_SERVER_URL", &format!("http://{}", server.addr)),
             ],
             "",
             &["publish", "plan.html", "t"],
@@ -1272,10 +1315,9 @@ fn notice_old_revision_is_still_delivered() {
 fn notice_server_down_exits_1_without_output() {
     let e = Env::new();
     notice_setup(&e, json!({"message": "hi"}));
-    let dead = dead_addr();
     let o = e.run(
         &e.work,
-        &[("DASHBOARD_ADDR", &dead)],
+        &[("DASHBOARD_SERVER_URL", &dead_url())],
         &submitted(NID, json!(1)),
         &["notice"],
     );
@@ -1287,7 +1329,7 @@ fn notice_server_down_exits_1_without_output() {
 #[test]
 fn notice_nothing_to_do_needs_no_server() {
     let e = Env::new();
-    let dead = dead_addr();
+    let dead = dead_url();
     for ev in [
         json!({"type": "review.requested", "review": NID, "revision": 1}),
         json!({"type": "review.submitted", "review": "../x", "revision": 1}),
@@ -1295,7 +1337,7 @@ fn notice_nothing_to_do_needs_no_server() {
     ] {
         let o = e.run(
             &e.work,
-            &[("DASHBOARD_ADDR", &dead)],
+            &[("DASHBOARD_SERVER_URL", &dead)],
             &ev.to_string(),
             &["notice"],
         );

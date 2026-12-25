@@ -2,6 +2,7 @@
   lib,
   sessionsRoot,
   stateDir,
+  dashboardServerUrl,
 }: let
   stateRule = lib.optionalString (lib.hasPrefix "/" stateDir) "/" + stateDir;
 in {
@@ -45,7 +46,7 @@ in {
       "Bash(tm:*)"
       "Bash(dashboard list:*)"
       "Bash(dashboard ask:*)"
-      "Bash(curl -s http://127.0.0.1:4388/api/dashboard)"
+      "Bash(curl -s ${dashboardServerUrl}/api/dashboard)"
       "Bash(khal list:*)"
       "Bash(khal at:*)"
 

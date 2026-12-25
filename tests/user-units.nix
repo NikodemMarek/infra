@@ -21,7 +21,7 @@
       while [[ ! -e /tmp/release-reap ]]; do sleep 1; done
       echo done >>/tmp/reaped
     '';
-    dashboard = idle "dashboard";
+    dashboard = idle "dashboard" // {serverUrl = "http://127.0.0.1:4388";};
     dashboard-feed = idle "dashboard-feed";
     limit-resume = stub "limit-resume" "exit 0";
     event-handlers = prev.event-handlers.override {

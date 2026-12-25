@@ -5,7 +5,7 @@ Shows an HTML plan to the user in the browser, collects the feedback and sends i
 ```mermaid
 flowchart LR
   s["agent session"]
-  srv["dashboard container: 127.0.0.1:4388"]
+  srv["dashboard server: serverUrl"]
   nats["local NATS"]
   eh["event-handlers"]
   u(["user: browser"])
@@ -29,20 +29,22 @@ flowchart LR
 
 ## Server
 
-- `podman-dashboard.service`, `127.0.0.1:4388`, volume `dashboard`. It must run, else `cannot reach the dashboard server`.
-- On `yenn` (`services.agents.dashboardServer`) the server runs in the cluster (`clusters/dijkstra/dashboard`) and `dashboard-proxy.socket` forwards `127.0.0.1:4388` to it; the dashboard and the review pages (`/r/...`) are at `https://dashboard.nkmrk.com`.
+- The CLI, `dashboard-follow`, `dashboard-feed`, `browser-bridge` and the first mate reach the server at `pkgs.dashboard.serverUrl` (default `http://127.0.0.1:4388`). It must run, else `cannot reach the dashboard server`.
+- With a `127.0.0.1` `serverUrl` it is `podman-dashboard.service`, volume `dashboard`.
+- On `yenn` the server runs in the cluster (`clusters/dijkstra/dashboard`, `http://dashboard.dashboard.svc.cluster.local:4388`); the dashboard and the review pages (`/r/...`) are at `https://dashboard.nkmrk.com`.
 - API: `POST /api/publish`, `POST /api/ask`, `GET /api/reviews`, `GET /api/feedback/<review>/<revision>`, `GET /api/outbox?after=<seq>`.
 - The server never publishes events: it appends them to `outbox.jsonl` in its state (kept 7 days) for `dashboard-follow`.
 - The questions page's panel follows it live over `GET /r/<review>/events?t=<token>` (server-sent events).
 
 | Variable | |
 | --- | --- |
-| `DASHBOARD_ADDR` | listen address, default `127.0.0.1:4388` |
+| `DASHBOARD_SERVER_URL` | server the CLI, `follow` and `notice` connect to (`http://host:port`), default `http://127.0.0.1:4388`; the package sets it to `serverUrl` when unset |
+| `DASHBOARD_ADDR` | listen address of the server, default `127.0.0.1:4388` |
 | `DASHBOARD_ORIGINS` | space-separated origins (`https://host[:port]`, no path) the server answers to, matched against the `Host` header; default `http://<DASHBOARD_ADDR>`. The first one is used for review links. API clients (CLI, `dashboard-feed`) must connect via an address listed here |
 
 ## Dashboard
 
-A live kanban board at `http://127.0.0.1:4388/` with four columns, left to right: Waiting on you, Working, Backlog, Done today. A card is a task (a to-do, a review request, or a session with its workers and MRs) with why badges (question, plan review, CI failing, ready to merge, review requested, manual step) and inline answers to open questions. The header shows Claude usage and the age of the data (feed errors are collapsed behind a pill); the box that tells the mate something is right under it. `dashboard-feed` collects the data and posts it.
+A live kanban board at `/` on the server with four columns, left to right: Waiting on you, Working, Backlog, Done today. A card is a task (a to-do, a review request, or a session with its workers and MRs) with why badges (question, plan review, CI failing, ready to merge, review requested, manual step) and inline answers to open questions. The header shows Claude usage and the age of the data (feed errors are collapsed behind a pill); the box that tells the mate something is right under it. `dashboard-feed` collects the data and posts it.
 
 | Route | |
 | --- | --- |

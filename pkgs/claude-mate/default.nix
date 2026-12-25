@@ -27,6 +27,7 @@
     find "$out" -type f -name '*.md' -exec sed -i \
       -e ${lib.escapeShellArg "s|@mateStateDir@|${prettyStateDir}|g"} \
       -e ${lib.escapeShellArg "s|@sessionsDir@|${jw.sessionsRoot}|g"} \
+      -e ${lib.escapeShellArg "s|@dashboardServerUrl@|${dashboard.serverUrl}|g"} \
       {} +
   '';
 
@@ -47,6 +48,7 @@
       inherit lib;
       inherit (jw) sessionsRoot;
       stateDir = prettyStateDir;
+      dashboardServerUrl = dashboard.serverUrl;
     };
   };
 

@@ -22,6 +22,7 @@ README.md is the reference (sections Layout, Hosts, Dev shell, Installing a new 
 - Stack queries are `jj stack <verb>` (e.g. `jj stack status`), not new `jj upload` verbs; bare `jj stack` is the log alias (`pkgs/jujutsu/config.toml`).
 - The NATS event bus is the hub for agent/session communication (task dispatch, messages, notifications): producers (quick-capture) only publish an event, a handler in `pkgs/event-handlers/handlers` does the work.
 - The agent user units are defined once in `modules/agents/units.nix` (home-manager section form) and rendered by `modules/host/agents.nix` (NixOS units on `yenn`, which must never get home-manager) and `modules/home/agents.nix` (the work laptop, consumed from dotfiles as `homeModules.agents`). Change a unit there, not per host; per-machine differences are `services.agents` options.
+- The address of the dashboard server is `pkgs.dashboard.serverUrl`, overridden by an overlay in the host config: not an environment variable, because running sessions keep the old one, and not set in a module, because `runNixOSTest` has read-only overlays.
 - Quick-capture popups are a minimal launcher extension (rofi/fuzzel), not a TUI.
 - The user talks to agents through the first mate: no per-session status bars, inboxes or "unseen" marks (agent-inbox was dropped for that). Phone access is our own UI, not Matrix (needs the cluster link, unreliable).
 - jw grew into agent interaction by accident: new agent-facing features (usage, notifications, phone UI) go in their own package or an event handler, not new jw subcommands.
