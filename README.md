@@ -276,6 +276,7 @@ Rollback: btrfs keeps old roots in `old_roots/<timestamp>` 30 days; ZFS `zfs rol
 | [`vault-sync`](pkgs/vault-sync/README.md) | git sync of the Obsidian vault on `yenn` and in the git server pod |
 | `agent-task`, `claude-hooks`, `claude-statusline`, `agent-skills` | task capture (Super+C popup, sent to the first mate), Claude hooks, status line, skills |
 | [`claude`](pkgs/claude/README.md) | wrapped Claude Code |
+| [`agent-desktop`](pkgs/agent-desktop/README.md) | lets an agent see and control a Linux desktop |
 | [`dashboard`](pkgs/dashboard/README.md) | HTML plan reviews and the dashboard in the browser |
 | [`dashboard-feed`](pkgs/dashboard-feed/README.md) | feeds the dashboard |
 | [`browser-bridge`](pkgs/browser-bridge/README.md) | zen extension for desktop actions (`jw review` from an MR page) |
