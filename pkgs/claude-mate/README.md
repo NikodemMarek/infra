@@ -30,5 +30,5 @@ Its shpool session and jw record are named `mate`; the record's `claude_session`
 ```
 
 - The settings are `claude`'s without `enabledPlugins`, `permissions` and `skipDangerousModePermissionPrompt`, plus the session hooks and status line of [`jw`](../jw/README.md) and `settings.nix`: an allow list in `dontAsk` mode (bypass disabled), so anything not listed is denied without a prompt. Edit/Write reach only the knowledge file, its topic files and `stateDir` (notes and the `/afk` file). It has no agents and only the skills in `skills/`.
-- The mate has its own claude.ai login, since sharing `.credentials.json` would log `claude`'s sessions out: run `mate`, then `/login`.
+- The mate logs in with `claude`'s long-lived token (see [Token](../claude/README.md#token)); `mate` does not start it without the token file.
 - Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=<dataDir> claude`): it replaces the mate's whole config with `claude`'s until the next `mate` start.
