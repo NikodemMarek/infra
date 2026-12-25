@@ -33,8 +33,7 @@ spec:
             claimName: state
       containers:
         - name: dashboard
-          image: ghcr.io/nikodemmarek/dashboard:main
-          imagePullPolicy: Always
+          image: ghcr.io/nikodemmarek/dashboard:main@sha256:5bebef9922c4eef809990e7f060762f3af9c86befc8b60a3fe7bbac28cb51eae
           env:
             - name: DASHBOARD_ADDR
               value: 0.0.0.0:4388

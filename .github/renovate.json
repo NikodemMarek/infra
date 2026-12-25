@@ -84,6 +84,15 @@
         "docker.io/valkey/valkey"
       ],
       "minimumReleaseAge": null
+    },
+    {
+      "matchPackageNames": [
+        "ghcr.io/nikodemmarek/dashboard",
+        "ghcr.io/nikodemmarek/matrix-gateway"
+      ],
+      "schedule": ["at any time"],
+      "automerge": true,
+      "rebaseWhen": "conflicted"
     }
   ]
 }
