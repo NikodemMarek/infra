@@ -29,6 +29,7 @@
   gh = pkgs.callPackage ./gh {inherit (prev) gh;};
   claude-code = pkgs.callPackage ./claude-code {inherit (prev) claude-code;};
   claude = pkgs.callPackage ./claude {
+    inherit (prev) jujutsu;
     instructions = null;
     agents = null;
     skills = null;

@@ -8,7 +8,6 @@
   bashInteractive,
   cacert,
   claude,
-  claude-hooks,
   coreutils,
   gh,
   git,
@@ -43,20 +42,13 @@
     ];
   };
 
-  sandboxedClaude = claude.override {
-    claude-hooks = claude-hooks.override {
-      jw = relayShims;
-      event-bus = relayShims;
-    };
-  };
-
   tools = buildEnv {
     name = "agent-base-env";
     paths = [
       agent-relay
       bashInteractive
       cacert
-      sandboxedClaude
+      claude
       coreutils
       gh
       git

@@ -11,7 +11,7 @@
 
 ```nix
 pkgs.claude-mate.override {
-  inherit claude;
+  inherit claude jw;
   dataDir = "$HOME/.local/share/mate";
   stateDir = "$HOME/.local/state/mate";
 }
@@ -29,6 +29,6 @@ Its shpool session and jw record are named `mate`; the record's `claude_session`
   projects           -> <claude's dataDir>/projects
 ```
 
-- The settings are `claude`'s without `enabledPlugins`, `permissions` and `skipDangerousModePermissionPrompt`, plus `settings.nix`: an allow list in `dontAsk` mode (bypass disabled), so anything not listed is denied without a prompt. Edit/Write reach only the knowledge file, its topic files and `stateDir` (notes and the `/afk` file). It has no agents and only the skills in `skills/`.
-- The mate has its own claude.ai login, since sharing `.credentials.json` would log the coordinators out: run `mate`, then `/login`.
-- Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=<dataDir> claude`): it replaces the mate's whole config with the coordinators' until the next `mate` start.
+- The settings are `claude`'s without `enabledPlugins`, `permissions` and `skipDangerousModePermissionPrompt`, plus the session hooks and status line of [`jw`](../jw/README.md) and `settings.nix`: an allow list in `dontAsk` mode (bypass disabled), so anything not listed is denied without a prompt. Edit/Write reach only the knowledge file, its topic files and `stateDir` (notes and the `/afk` file). It has no agents and only the skills in `skills/`.
+- The mate has its own claude.ai login, since sharing `.credentials.json` would log `claude`'s sessions out: run `mate`, then `/login`.
+- Never point `claude` at the mate's dir (`CLAUDE_CONFIG_DIR=<dataDir> claude`): it replaces the mate's whole config with `claude`'s until the next `mate` start.

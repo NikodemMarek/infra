@@ -1,6 +1,6 @@
 # claude config
 
-`pkgs.claude`: a wrapped `claude` (Claude Code) with the whole config bundled in the Nix store: `CLAUDE.md`, agents, skills, settings, hook scripts and the statusline. The first mate is built from it in [`pkgs/claude-mate`](../claude-mate/README.md).
+`pkgs.claude`: a wrapped `claude` (Claude Code) with the whole config bundled in the Nix store: `CLAUDE.md`, agents, skills, settings, hook scripts and the statusline. It runs without [`jw`](../jw/README.md), which passes its own additions when it starts a session. The first mate is built from it in [`pkgs/claude-mate`](../claude-mate/README.md).
 
 ```sh
 nix build .#claude                                # build it (from the repo root)
@@ -9,14 +9,14 @@ nix build .#claude                                # build it (from the repo root
 
 ## Layout
 
-- `pkgs/claude/` - the wrapper (`default.nix`), `CLAUDE.md` (the coordinators', their workers' and subagents'), `agents/*.md`, `settings.nix` (rendered to `settings.json`), `permissions.nix` (imported by `settings.nix`) and this README
-- `pkgs/agent-skills/skills/` - `*/SKILL.md`, tool-agnostic skills shared by Claude and other tools (`jj`, `atomic-commits`, `commit`, `drill-me`, `visual-plan`, `review-comments` for draft review comments, `coordinator` for the main session); `claude` takes them from the `agent-skills` package
+- `pkgs/claude/` - the wrapper (`default.nix`), `CLAUDE.md`, `agents/*.md`, `settings.nix` (rendered to `settings.json`), `permissions.nix` (imported by `settings.nix`) and this README
+- `pkgs/agent-skills/skills/` - `*/SKILL.md`, tool-agnostic skills shared by Claude and other tools (`jj`, `atomic-commits`, `commit`, `drill-me`, `review-comments` for draft review comments); `claude` takes them from the `agent-skills` package
 - `pkgs/jj-upload`, `pkgs/claude-hooks`, `pkgs/claude-statusline`, `pkgs/agent-skills` - the other tools
 - `pkgs/default.nix` - registers `claude` and the tools; `overlays/default.nix` exposes them as the `additions` overlay and `flake.nix` exports them as `packages`
 
-`@dataDir@`, `@sessionsDir@`, `@knowledgeFile@` and `@knowledgeDir@` (its directory) in the markdown files and the settings are substituted at build time. `knowledgeFile` (default `$dataDir/knowledge.md`) is the cross-repo knowledge file `CLAUDE.md` imports: edits are allowed without asking.
+`@dataDir@`, `@knowledgeFile@` and `@knowledgeDir@` (its directory) in the markdown files and the settings are substituted at build time. `knowledgeFile` (default `$dataDir/knowledge.md`) is the cross-repo knowledge file `CLAUDE.md` imports: edits are allowed without asking.
 
-The wrapper takes `claude-hooks`, `claude-statusline`, `forge` and `jj-upload` from the package set (`callPackage`) and puts them on its `PATH`, so overriding any of them propagates into `claude`. `jw`, `jj` and `git`, which coordinators call, and `dashboard` (for the `visual-plan` skill) go at the end of `PATH`, so the host's own win. Its default skills come from `agent-skills` the same way. `pkgs/default.nix` passes `null` for `instructions`, `agents`, `skills` and `settings` so that callPackage never injects a same-named package and the bundled defaults are used.
+The wrapper takes `claude-hooks`, `claude-statusline` and `forge` from the package set (`callPackage`) and puts them on its `PATH`, so overriding any of them propagates into `claude`. `jj` and `git` go at the end of `PATH`, so the host's own win; `jj upload` needs `pkgs.jujutsu` of this flake on the host. Its default skills come from `agent-skills` the same way. `pkgs/default.nix` passes `null` for `instructions`, `agents`, `skills` and `settings` so that callPackage never injects a same-named package and the bundled defaults are used.
 
 `@knowledgeDir@/topics/*.md` are topic files the knowledge file points to; sessions read them when a task needs them and may edit them like the knowledge file.
 
@@ -27,7 +27,7 @@ On a NixOS host `pkgs` already has the `additions` overlay (see `flake.nix`), so
 ```nix
 environment.systemPackages = [
   pkgs.claude
-  pkgs.jj-upload
+  pkgs.jujutsu
 ];
 ```
 
@@ -51,7 +51,7 @@ Add this repo as an input and apply its `additions` overlay to **your own** nixp
           nixpkgs.overlays = [ dotfiles.overlays.additions ];
           nixpkgs.config.allowUnfreePredicate =
             p: builtins.elem (nixpkgs.lib.getName p) [ "claude-code" "claude" ];
-          environment.systemPackages = [ pkgs.claude pkgs.jj-upload ];
+          environment.systemPackages = [ pkgs.claude pkgs.jujutsu ];
         })
       ];
     };
@@ -95,24 +95,17 @@ On launch the wrapper uses `CLAUDE_CONFIG_DIR` (default: the package's `dataDir`
   ...                sessions, credentials, etc. (claude's own state)
 ```
 
-`.claude.json` (claude's own state) gets `hasCompletedOnboarding`, `hasSeenAutoDefaultNotice` and `projects.<path>.hasTrustDialogAccepted` for `sessionsDir` (default `$HOME/sessions`, overridden at runtime by `JW_SESSIONS_ROOT`) added when missing, so a fresh data dir skips the first-run screens (theme picker, security notes, terminal setup), the auto mode notice and the trust prompt there; existing values are kept. Claude stops the trust lookup at the repo root, so the jj repo claude is launched in is trusted on its own when it is below `sessionsDir`. Log in with `/login`.
+`.claude.json` (claude's own state) gets `hasCompletedOnboarding`, `hasSeenAutoDefaultNotice` and `projects.<path>.hasTrustDialogAccepted` for `trustedDir` (default `$HOME/sessions`) added when missing, so a fresh data dir skips the first-run screens (theme picker, security notes, terminal setup), the auto mode notice and the trust prompt there; existing values are kept. Claude stops the trust lookup at the repo root, so the jj repo claude is launched in is trusted on its own when it is below `trustedDir`. Log in with `/login`.
 
 Managed entries are symlinks refreshed on every launch; stale ones from older builds are pruned. Real files or foreign symlinks are never overwritten (a warning is printed), except `settings.json`, which is moved to `backups/` first.
 
-With `sharedDataDir` (default unset) every launch also trusts the config dir itself and links its `sessions` and `projects` to the ones in `sharedDataDir`, so both share one session registry (`jw msg` reads it) and one transcript store. A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
+With `sharedDataDir` (default unset) every launch also trusts the config dir itself and links its `sessions` and `projects` to the ones in `sharedDataDir`, so both share one session registry and one transcript store. A link pointing elsewhere is replaced; a real directory in the way is left alone with a warning.
 
 `dataDir` and `sharedDataDir` start with `$HOME/` or `/` (checked at build time). With an absolute `dataDir` set `knowledgeFile` too, which must be under `$HOME/`, and give jw the same directory (`jw.override {claudeConfigDir = ...;}`). Variants (e.g. different `extend` results) sharing one `dataDir` re-link each other's entries on every launch; give a variant its own `dataDir` to run them side by side.
 
-## Coordinators and workers
-
-`jw` starts every session in one of these roles (the launch command is in `pkgs/jw`, see its README); a plain `claude` keeps the defaults (`defaultMode = "auto"`, all settings sources, no workers).
-
-- Coordinator (a session without `--agent`): `claude --permission-mode dontAsk --setting-sources user`, without direnv. Only the allow list in `permissions.nix` runs and anything else is denied without a prompt (Claude Code also denies loops, redirects and shell variables other than `$HOME`, so a SessionStart hook prints the session name for it to use literally). Edit/Write reach only the clone, `/tmp`, the knowledge file and its topic files. `--setting-sources user` leaves out the project's hooks, `.claude/agents`, `.claude/skills`, `.mcp.json` and `CLAUDE.md`, so `CLAUDE.md` tells it to read the repo's root `AGENTS.md` first. It runs no builds or tests: it uses the subagents `explorer`, `architect`, `critic` and `reviewer`, and `Agent(coder|tester|verifier)` is denied.
-- Worker (`--agent coder|tester|verifier`): `claude --agent NAME --permission-mode bypassPermissions`, wrapped by the sandbox launcher (`agent-sandbox`, a container) when jw is built with one, else by `direnv exec .`. The agent's tools, prompt and hooks apply to the main thread (the write and Bash guards fire in bypass mode too) and the deny rules of `permissions.nix` still apply. A coordinator starts it in its own clone with `jw agent --agent NAME -r <change> -- <brief>` and takes the result with `jw session take`.
-
 ## Headless runs
 
-Headless sessions (jw workers, `claude -p` with `AGENT_HEADLESS` set) read a long-lived token from `headlessTokenFile` (default `$HOME/.local/share/claude/headless-token`, shell-expanded) and pass it as `CLAUDE_CODE_OAUTH_TOKEN` (already set in the environment, it is kept and the file is not read), which claude never refreshes or writes; `claude` refuses to start a headless run without either. Many parallel turns sharing one refreshed `.credentials.json` can race, and a headless turn cannot ask anyone to log in again. Interactive `claude` is unaffected. Create the token from any logged-in `claude` with `claude setup-token`; it lasts about a year. On `yenn` it is the host secret `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`), which `host/yenn/nikodem.nix` passes as `headlessTokenFile`: store the token there and run `host-switch`. Elsewhere put it in the default file: `install -m 600 /dev/stdin ~/.local/share/claude/headless-token`, paste the token, Enter, Ctrl-D.
+Headless sessions (`claude -p` with `AGENT_HEADLESS` set) read a long-lived token from `headlessTokenFile` (default `$HOME/.local/share/claude/headless-token`, shell-expanded) and pass it as `CLAUDE_CODE_OAUTH_TOKEN` (already set in the environment, it is kept and the file is not read), which claude never refreshes or writes; `claude` refuses to start a headless run without either. Many parallel turns sharing one refreshed `.credentials.json` can race, and a headless turn cannot ask anyone to log in again. Interactive `claude` is unaffected. Create the token from any logged-in `claude` with `claude setup-token`; it lasts about a year. On `yenn` it is the host secret `yenn/CLAUDE_CODE_OAUTH_TOKEN` (project `hosts`), which `host/yenn/nikodem.nix` passes as `headlessTokenFile`: store the token there and run `host-switch`. Elsewhere put it in the default file: `install -m 600 /dev/stdin ~/.local/share/claude/headless-token`, paste the token, Enter, Ctrl-D.
 
 ## Extending
 
@@ -142,7 +135,7 @@ final: prev: {
 }
 ```
 
-`extend` accepts `instructions`, `agents`, `skills`, `settings`, `extraPackages`, `dataDir`, `sharedDataDir`, `sessionsDir`, `knowledgeFile` and `headlessTokenFile` (other names fail with an error). It deep-merges `settings`, `agents` and `skills` (attrsets recurse, lists such as `permissions.allow` are concatenated and deduplicated), concatenates `extraPackages`, and replaces `instructions` / `dataDir` / `sharedDataDir` / `sessionsDir` / `knowledgeFile` / `headlessTokenFile`. A `null` agent/skill removes it: `claude.extend { skills.atomic-commits = null; }`. The result carries `extend` again, so layers chain, and still supports `.override { ... }`, which replaces `instructions` / `agents` / `skills` / `settings` wholesale instead.
+`extend` accepts `instructions`, `agents`, `skills`, `settings`, `extraPackages`, `dataDir`, `sharedDataDir`, `trustedDir`, `knowledgeFile` and `headlessTokenFile` (other names fail with an error). It deep-merges `settings`, `agents` and `skills` (attrsets recurse, lists such as `permissions.allow` are concatenated and deduplicated), concatenates `extraPackages`, and replaces `instructions` / `dataDir` / `sharedDataDir` / `trustedDir` / `knowledgeFile` / `headlessTokenFile`. A `null` agent/skill removes it: `claude.extend { skills.atomic-commits = null; }`. The result carries `extend` again, so layers chain, and still supports `.override { ... }`, which replaces `instructions` / `agents` / `skills` / `settings` wholesale instead.
 
 The result also exposes the resolved `settings`, `dataDir` and `knowledgeFile`, plus `config`, `headlessTokenFile` and `version`.
 

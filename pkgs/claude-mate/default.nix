@@ -4,6 +4,8 @@
   runCommand,
   writeShellApplication,
   coreutils,
+  dashboard,
+  event-bus,
   gnugrep,
   jq,
   jw,
@@ -24,11 +26,11 @@
     chmod -R u+w "$out"
     find "$out" -type f -name '*.md' -exec sed -i \
       -e ${lib.escapeShellArg "s|@mateStateDir@|${prettyStateDir}|g"} \
+      -e ${lib.escapeShellArg "s|@sessionsDir@|${jw.sessionsRoot}|g"} \
       {} +
   '';
 
-  inner =
-    (claude.override {
+  inner = ((claude.override {
       inherit dataDir;
       sharedDataDir = claude.dataDir;
       inherit (claude) knowledgeFile;
@@ -39,11 +41,14 @@
       );
       settings = builtins.removeAttrs claude.settings ["enabledPlugins" "permissions" "skipDangerousModePermissionPrompt"];
     }).extend {
-      settings = import ./settings.nix {
-        inherit lib;
-        stateDir = prettyStateDir;
-      };
+      settings = jw.sessionSettings;
+    }).extend {
+    settings = import ./settings.nix {
+      inherit lib;
+      inherit (jw) sessionsRoot;
+      stateDir = prettyStateDir;
     };
+  };
 
   runtimeDir = "\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}";
 
@@ -53,7 +58,7 @@
       # shellcheck disable=SC1090
       source "$1"
       rm -f -- "$1"
-      export PATH="$PATH:${lib.makeBinPath [coreutils gnugrep jq jw util-linux]}"
+      export PATH="$PATH:${lib.makeBinPath [coreutils dashboard event-bus gnugrep jq jw util-linux]}"
       unset CLAUDECODE AI_AGENT AGENT_HEADLESS "''${!CLAUDE_@}"
       if [ "''${TERM:-dumb}" = dumb ]; then
         export TERM=xterm-256color

@@ -1962,11 +1962,16 @@ fn run_logs(e: &Env) -> usize {
 }
 
 fn turn(e: &Env) -> Out {
+    turn_env(e, &[])
+}
+
+fn turn_env(e: &Env, envs: &[(&str, &str)]) -> Out {
     let jw = env!("CARGO_BIN_EXE_jw");
     let o = e
         .command("timeout", &e.root)
         .args(["60", jw, "worker", "turn", "C"])
         .env("JW_BIN", jw)
+        .envs(envs.iter().copied())
         .output()
         .unwrap();
     Out {
@@ -4042,6 +4047,67 @@ fn ic16_busy_during_compact_is_restored() {
     assert_eq!(num(&rec["status_at"]), 111.0);
 }
 
+const CLAUDE_FILES: &[(&str, &str)] = &[("JW_CLAUDE_FILES", "/claude-files")];
+
+const COORDINATOR_FILE_ARGS: &[&str] = &[
+    "--settings",
+    "/claude-files/coordinator.json",
+    "--append-system-prompt-file",
+    "/claude-files/coordinator.md",
+    "--plugin-dir",
+    "/claude-files/plugin",
+];
+
+const WORKER_FILE_ARGS: &[&str] = &["--settings", "/claude-files/session.json"];
+
+fn claude_file_args(log: &str) -> Vec<&str> {
+    claude_argv(log)
+        .windows(2)
+        .filter(|w| ["--settings", "--append-system-prompt-file", "--plugin-dir"].contains(&w[0]))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+#[test]
+fn cf1_interactive_coordinator_start_gets_the_claude_files() {
+    let e = Env::new();
+    e.repo();
+    e.jw_env(&e.root, CLAUDE_FILES, &["agent", "-d", "repo", "--", "x"])
+        .ok();
+    assert_eq!(
+        claude_file_args(&e.log("claude.log")),
+        COORDINATOR_FILE_ARGS
+    );
+}
+
+#[test]
+fn cf2_resumed_coordinator_gets_the_claude_files() {
+    let e = Env::new();
+    let log = resume_task_log(&e, CLAUDE_FILES, "");
+    assert_eq!(claude_file_args(&log), COORDINATOR_FILE_ARGS);
+}
+
+#[test]
+fn cf3_headless_coordinator_turn_gets_the_claude_files() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle"}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    turn_env(&e, CLAUDE_FILES).ok();
+    assert_eq!(claude_file_args(&run_log(&e, 1)), COORDINATOR_FILE_ARGS);
+}
+
+#[test]
+fn cf4_worker_turn_gets_only_the_session_settings() {
+    let e = Env::new();
+    headless(&e, json!({"status": "idle", "agent": "coder"}));
+    add_queue(&e, "C", "1-1.txt", "go");
+    claude_out(&e, &[result_event("ok")]);
+    turn_env(&e, CLAUDE_FILES).ok();
+    assert_eq!(claude_file_args(&run_log(&e, 1)), WORKER_FILE_ARGS);
+}
+
 #[test]
 fn pm1_interactive_coordinator_runs_in_dont_ask() {
     let e = Env::new();
@@ -4056,6 +4122,7 @@ fn pm1_interactive_coordinator_runs_in_dont_ask() {
     assert!(!args.contains(&"--strict-mcp-config"), "{args:?}");
     assert!(!args.contains(&"bypassPermissions"), "{args:?}");
     assert!(!args.contains(&"--agent"), "{args:?}");
+    assert!(claude_file_args(&log).is_empty(), "{args:?}");
 }
 
 #[test]
@@ -4087,6 +4154,7 @@ fn pm3_headless_coordinator_turn_runs_in_dont_ask() {
         has_pair(&args, "--disallowedTools", "AskUserQuestion"),
         "{args:?}"
     );
+    assert!(claude_file_args(&log).is_empty(), "{args:?}");
 }
 
 #[test]
@@ -4105,6 +4173,7 @@ fn pm4_worker_turn_bypasses_permissions_or_denies_prompts() {
     );
     assert!(!args.contains(&"--permission-prompts"), "{args:?}");
     assert!(!args.contains(&"--setting-sources"), "{args:?}");
+    assert!(claude_file_args(&log).is_empty(), "{args:?}");
 
     let e = Env::new();
     headless(
@@ -4121,7 +4190,7 @@ fn pm4_worker_turn_bypasses_permissions_or_denies_prompts() {
     assert!(!args.contains(&"--permission-mode"), "{args:?}");
 }
 
-fn resume_task_log(e: &Env, extra: &str) -> String {
+fn resume_task_log(e: &Env, envs: &[(&str, &str)], extra: &str) -> String {
     let name = "s-1124-000001";
     e.repo();
     let ws = e.session(name);
@@ -4130,18 +4199,20 @@ fn resume_task_log(e: &Env, extra: &str) -> String {
         &format!(r#"{{"kind":"task","workspace":"{}"{extra}}}"#, ws.display()),
     );
     write_transcript(e, "task-id", &ws);
-    e.jw(&e.root, &["resume", "-d", "--session", name]).ok();
+    e.jw_env(&e.root, envs, &["resume", "-d", "--session", name])
+        .ok();
     e.log("claude.log")
 }
 
 #[test]
 fn pm5_resume_of_a_coordinator_ignores_ask_permissions() {
     let e = Env::new();
-    let log = resume_task_log(&e, r#","ask_permissions":true"#);
+    let log = resume_task_log(&e, &[], r#","ask_permissions":true"#);
     let a = claude_argv(&log);
     assert!(has_pair(&a, "--permission-mode", "dontAsk"), "{a:?}");
     assert!(has_pair(&a, "--setting-sources", "user"), "{a:?}");
     assert!(a.contains(&"--resume"), "{a:?}");
+    assert!(claude_file_args(&log).is_empty(), "{a:?}");
 }
 
 fn pushed_work(e: &Env, ws: &Path) {
@@ -4801,7 +4872,7 @@ fn md3_model_after_repo_fails() {
 #[test]
 fn md4_resume_of_a_model_record_passes_model() {
     let e = Env::new();
-    let log = resume_task_log(&e, r#","model":"sonnet""#);
+    let log = resume_task_log(&e, &[], r#","model":"sonnet""#);
     let a = claude_argv(&log);
     assert!(has_pair(&a, "--model", "sonnet"), "{a:?}");
     assert_eq!(e.record("s-1124-000001")["model"], "sonnet");
@@ -4810,7 +4881,7 @@ fn md4_resume_of_a_model_record_passes_model() {
 #[test]
 fn md5_resume_of_a_plain_record_has_no_model() {
     let e = Env::new();
-    let log = resume_task_log(&e, "");
+    let log = resume_task_log(&e, &[], "");
     let a = claude_argv(&log);
     assert!(!a.contains(&"--model"), "{a:?}");
 }

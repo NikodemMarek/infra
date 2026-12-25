@@ -3,8 +3,6 @@
   symlinkJoin,
   writeShellApplication,
   jq,
-  jw,
-  event-bus,
   coreutils,
   callPackage,
 }: let
@@ -51,27 +49,6 @@
     ];
   };
 
-  statusHook = shellHook {
-    name = "claude-status-hook";
-    src = ./status-hook.sh;
-    runtimeInputs = [
-      jq
-      coreutils
-      jw
-    ];
-  };
-
-  stopHook = shellHook {
-    name = "claude-stop-hook";
-    src = ./stop-hook.sh;
-    runtimeInputs = [
-      jq
-      coreutils
-      event-bus
-      statusHook
-    ];
-  };
-
   mcpDefaults = shellHook {
     name = "claude-mcp-defaults";
     src = ./mcp-defaults.sh;
@@ -87,13 +64,11 @@ in
       guardWrites
       verifierGuard
       coderGuard
-      statusHook
-      stopHook
       mcpDefaults
     ];
 
     meta = {
-      description = "Claude Code hook commands: write/bash guards, the Stop hook (status idle and claude.waiting event), the status hook (session record status: busy, idle, waiting, limited), project MCP servers seeded as disabled";
+      description = "Claude Code hook commands: write/bash guards, project MCP servers seeded as disabled";
       platforms = lib.platforms.unix;
     };
   }

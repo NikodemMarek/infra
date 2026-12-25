@@ -11,10 +11,7 @@
   claude-hooks,
   claude-statusline,
   forge,
-  jj-upload,
   agent-skills,
-  jw,
-  dashboard,
   jujutsu,
   git,
   instructions ? null,
@@ -24,7 +21,7 @@
   extraPackages ? [],
   dataDir ? "$HOME/.local/share/claude",
   sharedDataDir ? null,
-  sessionsDir ? "$HOME/sessions",
+  trustedDir ? "$HOME/sessions",
   knowledgeFile ? null,
   headlessTokenFile ? "$HOME/.local/share/claude/headless-token",
 }: let
@@ -67,7 +64,7 @@
       extraPackages,
       dataDir,
       sharedDataDir,
-      sessionsDir,
+      trustedDir,
       knowledgeFile,
       headlessTokenFile,
       claude-hooks,
@@ -85,8 +82,7 @@
         if lib.hasPrefix "$HOME/" resolvedKnowledgeFile
         then "~" + lib.removePrefix "$HOME" resolvedKnowledgeFile
         else throw "claude: knowledgeFile must start with $HOME/ (got ${resolvedKnowledgeFile})";
-      prettySessionsDir = prettyHomeOrAbsolute "sessionsDir" sessionsDir;
-      runtimeSessionsDir = "\${JW_SESSIONS_ROOT:-${sessionsDir}}";
+      checkedTrustedDir = builtins.seq (prettyHomeOrAbsolute "trustedDir" trustedDir) trustedDir;
 
       settingsFile = writeText "claude-settings.json" (builtins.toJSON settings);
 
@@ -103,7 +99,6 @@
         find "$out" -type f \( -name '*.md' -o -name 'settings.json' \) -exec sed -i \
           -e ${lib.escapeShellArg "s|@dataDir@|${prettyDataDir}|g"} \
           -e ${lib.escapeShellArg "s|@knowledgeDir@|${builtins.dirOf prettyKnowledgeFile}|g"} \
-          -e ${lib.escapeShellArg "s|@sessionsDir@|${prettySessionsDir}|g"} \
           -e ${lib.escapeShellArg "s|@knowledgeFile@|${prettyKnowledgeFile}|g"} \
           {} +
       '';
@@ -213,12 +208,12 @@
           ${coreutils}/bin/mkdir -p "$CLAUDE_CONFIG_DIR/agents" "$CLAUDE_CONFIG_DIR/skills"
           ${shareData}
           __claude_adopt_settings
-          ${seedState} "$(${jq}/bin/jq -nc --arg p "${runtimeSessionsDir}" \
+          ${seedState} "$(${jq}/bin/jq -nc --arg p "${checkedTrustedDir}" \
             '{hasCompletedOnboarding: true, hasSeenAutoDefaultNotice: true, projects: {($p): {hasTrustDialogAccepted: true}}}')"
           local top
           top="$(${jujutsu}/bin/jj --ignore-working-copy workspace root 2>/dev/null)" || top=""
           case "$top" in
-            "${runtimeSessionsDir}/"*) ${seedState} "$(${jq}/bin/jq -nc --arg p "$top" '{projects: {($p): {hasTrustDialogAccepted: true}}}')" ;;
+            "${checkedTrustedDir}/"*) ${seedState} "$(${jq}/bin/jq -nc --arg p "$top" '{projects: {($p): {hasTrustDialogAccepted: true}}}')" ;;
           esac
           ${lib.concatMapStringsSep "\n" (
             e: ''__claude_link ${lib.escapeShellArg e} "${config}/${e}"''
@@ -280,12 +275,11 @@
                 claude-hooks
                 claude-statusline
                 forge
-                jj-upload
               ]
               ++ extraPackages
             )
           } \
-            --suffix PATH : ${lib.makeBinPath [jw dashboard jujutsu git]}
+            --suffix PATH : ${lib.makeBinPath [jujutsu git]}
         '';
 
         passthru = {
@@ -332,5 +326,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir sharedDataDir sessionsDir knowledgeFile headlessTokenFile claude-hooks;
+    inherit extraPackages dataDir sharedDataDir trustedDir knowledgeFile headlessTokenFile claude-hooks;
   }

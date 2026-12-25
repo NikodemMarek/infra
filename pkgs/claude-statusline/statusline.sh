@@ -21,50 +21,25 @@ input=$(cat)
   ((.cost.total_lines_added // 0) as $a | (.cost.total_lines_removed // 0) as $r
     | if $a + $r > 0 then "+\($a)/-\($r)" else "" end)')
 
-usage=$(echo "$input" | jq -c '
-  (.rate_limits // {}) as $r
-  | [("five_hour", "seven_day") as $w | select($r[$w].used_percentage != null)
-     | {key: $w, value: {used_pct: ($r[$w].used_percentage | round), resets_at: ($r[$w].resets_at // null)}}] as $ws
-  | if ($ws | length) == 0 then empty
-    else ($ws | from_entries) + {source: "statusline", limited: any(("five_hour", "seven_day"); $r[.].used_percentage >= 100)} end' 2>/dev/null)
-usage_file="${XDG_RUNTIME_DIR:-/tmp}/claude-statusline-usage"
-if [ -n "$usage" ] && [ "$usage" != "$(cat "$usage_file" 2>/dev/null)" ]; then
-	printf '%s' "$usage" >"$usage_file"
-	printf '%s' "$usage" | event-pub usage.updated >/dev/null 2>&1 &
-fi
-
 [ -z "$dir" ] && dir=$(pwd)
+location="${CLAUDE_STATUSLINE_LOCATION:-}"
 short_dir="${dir/#"$HOME"/\~}"
 
 jj_info=""
-if info=$(cd "$dir" 2>/dev/null && jw info 2>/dev/null); then
-	{
-		read -r short_dir
-		read -r jj_info
-	} < <(echo "$info" | jq -r '
-    .repo + (if .subdir != "" then "/" + .subdir else "" end),
-    "ws:\(.workspace) @\(.change // "")" + (if .stack then " \(.stack.index)/\(.stack.size)" else "" end)')
+if [ -z "$location" ] && change=$(cd "$dir" 2>/dev/null && jj --ignore-working-copy log --no-graph -r @ -T 'change_id.shortest(8)' 2>/dev/null); then
+	jj_info="@$change"
 fi
 
 git_branch=""
 git_dirty=""
-if [ -z "$jj_info" ] && command -v git >/dev/null 2>&1 && git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if [ -z "$location$jj_info" ] && command -v git >/dev/null 2>&1 && git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 	git_branch=$(git -C "$dir" branch --show-current 2>/dev/null)
 	if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
 		git_dirty='[$]'
 	fi
 fi
 
-session=$(jw session get 2>/dev/null | jq -r --arg name "$session_name" '
-  ((.title // "") | if . == "" then $name else . end | if length > 40 then .[:39] + "…" else . end) as $title
-  | [$title,
-     (.kind // "" | if . == "task" or . == "" then "" else "[\(.)]" end),
-     (.status // ""),
-     (.cache_expires_at | numbers | . - now | if . <= 0 then "cache:cold" else "cache:\(. / 60 | ceil)m" end),
-     ((.mrs // [])[]
-       | (capture("/merge_requests/(?<n>[0-9]+)") | "!" + .n) // (capture("/pull/(?<n>[0-9]+)") | "#" + .n) // empty)]
-  | map(select(. != "")) | join(" ")' 2>/dev/null)
-[ -z "$session" ] && session="${session_name:0:40}"
+session="${CLAUDE_STATUSLINE_SESSION:-${session_name:0:40}}"
 
 cost_lines=""
 [ -n "$cost" ] && cost_lines=$(printf '$%.2f' "$cost")
@@ -84,7 +59,7 @@ else
 	uptime=""
 fi
 
-out="$short_dir"
+out="${location:-$short_dir}"
 [ -n "$jj_info" ] && out="$out $jj_info"
 [ -n "$git_branch" ] && out="$out on  $git_branch $git_dirty"
 [ -n "$session" ] && out="$out | $session"

@@ -1,5 +1,6 @@
 {
   lib,
+  sessionsRoot,
   stateDir,
 }: let
   stateRule = lib.optionalString (lib.hasPrefix "/" stateDir) "/" + stateDir;
@@ -23,7 +24,7 @@ in {
     defaultMode = "dontAsk";
 
     additionalDirectories = [
-      "@sessionsDir@"
+      sessionsRoot
       "@knowledgeDir@"
       "~/.local/state"
       stateDir
