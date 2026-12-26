@@ -31,7 +31,7 @@ spec:
           emptyDir: {}
       initContainers:
         - name: setup
-          image: alpine/git:2.54.1
+          image: alpine/git:v2.56.1
           command: [sh, /etc/vault/setup.sh]
           volumeMounts:
             - name: data
@@ -41,7 +41,7 @@ spec:
               readOnly: true
       containers:
         - name: server
-          image: alpine/git:2.54.1
+          image: alpine/git:v2.56.1
           command: [sh, /etc/vault/server.sh]
           ports:
             - name: ssh
@@ -72,7 +72,7 @@ spec:
               memory: "1Gi"
               cpu: "500m"
         - name: phone
-          image: alpine/git:2.54.1
+          image: alpine/git:v2.56.1
           command: [sh, /etc/vault/phone.sh]
           workingDir: /data/phone/vault
           securityContext:
