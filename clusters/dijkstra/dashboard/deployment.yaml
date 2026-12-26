@@ -33,7 +33,7 @@ spec:
             claimName: state
       containers:
         - name: dashboard
-          image: ghcr.io/nikodemmarek/dashboard:main@sha256:5bebef9922c4eef809990e7f060762f3af9c86befc8b60a3fe7bbac28cb51eae
+          image: ghcr.io/nikodemmarek/dashboard:main@sha256:823398b0e838b48b7f0209bc1b5b127dda41ad44818fda8b25b80b3ba29f458f
           env:
             - name: DASHBOARD_ADDR
               value: 0.0.0.0:4388
