@@ -10,7 +10,7 @@ Zen extension plus a native messaging host (`browser-bridge-host`) that runs des
 - The button sits in the zen address bar on MR/PR pages and opens a popup with both actions.
 - The review clone stays after nvim exits and the next review reuses it; delete its directory to remove it.
 - The extension is unsigned: zen needs `xpinstall.signatures.required=false`.
-- On `yenn`, `host/yenn/nikodem.nix` passes the host, the force-install policy and the pref to `pkgs.zen-browser`.
+- On `yenn`, `host/yenn/nikodem.nix` passes the force-install policy and the pref to `pkgs.zen-browser` and links the host's manifest into `/usr/lib/mozilla/native-messaging-hosts`.
 
 ## Zen outside Nix
 
