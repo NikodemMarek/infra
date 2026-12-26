@@ -198,7 +198,7 @@ struct AgentArgs {
     #[arg(long, value_name = "MODEL")]
     model: Option<String>,
     #[arg(
-        help = "[repo name or clone URL] [prompt...]; after a leading -- everything is the prompt"
+        help = "[repo name or clone URL] [prompt...]; a word starting with - is an error unless it comes after --, everything after -- is the prompt"
     )]
     #[arg(allow_hyphen_values = true)]
     args: Vec<String>,
