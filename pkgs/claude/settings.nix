@@ -42,6 +42,7 @@
   };
   includeCoAuthoredBy = false;
 
+  model = "opus";
   effortLevel = "xhigh";
   theme = "dark";
   skipAutoPermissionPrompt = true;

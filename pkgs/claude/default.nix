@@ -23,7 +23,8 @@
   sharedDataDir ? null,
   trustedDir ? "$HOME/sessions",
   knowledgeFile ? null,
-  headlessTokenFile ? "$HOME/.local/share/claude/headless-token",
+  tokenFile ? "$HOME/.local/share/claude/headless-token",
+  alwaysUseToken ? false,
 }: let
   mdEntries = dir: lib.filterAttrs (n: t: t == "regular" && lib.hasSuffix ".md" n) (builtins.readDir dir);
 
@@ -66,7 +67,8 @@
       sharedDataDir,
       trustedDir,
       knowledgeFile,
-      headlessTokenFile,
+      tokenFile,
+      alwaysUseToken,
       claude-hooks,
     }: let
       prettyHomeOrAbsolute = name: dir:
@@ -226,15 +228,19 @@
         unset -f __claude_link __claude_prune __claude_adopt_settings __claude_setup
       '';
 
-      headlessToken = writeShellScript "claude-headless-token" ''
-        if [ -n "''${AGENT_HEADLESS:-}" ] && [ -z "''${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-          if [ ! -s "${headlessTokenFile}" ]; then
-            echo "claude: no login token for headless runs in ${headlessTokenFile}; create it once with:" >&2
-            echo "  claude setup-token" >&2
-            echo "  install -m 600 /dev/stdin \"${headlessTokenFile}\"   # paste the token, Enter, Ctrl-D" >&2
-            exit 1
-          fi
-          CLAUDE_CODE_OAUTH_TOKEN="$(<"${headlessTokenFile}")"
+      requireToken = writeShellScript "claude-require-token" ''
+        if [ ! -s "${tokenFile}" ]; then
+          echo "claude: this run logs in with a long-lived token, but ${tokenFile} is missing or empty; create it once with:" >&2
+          echo "  claude setup-token" >&2
+          echo "  install -m 600 /dev/stdin \"${tokenFile}\"   # paste the token, Enter, Ctrl-D" >&2
+          exit 1
+        fi
+      '';
+
+      loginToken = writeShellScript "claude-login-token" ''
+        if { [ -n "''${AGENT_HEADLESS:-}" ] || ${lib.boolToString alwaysUseToken}; } && [ -z "''${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+          ${requireToken} || exit 1
+          CLAUDE_CODE_OAUTH_TOKEN="$(<"${tokenFile}")"
           export CLAUDE_CODE_OAUTH_TOKEN
         fi
       '';
@@ -265,7 +271,7 @@
         nativeBuildInputs = [makeWrapper];
         postBuild = ''
           wrapProgram $out/bin/claude \
-            --run "source ${headlessToken}" \
+            --run "source ${loginToken}" \
             --run "source ${preamble}" \
             --run "source ${project}" \
             --set-default DISABLE_AUTOUPDATER 1 \
@@ -283,7 +289,7 @@
         '';
 
         passthru = {
-          inherit config settings dataDir headlessTokenFile;
+          inherit config settings dataDir tokenFile requireToken;
           inherit (claude-code) version;
           knowledgeFile = resolvedKnowledgeFile;
 
@@ -326,5 +332,5 @@ in
       if settings == null
       then import ./settings.nix
       else settings;
-    inherit extraPackages dataDir sharedDataDir trustedDir knowledgeFile headlessTokenFile claude-hooks;
+    inherit extraPackages dataDir sharedDataDir trustedDir knowledgeFile tokenFile alwaysUseToken claude-hooks;
   }

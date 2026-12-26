@@ -34,7 +34,8 @@
   inner = ((claude.override {
       inherit dataDir;
       sharedDataDir = claude.dataDir;
-      inherit (claude) knowledgeFile;
+      inherit (claude) knowledgeFile tokenFile;
+      alwaysUseToken = true;
       instructions = "${files}/CLAUDE.md";
       agents = {};
       skills = lib.mapAttrs (n: _: "${files}/skills/${n}") (
@@ -61,7 +62,6 @@
       source "$1"
       rm -f -- "$1"
       export PATH="$PATH:${lib.makeBinPath [coreutils dashboard event-bus gnugrep jq jw util-linux]}"
-      unset CLAUDECODE AI_AGENT AGENT_HEADLESS "''${!CLAUDE_@}"
       if [ "''${TERM:-dumb}" = dumb ]; then
         export TERM=xterm-256color
       fi
@@ -132,7 +132,10 @@ in
         local env_file
         wait_for_clients_to_leave
         env_file=$(mktemp "${runtimeDir}/mate.env.XXXXXX")
-        export -p >"$env_file"
+        (
+          unset CLAUDECODE AI_AGENT AGENT_HEADLESS "''${!CLAUDE_@}"
+          export -p >"$env_file"
+        )
         if shpool_control attach -b -c "${lib.getExe mateSession} $env_file" mate; then
           for _ in {1..100}; do
             if running && listed disconnected; then
@@ -176,6 +179,8 @@ in
       }
       if running && sleep 0.1 && running; then
         clear_done
+      elif ! ${inner.requireToken}; then
+        exit 1
       elif ! start; then
         echo "mate: did not start" >&2
         exit 1
