@@ -1,4 +1,5 @@
 mod agent;
+mod awake;
 mod beneath;
 mod clone;
 mod cmd;

@@ -11,7 +11,7 @@ use crate::kv::{nats_url, Bucket, Kv, KvError};
 const RECORD_MAX: usize = 65536;
 const QUEUE_MESSAGE_MAX: usize = 786432;
 const RESULT_MAX: usize = 786432;
-const RECORD_DAYS: u64 = 7;
+pub(crate) const RECORD_DAYS: u64 = 7;
 const BUSY_WAIT: Duration = Duration::from_secs(5);
 const BUSY: &str = "session records are busy";
 const RESULT_TEXT_MAX: usize = 262144;
