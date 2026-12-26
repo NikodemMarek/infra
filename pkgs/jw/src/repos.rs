@@ -41,21 +41,26 @@ fn load(registry: &Path) -> Result<BTreeMap<String, String>, String> {
     }
 }
 
-fn store(registry: &Path, repos: &BTreeMap<String, String>) -> Result<(), String> {
-    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", registry.display());
-    if let Some(dir) = registry.parent() {
-        fs::create_dir_all(dir).map_err(|e| fail(&e))?;
+pub(crate) fn write_atomically(path: &Path, json: &str) -> Result<(), String> {
+    let fail = |e: io::Error| format!("{}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(fail)?;
     }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let tmp = registry.with_extension(format!("json.{}-{nanos}.tmp", process::id()));
-    let json = serde_json::to_string_pretty(repos).map_err(|e| fail(&e))?;
-    fs::write(&tmp, json).map_err(|e| fail(&e))?;
-    fs::rename(&tmp, registry).map_err(|e| {
+    let tmp = path.with_extension(format!("json.{}-{nanos}.tmp", process::id()));
+    fs::write(&tmp, json).map_err(fail)?;
+    fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        fail(&e)
+        fail(e)
     })
+}
+
+fn store(registry: &Path, repos: &BTreeMap<String, String>) -> Result<(), String> {
+    let json =
+        serde_json::to_string_pretty(repos).map_err(|e| format!("{}: {e}", registry.display()))?;
+    write_atomically(registry, &json)
 }
 
 pub fn names() -> Result<Vec<String>, String> {

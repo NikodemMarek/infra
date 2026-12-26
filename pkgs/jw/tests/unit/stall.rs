@@ -1,10 +1,145 @@
-use super::{silenced, stall, supervised, Observed, Stall, Stalled, MINUTE};
+use super::{payload, silenced, supervised, Observed, Stall, StallEvent, Stalled, MINUTE};
+use crate::awake::{Suspension, Suspensions};
 use crate::record::Record;
 
 const NOW: f64 = 1_000_000.0;
 
 fn ago(minutes: f64) -> f64 {
     NOW - minutes * MINUTE
+}
+
+fn stall(child: &Record, supervisor: &Record, seen: &Observed, now: f64) -> Option<Stalled> {
+    super::stall(child, supervisor, seen, now, &Suspensions::default())
+}
+
+fn suspension(noticed_minutes_ago: f64, minutes: f64) -> Suspension {
+    Suspension {
+        noticed_at: ago(noticed_minutes_ago),
+        length: minutes * MINUTE,
+    }
+}
+
+fn suspended(noticed: &[Suspension]) -> Suspensions {
+    Suspensions {
+        noticed: noticed.to_vec(),
+        ..Suspensions::default()
+    }
+}
+
+fn busy_after(status_minutes: f64, noticed: &[Suspension]) -> Option<Stalled> {
+    super::stall(
+        &headless_open(status_minutes),
+        &mate(),
+        &seen(true),
+        NOW,
+        &suspended(noticed),
+    )
+}
+
+#[test]
+fn a_turn_mostly_spent_suspended_is_not_stalled() {
+    assert_eq!(busy_after(300.0, &[suspension(1.0, 280.0)]), None);
+}
+
+#[test]
+fn a_turn_with_45_awake_minutes_reports_awake_minutes() {
+    let suspensions = suspended(&[suspension(20.0, 100.0), suspension(1.0, 10.0)]);
+    let stalled = busy_after(155.0, &suspensions.noticed);
+    assert_eq!(stalled, Some(busy(155.0)));
+    let event = payload("child", &busy(155.0), NOW, &suspensions).unwrap();
+    let event: StallEvent = serde_json::from_str(&event).unwrap();
+    assert_eq!(event.minutes, 45);
+}
+
+#[test]
+fn a_suspension_noticed_before_the_turn_does_not_count() {
+    assert_eq!(
+        busy_after(46.0, &[suspension(50.0, 300.0)]),
+        Some(busy(46.0))
+    );
+}
+
+#[test]
+fn a_turn_begun_after_resume_counts_from_when_the_suspension_was_noticed() {
+    assert_eq!(busy_after(50.0, &[suspension(40.0, 300.0)]), None);
+    assert_eq!(
+        busy_after(50.0, &[suspension(49.0, 300.0)]),
+        Some(busy(50.0))
+    );
+}
+
+#[test]
+fn every_stall_ignores_suspended_time() {
+    let suspensions = suspended(&[suspension(1.0, 30.0)]);
+    let cases = [
+        (interactive("waiting", Some(50.0)), seen(true)),
+        (
+            headless_closed(),
+            Observed {
+                oldest_queued: Some(ago(50.0)),
+                ..seen(false)
+            },
+        ),
+        (headless_closed(), unacked(None)),
+    ];
+    cases.iter().for_each(|(child, observed)| {
+        assert_eq!(
+            super::stall(child, &mate(), observed, NOW, &suspensions),
+            None
+        )
+    });
+}
+
+fn stored(boot_id: &str, total_since_boot: f64) -> Suspensions {
+    Suspensions {
+        boot_id: boot_id.to_string(),
+        total_since_boot,
+        noticed: vec![suspension(60.0, 5.0)],
+    }
+}
+
+#[test]
+fn growth_of_the_suspended_total_is_recorded() {
+    let updated = Suspensions::updated(Some(stored("a", 100.0)), "a", 700.0, NOW);
+    assert_eq!(updated.total_since_boot, 700.0);
+    assert_eq!(
+        updated.noticed,
+        vec![suspension(60.0, 5.0), suspension(0.0, 10.0)]
+    );
+}
+
+#[test]
+fn an_unchanged_total_records_nothing() {
+    let updated = Suspensions::updated(Some(stored("a", 100.0)), "a", 100.5, NOW);
+    assert_eq!(updated.noticed, vec![suspension(60.0, 5.0)]);
+}
+
+#[test]
+fn on_a_new_boot_all_its_suspended_time_is_new() {
+    let updated = Suspensions::updated(Some(stored("a", 5000.0)), "b", 120.0, NOW);
+    assert_eq!(updated.boot_id, "b");
+    assert_eq!(
+        updated.noticed,
+        vec![suspension(60.0, 5.0), suspension(0.0, 2.0)]
+    );
+}
+
+#[test]
+fn without_a_stored_state_the_total_is_the_baseline() {
+    let updated = Suspensions::updated(None, "a", 700.0, NOW);
+    assert_eq!(updated.total_since_boot, 700.0);
+    assert_eq!(updated.noticed, vec![]);
+}
+
+#[test]
+fn suspensions_older_than_the_records_are_dropped() {
+    let eight_days = 8.0 * 24.0 * 60.0;
+    let last = Suspensions {
+        noticed: vec![suspension(eight_days, 5.0)],
+        ..stored("a", 100.0)
+    };
+    let updated = Suspensions::updated(Some(last), "a", 100.0, NOW);
+    assert_eq!(updated.noticed, vec![]);
 }
 
 fn text(value: &str) -> Option<String> {

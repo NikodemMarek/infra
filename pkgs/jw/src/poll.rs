@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::awake;
 use crate::cmd::event_pub;
 use crate::forge::Forge;
 use crate::jj::Jj;
@@ -702,13 +703,14 @@ fn report_died(records: &[(String, Record)], listed: &Listed) {
 }
 
 pub fn cmd_poll() -> Result<(), String> {
+    let suspensions = awake::observe(now());
     let records = Records::open()?.load_all()?;
     let listed = Shpool.list();
     if let Err(e) = &listed {
         eprintln!("jw: poll: {e}");
     }
     report_died(&records, &listed);
-    report_stalls(&records, &listed);
+    report_stalls(&records, &listed, &suspensions);
     let deadline = Instant::now() + POLL_DEADLINE;
     for (i, (name, record)) in records.iter().enumerate() {
         if Instant::now() > deadline {

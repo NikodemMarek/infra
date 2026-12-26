@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use crate::awake::Suspensions;
 use crate::cmd::event_pub;
 use crate::reap::released;
 use crate::record::{now, write_error, Queued, Record, Records, MATE_KIND};
@@ -62,11 +63,12 @@ pub(crate) fn stall(
     supervisor: &Record,
     seen: &Observed,
     now: f64,
+    suspensions: &Suspensions,
 ) -> Option<Stalled> {
     if seen.running.is_none() || seen.attached {
         return None;
     }
-    let old = |at: &f64| *at <= now - STALL_AFTER;
+    let old = |at: &f64| suspensions.awake_age(*at, now) >= STALL_AFTER;
     let turn_open = child.turn_base == Some(child.result_seq);
     let stuck = |stall: Stall, open: bool| {
         child
@@ -156,19 +158,25 @@ fn observe(
     }
 }
 
-fn payload(name: &str, stalled: &Stalled, now: f64) -> Result<String, String> {
+fn payload(
+    name: &str,
+    stalled: &Stalled,
+    now: f64,
+    suspensions: &Suspensions,
+) -> Result<String, String> {
     serde_json::to_string(&StallEvent {
         kind: STALLED.to_string(),
         session: name.to_string(),
         stall: stalled.stall,
-        minutes: ((now - stalled.since) / MINUTE).floor() as u64,
+        minutes: (suspensions.awake_age(stalled.since, now) / MINUTE).floor() as u64,
         seq: stalled.seq,
     })
     .map_err(|e| e.to_string())
 }
 
-fn report(records: &Records, name: &str, stalled: &Stalled, now: f64) {
-    let published = payload(name, stalled, now).and_then(|payload| event_pub(STALLED, &payload));
+fn report(records: &Records, name: &str, stalled: &Stalled, now: f64, suspensions: &Suspensions) {
+    let published =
+        payload(name, stalled, now, suspensions).and_then(|payload| event_pub(STALLED, &payload));
     if let Err(e) = published {
         eprintln!("jw: {name}: {e}");
         return;
@@ -197,7 +205,7 @@ pub(crate) fn supervised(all: &[(String, Record)], now: f64) -> Vec<(&str, &Reco
         .collect()
 }
 
-pub fn report_stalls(all: &[(String, Record)], listed: &Listed) {
+pub(crate) fn report_stalls(all: &[(String, Record)], listed: &Listed, suspensions: &Suspensions) {
     let now = now();
     let supervised = supervised(all, now);
     if supervised.is_empty() {
@@ -213,8 +221,8 @@ pub fn report_stalls(all: &[(String, Record)], listed: &Listed) {
     });
     for (name, child, supervisor) in supervised {
         let seen = observe(&records, name, child, listed, &unacked);
-        if let Some(stalled) = stall(child, supervisor, &seen, now) {
-            report(&records, name, &stalled, now);
+        if let Some(stalled) = stall(child, supervisor, &seen, now, suspensions) {
+            report(&records, name, &stalled, now, suspensions);
         }
     }
 }
