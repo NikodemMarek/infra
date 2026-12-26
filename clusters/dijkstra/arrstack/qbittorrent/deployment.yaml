@@ -25,7 +25,7 @@ spec:
           - 127.0.0.1
       initContainers:
         - name: gluetun
-          image: ghcr.io/qdm12/gluetun:v3.41.3
+          image: ghcr.io/qdm12/gluetun:v3.41.4
           restartPolicy: Always
           env:
             - name: VPN_SERVICE_PROVIDER
