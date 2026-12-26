@@ -155,4 +155,4 @@ Sessions:
 - PR/MR title and description: change them with `jj describe`, then `jj upload`, which sends them to the forge. Text edited on the forge wins and overwrites the local description. Coordinators may run `forge pr edit` (not with `--base`); `gh pr edit` and `glab mr update` stay denied.
 - Stalled children are reported to their supervisor (jw poll, session.stalled), never poked directly: a headless child gets a message only after its turn ends and one stuck in a tool call never reads it.
 - A sandboxed session reaches jw records, events and dashboard only through `agent-relay`; policy lives in `authorize`.
-- `jw agent` passes everything after the repo to the prompt: an option written there is silently prompt text unless `agent.rs` lists it as "options go before the repo".
+- `jw agent` options go before the repo: before the first `--` any word starting with `-` is an error, so a prompt with such words is passed after `--` (scripts always pass it there).

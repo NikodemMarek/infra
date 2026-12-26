@@ -1073,6 +1073,79 @@ fn a12_agent_task_after_repo_fails() {
     assert!(!e.logs.join("shpool.log").exists());
 }
 
+fn agent_rejects(cases: &[(&[&str], String)]) {
+    let e = Env::new();
+    e.repo();
+    cases.iter().for_each(|(words, message)| {
+        let args = [&["agent", "-d"], *words].concat();
+        let out = e.jw(&e.root, &args);
+        assert_eq!(
+            (out.code, out.stderr.as_str()),
+            (1, format!("jw: {message}\n").as_str()),
+            "{args:?}"
+        );
+        no_sessions(&e);
+        assert_eq!(e.record_names(), Vec::<String>::new(), "{args:?}");
+        assert!(!e.logs.join("shpool.log").exists(), "{args:?}");
+        assert!(!e.logs.join("systemd-run.log").exists(), "{args:?}");
+    });
+}
+
+#[test]
+fn a13_agent_unknown_option_before_dashdash_fails() {
+    let unknown =
+        |word: &str| format!("unknown option {word}: a prompt with such words goes after --");
+    agent_rejects(&[
+        (&["--foo", "repo", "--", "x"], unknown("--foo")),
+        (&["repo", "--foo", "--", "x"], unknown("--foo")),
+        (&["repo", "fix", "the", "-v", "flag"], unknown("-v")),
+        (&["--foo"], unknown("--foo")),
+    ]);
+}
+
+#[test]
+fn a14_agent_known_option_in_unseparated_prompt_fails() {
+    let misplaced = |word: &str| format!("options go before the repo: {word}");
+    agent_rejects(&[
+        (
+            &["repo", "hello", "--model=sonnet"],
+            misplaced("--model=sonnet"),
+        ),
+        (&["repo", "-r", "@"], misplaced("-r")),
+    ]);
+}
+
+fn agent_passes_prompt(cases: &[(&[&str], &str)]) {
+    cases.iter().for_each(|(words, prompt)| {
+        let e = Env::new();
+        e.repo();
+        let args = [&["agent", "-d"], *words].concat();
+        let out = e.jw(&e.root, &args);
+        out.ok();
+        let name = started(&out);
+        assert_eq!(
+            claude_args(&e.log("claude.log")),
+            ["--", *prompt],
+            "{args:?}"
+        );
+        assert_eq!(e.record(&name)["description"], *prompt, "{args:?}");
+    });
+}
+
+#[test]
+fn a15_agent_lone_dash_is_part_of_the_prompt() {
+    agent_passes_prompt(&[(&["repo", "a", "-", "b"], "a - b")]);
+}
+
+#[test]
+fn a16_agent_words_after_dashdash_reach_the_prompt_unchanged() {
+    agent_passes_prompt(&[
+        (&["repo", "--", "a", "--", "--foo", "-d"], "a -- --foo -d"),
+        (&["--", "repo", "--foo"], "repo --foo"),
+        (&["repo", "--", "--foo"], "--foo"),
+    ]);
+}
+
 #[test]
 fn s3_session_set_keeps_reports_to() {
     let e = Env::new();

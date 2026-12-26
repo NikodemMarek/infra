@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local};
+use clap::Args;
 use serde_json::{Map, Value};
 
 use crate::beneath::{open_beneath, read_dir_beneath};
@@ -121,7 +122,43 @@ fn sandbox_launcher_required() -> Result<String, String> {
         .ok_or_else(|| "sandbox requested, but JW_SANDBOX is unset: this jw has no sandbox".into())
 }
 
+fn is_agent_option(word: &str) -> bool {
+    let mut command = AgentArgs::augment_args(clap::Command::new("agent"));
+    command.build();
+    let name = word.split_once('=').map_or(word, |(name, _)| name);
+    let mut options = command.get_arguments();
+    options.any(|arg| {
+        arg.get_long()
+            .is_some_and(|long| name.strip_prefix("--") == Some(long))
+            || arg
+                .get_short()
+                .is_some_and(|short| name == format!("-{short}"))
+    })
+}
+
+fn reject_options(words: &[String]) -> Result<(), String> {
+    let stray = words
+        .iter()
+        .take_while(|word| *word != "--")
+        .find(|word| word.len() > 1 && word.starts_with('-'));
+    match stray {
+        None => Ok(()),
+        Some(word) if is_agent_option(word) => Err(format!("options go before the repo: {word}")),
+        Some(word) => Err(format!(
+            "unknown option {word}: a prompt with such words goes after --"
+        )),
+    }
+}
+
 pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
+    let argv: Vec<String> = env::args().collect();
+    let literal = argv
+        .iter()
+        .position(|w| w == "--")
+        .is_some_and(|i| argv.len() - i - 1 == a.args.len());
+    if !literal {
+        reject_options(&a.args)?;
+    }
     if let Some(agent) = &a.agent {
         if !valid_agent(agent) {
             return Err(format!("invalid agent name: '{agent}'"));
@@ -167,11 +204,6 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
         return Err("--agent: run it in a clone of the repo with -r <change>".to_string());
     }
     let reports_to = supervisor.map(|(name, _)| name);
-    let argv: Vec<String> = env::args().collect();
-    let literal = argv
-        .iter()
-        .position(|w| w == "--")
-        .is_some_and(|i| argv.len() - i - 1 == a.args.len());
     let args = a.args.as_slice();
     let first = args
         .first()
@@ -185,35 +217,10 @@ pub fn cmd_agent(a: AgentArgs) -> Result<(), String> {
     };
     let (repo, prompt) = match (named, &source) {
         (_, Some(source)) => (repos::resolve(&source.repo, true)?, args),
-        (Some(repo), None) => {
-            let mut prompt = &args[1..];
-            match prompt.first().map(String::as_str) {
-                Some("--") => prompt = &prompt[1..],
-                Some(opt)
-                    if matches!(
-                        opt,
-                        "-r" | "--revision"
-                            | "-d"
-                            | "--detach"
-                            | "--reports-to"
-                            | "--agent"
-                            | "--task"
-                            | "--interactive"
-                            | "--ask-permissions"
-                            | "--sandbox"
-                            | "--model"
-                    ) || opt.starts_with("--revision=")
-                        || opt.starts_with("--model=")
-                        || opt.starts_with("--reports-to=")
-                        || opt.starts_with("--agent=")
-                        || opt.starts_with("--task=") =>
-                {
-                    return Err("options go before the repo".to_string());
-                }
-                _ => {}
-            }
-            (repo, prompt)
-        }
+        (Some(repo), None) => match &args[1..] {
+            [separator, prompt @ ..] if separator == "--" => (repo, prompt),
+            prompt => (repo, prompt),
+        },
         (None, None) => (default_repo(&args.join(" "))?, args),
     };
     let start = Start {
