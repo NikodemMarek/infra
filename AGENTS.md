@@ -85,6 +85,7 @@ Agents prepare changes and stacked PRs. Deploying and merging is the user's call
 
 NixOS:
 
+- The zen-browser flake's package silently ignores `.override` arguments meant for `wrapFirefox`: `pkgs/zen-browser` calls `wrapFirefox` on its `unwrapped` itself. The prebuilt Zen reads native messaging hosts only from `~/.mozilla` and `/usr/lib/mozilla` (it ignores `MOZ_HOME`): link them into the latter with a tmpfiles rule, since `wrapFirefox`'s `nativeMessagingHosts` would create `~/.mozilla`.
 - The `services.nats` module sets `settings.jetstream` itself: disable it with `lib.mkForce false`.
 - nats-server 2.14.7 refuses `lame_duck_duration` under 30s. A leafnode remote has no allow list, only deny lists.
 - Strings joined raw into a unit's `ExecStart` (e.g. `services.k3s.extraFlags`) go through systemd specifier expansion: write a literal `%` as `%%`.

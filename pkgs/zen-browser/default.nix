@@ -1,12 +1,15 @@
 {
   jail,
+  wrapFirefox,
   zen-browser,
   dataDir ? null,
-  nativeMessagingHosts ? [],
   extraPolicies ? {},
   extraPrefs ? "",
 }: let
-  configured = zen-browser.override {inherit nativeMessagingHosts extraPolicies extraPrefs;};
+  configured = wrapFirefox zen-browser.unwrapped {
+    inherit (zen-browser) pname version;
+    inherit extraPolicies extraPrefs;
+  };
 in
   if dataDir == null
   then configured

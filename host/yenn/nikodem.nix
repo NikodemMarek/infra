@@ -80,7 +80,6 @@ in {
       (pkgs.remmina.override {dataDir = "${generated}/remmina";})
       (pkgs.zen-browser.override {
         dataDir = "${generated}/zen";
-        nativeMessagingHosts = [pkgs.browser-bridge];
         extraPolicies.ExtensionSettings."browser-bridge@nikodemmarek.github.io" = {
           installation_mode = "force_installed";
           install_url = "file://${pkgs.browser-bridge}/share/browser-bridge/browser-bridge.xpi";
@@ -231,6 +230,7 @@ in {
       "d /home/nikodem/.ssh 0700 nikodem users -"
       "d ${generated}/.ssh 0700 nikodem users -"
       "L+ /home/nikodem/.ssh/id_ed25519.pub 0400 nikodem users - ${./user_nikodem_ssh_id_ed25519.pub}"
+      "L+ /usr/lib/mozilla/native-messaging-hosts - - - - ${pkgs.browser-bridge}/lib/mozilla/native-messaging-hosts"
     ];
     user.services = {
       event-handlers.environment.TM_FILE = agentTasks;
