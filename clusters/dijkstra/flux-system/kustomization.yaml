@@ -15,6 +15,9 @@ patches:
         value:
           substitute:
             DOMAIN: nkmrk.com
+      - op: replace
+        path: /spec/prune
+        value: false
   - target:
       kind: Deployment
     patch: |
